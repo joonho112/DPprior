@@ -9,7 +9,9 @@ test_that("a box restriction cannot turn a count error into a completed calculat
     DPprior_dual_hard(parent,
       list(metric = "wsb_tail", threshold = .5, relation = ">=", bound = .89),
       log_bounds = bounds, M = order, allow_approximate = allow)
-  for (fun in list(soft, hard)) {
+  # Compare both optimizers in the full run. The soft fit exercises both
+  # quadrature orders and both treatments of an approximate result here.
+  for (fun in .comparison_cases(list(soft, hard), 1L)) {
     problem <- tryCatch(fun(80L), error = identity)
     expect_s3_class(problem, if (identical(fun, soft)) "dpprior_dual_soft_approximation_error"
                     else "dpprior_dual_approximation_error")

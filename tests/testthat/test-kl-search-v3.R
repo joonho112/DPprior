@@ -6,7 +6,7 @@ test_that("A2-KL recovers induced diffuse PMFs from validated profile starts", {
     c(50, .0037740625857248977, .00012637090391940121, .96137084353686942, .004391881205588748),
     c(20, .318588035521155, .0551473079505973, .2704279828406855, .0011732340877913791)
   )
-  for (x in cases) {
+  for (x in .comparison_cases(cases, 3L)) {
     J <- as.integer(x[1L])
     target <- pmf_K_marginal(J, x[2L], x[3L], compute_log_stirling(J),
                              M = 80L, M_verify = 160L, strict = TRUE)[-1L]

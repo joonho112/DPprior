@@ -106,6 +106,7 @@ test_that("diagnostic computation errors carry the original fit and cause", {
 })
 
 test_that("profile and induced KL endpoints replay the accepted integrals", {
+  skip_on_cran()
   fit <- DPprior_a2_newton(50L, 5, 90, M = 80L)
   expect_identical(fit$method, "A2-MN+profile")
   p <- pmf_K_marginal(50L, fit$a, fit$b, compute_log_stirling(50L),

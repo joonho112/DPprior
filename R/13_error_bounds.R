@@ -1265,7 +1265,7 @@ find_a1_threshold_J <- function(a, b, target_error = 0.05,
 #'
 #' @family diagnostics
 #' @examples
-#' bounds <- DPprior_error_bounds(50, a = 1.6, b = 1.2, strict = TRUE)
+#' bounds <- DPprior_error_bounds(10, a = 2, b = 8, strict = TRUE)
 #' bounds[c("verified", "recommendation", "threshold_J")]
 #' bounds$moment_errors[c("error_mean_rel", "error_var_rel")]
 #' as.numeric(bounds$tv_bounds$marginal)
@@ -1430,7 +1430,7 @@ DPprior_error_bounds <- function(
 #'   for calculations that need more digits.
 #'
 #' @examples
-#' x <- DPprior_error_bounds(50, 1.6, 1.2)
+#' x <- DPprior_error_bounds(10, a = 2, b = 8)
 #' print(x)
 #' @export
 print.DPprior_error_bounds <- function(x, ...) {
@@ -1530,7 +1530,7 @@ print.DPprior_error_bounds <- function(x, ...) {
 #'   `object$tv_bounds$conditional`.
 #'
 #' @examples
-#' x <- DPprior_error_bounds(50, 1.6, 1.2)
+#' x <- DPprior_error_bounds(10, a = 2, b = 8)
 #' summary(x)
 #' @export
 summary.DPprior_error_bounds <- function(object, ...) {

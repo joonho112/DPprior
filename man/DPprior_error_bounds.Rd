@@ -82,7 +82,7 @@ A Gauss-Laguerre calculation checks the adaptive integral. The latter
 supplies the reported bound.
 }
 \examples{
-bounds <- DPprior_error_bounds(50, a = 1.6, b = 1.2, strict = TRUE)
+bounds <- DPprior_error_bounds(10, a = 2, b = 8, strict = TRUE)
 bounds[c("verified", "recommendation", "threshold_J")]
 bounds$moment_errors[c("error_mean_rel", "error_var_rel")]
 as.numeric(bounds$tv_bounds$marginal)

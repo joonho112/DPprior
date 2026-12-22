@@ -573,10 +573,10 @@ test_that("the exact 22 metrics and four-field global summary reconcile", {
 })
 
 
-test_that("reviewer [3,10] A2-KL cells preserve signed negative residuals", {
-  fit <- .r20_reviewer_interval_grid()
+.r20_check_residuals <- function(fit, keys) {
   raw <- .r20_raw(fit)
   rows <- raw$sensitivity$scenario_results
+  rows <- rows[match(keys, rows$scenario_key), , drop = FALSE]
   expect_true(all(rows$interval_residual < 0))
   expect_equal(
     rows$interval_residual,
@@ -592,6 +592,17 @@ test_that("reviewer [3,10] A2-KL cells preserve signed negative residuals", {
     expect_false(audit$verification$passed)
   }
   expect_invisible(.dpprior_validate_result_v1(fit))
+}
+
+test_that("the equal-tail interval has a signed negative residual", {
+  fit <- .r20_actual_grid()
+  .r20_check_residuals(fit, .r20_key_for_route(fit, "interval"))
+})
+
+test_that("reviewer [3,10] A2-KL cells preserve signed negative residuals", {
+  skip_on_cran()
+  fit <- .r20_reviewer_interval_grid()
+  .r20_check_residuals(fit, .r20_raw(fit)$sensitivity$scenarios$scenario_key)
 })
 
 
@@ -890,11 +901,7 @@ test_that("authority mutations are rejected independently", {
 })
 
 
-test_that("interval audit and signed metric mutations are rejected", {
-  fit <- .r20_reviewer_interval_grid()
-  raw <- .r20_raw(fit)
-  key <- raw$sensitivity$scenarios$scenario_key[[1L]]
-
+.r20_mutate_interval <- function(fit, key) {
   changed_audit <- unserialize(serialize(fit, NULL))
   changed_audit$sensitivity$interval_checks[[key]]$selected$coverage <-
     changed_audit$sensitivity$interval_checks[[key]]$selected$coverage + 0.01
@@ -905,6 +912,17 @@ test_that("interval audit and signed metric mutations are rejected", {
   changed_sign$sensitivity$scenario_results$interval_residual[[index]] <-
     abs(changed_sign$sensitivity$scenario_results$interval_residual[[index]])
   .r20_expect_schema_error(changed_sign)
+}
+
+test_that("interval audit and signed metric mutations are rejected", {
+  fit <- .r20_actual_grid()
+  .r20_mutate_interval(fit, .r20_key_for_route(fit, "interval"))
+})
+
+test_that("interval mutations are also rejected in the coverage grid", {
+  skip_on_cran()
+  fit <- .r20_reviewer_interval_grid()
+  .r20_mutate_interval(fit, .r20_raw(fit)$sensitivity$scenarios$scenario_key[[1L]])
 })
 
 

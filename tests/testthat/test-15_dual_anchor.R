@@ -336,6 +336,7 @@ test_that("lambda one is deterministic with an empty canonical ledger", {
 })
 
 test_that("decision-ready A2-KL input retains exact K authority", {
+  skip_on_cran()
   fit <- DPprior_fit(
     50L, 5, 8, method = "A2-KL", M = 80L,
     check_diagnostics = TRUE

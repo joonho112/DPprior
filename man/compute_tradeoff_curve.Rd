@@ -88,7 +88,7 @@ goal <- list(metric = "wsb_tail", threshold = 0.5,
              relation = "target", value = 0.25)
 path <- compute_tradeoff_curve(
   J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
-  lambda_seq = c(0.3, 0.5, 1), M = 160, M_verify = 320
+  lambda_seq = c(0.3, 0.5, 1)
 )
 path[c("lambda", "status", "verified", "usable")]
 path[path$verified & path$usable,

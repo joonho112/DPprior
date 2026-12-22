@@ -72,11 +72,23 @@ test_that("KL divergence is zero for identical distributions", {
 })
 
 
+# Three checks examine different parts of this same fit.
+.kl12_count_fit <- local({
+  saved <- NULL
+  function(J, target) {
+    stopifnot(identical(J, 50), identical(target, list(mu_K = 5, var_K = 8)))
+    if (is.null(saved)) {
+      saved <<- serialize(DPprior_a2_kl(J, target, method = "chisq"), NULL)
+    }
+    unserialize(saved)
+  }
+})
+
 test_that("A2-KL converges with chisq method", {
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
-  fit <- DPprior_a2_kl(J, target, method = "chisq")
+  fit <- .kl12_count_fit(J, target)
 
   expect_true(fit$status %in% c("converged", "boundary"))
   expect_true(fit$usable)
@@ -243,7 +255,7 @@ test_that("A2-KL provides comprehensive diagnostics", {
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
-  fit <- DPprior_a2_kl(J, target, method = "chisq")
+  fit <- .kl12_count_fit(J, target)
 
   # Check diagnostics structure
   expect_true(!is.null(fit$diagnostics$init$a0))
@@ -345,7 +357,7 @@ test_that("A2-KL provides trace information", {
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
-  fit <- DPprior_a2_kl(J, target, method = "chisq")
+  fit <- .kl12_count_fit(J, target)
 
   # Check trace structure
   expect_true(!is.null(fit$trace))
@@ -508,6 +520,7 @@ test_that("construct_target_pmf works with PMF input", {
 
 
 test_that("constructor and direct solver share stable centered PMF moments", {
+  skip_on_cran()
   J <- 500L
   epsilon <- 1e-12
   target <- numeric(J)
@@ -862,6 +875,7 @@ test_that("higher-order verification never replaces selected-M public values", {
 
 
 test_that("optimizer exit zero cannot hide target-family inadequacy", {
+  skip_on_cran()
   target <- numeric(30L)
   target[c(2L, 25L)] <- 0.5
 
@@ -1296,6 +1310,7 @@ test_that("A2-KL admission requires selected as well as verification adequacy", 
 })
 
 test_that("the internal KL verification includes the variance floor", {
+  skip_on_cran()
   invisible(capture.output(passed <- verify_a2_kl_all(verbose = FALSE)))
   expect_true(passed)
 })

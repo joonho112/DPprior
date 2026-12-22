@@ -22,6 +22,6 @@ available. Use \code{\link[=summary.DPprior_error_bounds]{summary.DPprior_error_
 concentrations.
 }
 \examples{
-x <- DPprior_error_bounds(50, 1.6, 1.2)
+x <- DPprior_error_bounds(10, a = 2, b = 8)
 print(x)
 }

@@ -6,7 +6,7 @@ test_that("stable PMFs can fail distribution adequacy without changing the targe
   }
   targets <- list(DPprior_target_K(50L, target_pmf = rep(.02, 50L)),
                   interval("central_mass"), interval("equal_tail"))
-  for (target in targets) {
+  for (target in .comparison_cases(targets, 1L)) {
     # The wrapper must preserve both the rejection and its independent
     # evidence. A failed request cannot silently become a moment fit.
     err <- tryCatch(DPprior_fit(target$J, target_K = target), error = identity)

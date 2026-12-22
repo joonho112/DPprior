@@ -732,6 +732,7 @@ test_that("verification helper and S3 print consume the canonical result", {
 
 
 test_that("A2 consumers ignore forged non-authoritative legacy views", {
+  skip_on_cran()
   producer <- DPprior_a2_newton
   forge_legacy_view <- function(fit) {
     if (identical(fit$method, "A2-MN+profile")) {

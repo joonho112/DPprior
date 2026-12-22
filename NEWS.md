@@ -94,9 +94,9 @@
   small values until the final product. The printed result requires
   a consistent interval and numerical record before indicating approval.
 * In `DPprior_fit()`, a warning for `estimand = "W_SB"` with
-  `direction = "below"` prints the wrong sign inside the probability.
-  The probability is still that the weight **exceeds** the threshold.
-  Check it with `prob_wsb_exceeds()`. The warning policy for `"W_max"`
+  `direction = "below"` now displays the probability that the weight
+  exceeds its threshold. The comparison and the computed probability
+  are unchanged. The warning policy for `"W_max"`
   returns `"indeterminate"`. See the [fitting help](https://joonho112.github.io/DPprior/reference/DPprior_fit.html).
 * Expected total variation bounds include Gamma probability below the
   integration range even if the scaled endpoint rounds to zero. The

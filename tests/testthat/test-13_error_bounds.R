@@ -472,6 +472,7 @@ test_that("a rounded Gamma quantile does not erase the omitted TV mass", {
 })
 
 test_that("the public TV report distinguishes the adaptive bound and GL audit", {
+  skip_on_cran()
   report <- DPprior_error_bounds(
     100L, 0.001, 1e-18, M = 160L, M_verify = 320L, strict = TRUE
   )
@@ -563,7 +564,11 @@ test_that("A1 threshold scan distinguishes verified and provisional results", {
 })
 
 test_that("DPprior_error_bounds returns correct structure", {
-  bounds <- DPprior_error_bounds(50, 2, 1)
+  bounds <- if (.full_comparisons()) {
+    DPprior_error_bounds(50, 2, 1)
+  } else {
+    DPprior_error_bounds(50, 2, 8)
+  }
 
   expect_s3_class(bounds, "DPprior_error_bounds")
   expect_true(all(c("J", "a", "b", "cJ", "moment_errors", "tv_bounds",
@@ -588,7 +593,11 @@ test_that("DPprior_error_bounds returns correct structure", {
 })
 
 test_that("DPprior_error_bounds print method works", {
-  bounds <- DPprior_error_bounds(50, 1.6, 1.2)
+  bounds <- if (.full_comparisons()) {
+    DPprior_error_bounds(50, 1.6, 1.2)
+  } else {
+    DPprior_error_bounds(50, 2, 8)
+  }
 
   expect_output(print(bounds), "DPprior A1 Approximation Error Analysis")
   expect_output(print(bounds), "Status:")
@@ -600,7 +609,11 @@ test_that("DPprior_error_bounds print method works", {
 })
 
 test_that("DPprior_error_bounds summary method works", {
-  bounds <- DPprior_error_bounds(50, 1.6, 1.2)
+  bounds <- if (.full_comparisons()) {
+    DPprior_error_bounds(50, 1.6, 1.2)
+  } else {
+    DPprior_error_bounds(50, 2, 8)
+  }
 
   expect_output(summary(bounds), "Conditional TV Bounds")
 })

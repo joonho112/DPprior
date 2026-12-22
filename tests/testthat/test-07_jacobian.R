@@ -574,6 +574,10 @@ test_that("score Jacobian meets the independent adaptive release grid", {
     stringsAsFactors = FALSE
   )
   grid <- rbind(phase3_grid, discrepancy_grid)
+  if (!.full_comparisons()) {
+    # Both grids, including the J = 2 case where the selected score fails.
+    grid <- grid[c(1, 17, 36, 37, 50, 63), ]
+  }
 
   metrics <- lapply(seq_len(nrow(grid)), function(index) {
     case <- grid[index, ]
@@ -873,7 +877,7 @@ test_that("fixed-mean slopes and reciprocal condition grades agree with independ
     c(3, 2e6, 2e6/12, -8.890005099045469e-9, 1.4526811590092619e-8),
     c(10, 3e6, 93750, -2.8611204024573913e-7, 9.807849019359350e-8)
   )
-  for (i in seq_len(nrow(cases))) {
+  for (i in .comparison_cases(seq_len(nrow(cases)), c(1, 3, 7, 10, 13))) {
     J <- cases[i, 1]
     a <- cases[i, 2]
     b <- cases[i, 3]

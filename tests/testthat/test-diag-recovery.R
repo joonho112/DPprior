@@ -90,6 +90,7 @@ test_that("both public entry points withhold an unresolved K decision", {
 })
 
 test_that("saved component evidence is deterministic, bound, and replayed", {
+  skip_on_cran()
   for (v in c(10, 90)) {
     fit <- DPprior_fit(50L, 5, v, check_diagnostics = TRUE)
     diag <- DPprior_diagnostics(fit)

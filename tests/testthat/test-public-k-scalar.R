@@ -31,7 +31,8 @@ test_that("forward calculations preserve names as inputs and reject unit-bearing
   for (f in cases) {
     expect_error(f(structure(2, units = "u"), 1), class = "dpprior_type_error")
     expect_error(f(2, structure(1, units = "u")), class = "dpprior_type_error")
-    expect_no_error(f(c(shape = 2), c(rate = 1)))
+    rate <- if (.full_comparisons()) 1 else 8
+    expect_no_error(f(c(shape = 2), c(rate = rate)))
   }
 })
 

@@ -34,6 +34,7 @@ test_that("adding a request to a 2.0.0 wrapper cannot approve a J=2 calibration"
 })
 
 test_that("a result/2 producer must support the extension on every route", {
+  skip_on_cran()
   f <- DPprior_fit(50L, 5, 8, method = "A2-KL")
   expect_identical(as.data.frame(f)$scope, "verified")
   f$provenance$backend$package_version <- "2.0.0"

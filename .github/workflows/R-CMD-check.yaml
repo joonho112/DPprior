@@ -15,6 +15,14 @@ on:
         required: true
         description: "Approved SHA-256 of DPprior_3.0.0.tar.gz"
 
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  VECLIB_MAXIMUM_THREADS: '1'
+  RCPP_PARALLEL_NUM_THREADS: '1'
+  MC_CORES: '1'
+
 permissions:
   contents: read
   actions: read
@@ -134,7 +142,7 @@ jobs:
           Rscript --vanilla - <<'RS' 2>&1 | tee evidence/min-runtime.log
           .libPaths(c(normalizePath("runtime"), .Library))
           library(DPprior, lib.loc = "runtime")
-          opt <- c("testthat","knitr","rmarkdown","ggplot2","scales","gtable","gridExtra","microbenchmark")
+          opt <- c("testthat","knitr","rmarkdown","ggplot2","gtable")
           print(sessionInfo())
           print(.libPaths())
           stopifnot(!any(opt %in% rownames(installed.packages())),
@@ -159,9 +167,9 @@ jobs:
             stopifnot(getRversion() == "4.0.0")
             options(repos = c(CRAN = "https://packagemanager.posit.co/cran/2025-02-15"))
           }
-          wanted <- c("testthat", "knitr")
+          wanted <- c("testthat", "knitr", "rmarkdown")
           if (Sys.getenv("PROFILE") == "full") {
-            wanted <- c(wanted,"ggplot2","rmarkdown","gridExtra","gtable","scales","microbenchmark")
+            wanted <- c(wanted,"ggplot2","gtable")
           }
           print(getOption("repos"))
           install.packages(wanted, dependencies = NA, Ncpus = 2L)
@@ -171,7 +179,7 @@ jobs:
           stopifnot(all(wanted %in% pkgs[, "Package"]), packageVersion("testthat") >= "3.2.1")
           if (old) stopifnot(packageVersion("testthat") == "3.2.3")
           if (Sys.getenv("PROFILE") == "minimum") {
-            stopifnot(!any(c("ggplot2","gridExtra","gtable","scales","rmarkdown","microbenchmark") %in% pkgs[, "Package"]))
+            stopifnot(!any(c("ggplot2","gtable") %in% pkgs[, "Package"]))
           } else stopifnot(packageVersion("ggplot2") >= "3.4.0")
       - name: Check tarball including manual and unit tests
         shell: bash
@@ -182,11 +190,13 @@ jobs:
           flags=(--as-cran)
           if [[ "$PROFILE" == minimum ]]; then
             export _R_CHECK_FORCE_SUGGESTS_=false
-            flags+=(--no-examples --ignore-vignettes)
+            export _R_CHECK_DEPENDS_ONLY_=true
           fi
           printf '%s\n' "${flags[@]}" > evidence/check-flags.txt
           R CMD check "${flags[@]}" "$PKGFILE" 2>&1 | tee evidence/check.log
           test -s DPprior.Rcheck/00check.log
+          grep -Eq 'PASS +[1-9][0-9]*' DPprior.Rcheck/tests/testthat.Rout
+          test -s DPprior.Rcheck/DPprior-Ex.Rout
           if grep -E 'WARNING|ERROR' DPprior.Rcheck/00check.log; then exit 1; fi
       - name: Run development tests on the unpacked candidate
         if: matrix.deps == 'full' && !cancelled()
@@ -194,13 +204,16 @@ jobs:
         env:
           NOT_CRAN: 'true'
         run: |
+          stopifnot(identical(Sys.getenv("NOT_CRAN"), "true"))
           dir.create("source-tests")
           untar(Sys.getenv("PKGFILE"), exdir = "source-tests")
           out <- testthat::test_local("source-tests/DPprior", reporter = "summary",
                                       stop_on_failure = FALSE, stop_on_warning = FALSE)
           tab <- as.data.frame(out)
           write.csv(tab[setdiff(names(tab), "result")], "evidence/development.csv", row.names = FALSE)
-          stopifnot(nrow(tab) > 0L, !any(tab$failed), !any(tab$error), !any(tab$warning))
+          device_test <- "hidden dashboards do not open the default graphics device"
+          stopifnot(nrow(tab) > 0L, !any(tab$failed), !any(tab$error), !any(tab$warning),
+                    all(tab$test[tab$skipped] == device_test))
       - name: Keep outputs for NOTE and exclusion review
         if: always()
         uses: actions/upload-artifact@v7

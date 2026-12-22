@@ -64,8 +64,8 @@ a threshold of 0.5. If the target used another threshold, check
 goal <- list(metric = "wsb_tail", threshold = 0.5,
              relation = "target", value = 0.30)
 path <- compute_tradeoff_curve(
-  J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
-  lambda_seq = c(0.25, 0.5, 0.75, 1)
+  J = 20, K_target = list(mu_K = 5, var_K = 8), target = goal,
+  lambda_seq = c(0.25, 0.5, 1)
 )
 path[c("lambda", "status", "verified", "usable", "mu_K", "achieved_weight")]
 p <- plot_tradeoff_curve(path, target_value = 0.30, base_size = 10)

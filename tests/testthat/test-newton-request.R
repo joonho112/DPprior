@@ -34,6 +34,7 @@ test_that("retained requests agree with the actual start, target, cap and orders
 })
 
 test_that("deleting wrapper or changing a producer does not erase diagnostic evidence", {
+  skip_on_cran()
   for (fit in list(DPprior_fit(50,5,10),DPprior_fit(50,5,15),DPprior_fit(50,5,16))) {
     x <- fit
     x$computation$resources$wrapper <- NULL

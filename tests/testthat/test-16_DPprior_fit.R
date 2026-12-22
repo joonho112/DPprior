@@ -91,12 +91,20 @@ test_that("A1 wrapper preserves the native scientific result", {
 })
 
 
-test_that("A2-MN wrapper preserves candidate, status, and verifier evidence", {
-  direct <- DPprior_a2_newton(20L, 4, 8, M = 80L, verbose = FALSE)
-  wrapped <- DPprior_fit(
-    20L, 4, 8, method = "A2-MN", M = 80L,
+.fit16_cv <- .consumer_fixture(function() {
+  DPprior_fit(
+    20L, 4, cv_K = sqrt(8) / 4, method = "A2-MN", M = 80L,
     check_diagnostics = FALSE
   )
+})
+
+.fit16_direct <- .consumer_fixture(function() {
+  DPprior_a2_newton(20L, 4, 8, M = 80L, verbose = FALSE)
+})
+
+test_that("A2-MN wrapper preserves candidate, status, and verifier evidence", {
+  direct <- .fit16_direct()
+  wrapped <- .consumer_a2()
   .fit16_expect_canonical(wrapped, "a2_moment")
   expect_identical(.fit16_scientific_core(wrapped),
                    .fit16_scientific_core(direct))
@@ -162,10 +170,7 @@ test_that("confidence and CV routes retain canonical request authority", {
     ]]
   ))
 
-  cv <- DPprior_fit(
-    20L, 4, cv_K = sqrt(8) / 4, method = "A2-MN", M = 80L,
-    check_diagnostics = FALSE
-  )
+  cv <- .fit16_cv()
   cv_target <- .fit16_raw(
     .fit16_raw(cv)[["target", exact = TRUE]][["K", exact = TRUE]]
   )
@@ -203,15 +208,6 @@ test_that("strict PMF and interval routes dispatch to A2-KL", {
   )
   expect_identical(pmf_target[["kind", exact = TRUE]], "pmf")
   expect_identical(pmf_target[["pmf", exact = TRUE]], pmf)
-  pmf_object <- DPprior_target_K(12L, target_pmf = pmf)
-  pmf_object_fit <- .fit16_expect_unusable_result(DPprior_fit(
-    12L, target_K = pmf_object, M = 40L,
-    check_diagnostics = FALSE
-  ), "a2_kl")
-  expect_identical(
-    .fit16_raw(pmf_object_fit)[["target", exact = TRUE]][["K", exact = TRUE]],
-    pmf_object
-  )
 
   interval <- list(
     lower = 2L, upper = 6L, type = "central_mass",
@@ -230,6 +226,25 @@ test_that("strict PMF and interval routes dispatch to A2-KL", {
   ]][["type", exact = TRUE]], "central_mass")
   expect_equal(sum(interval_target[["pmf", exact = TRUE]]), 1,
                tolerance = .TOL_PMF_SUM)
+})
+
+test_that("PMF and interval target objects preserve both A2-KL requests", {
+  skip_on_cran()
+  pmf <- rep(1 / 12, 12)
+  pmf_object <- DPprior_target_K(12L, target_pmf = pmf)
+  pmf_object_fit <- .fit16_expect_unusable_result(DPprior_fit(
+    12L, target_K = pmf_object, M = 40L,
+    check_diagnostics = FALSE
+  ), "a2_kl")
+  expect_identical(
+    .fit16_raw(pmf_object_fit)[["target", exact = TRUE]][["K", exact = TRUE]],
+    pmf_object
+  )
+
+  interval <- list(
+    lower = 2L, upper = 6L, type = "central_mass",
+    coverage = 0.8, family = "maxent"
+  )
   interval_object <- DPprior_target_K(
     20L, mu_K = 4, K_interval = interval
   )
@@ -284,10 +299,7 @@ test_that("target_K routes match scalar normalized and used authority", {
   routes <- list(
     direct = list(
       target = DPprior_target_K(20L, 4, var_K = 8),
-      scalar = function() DPprior_fit(
-        20L, 4, 8, method = "A2-MN", M = 80L,
-        check_diagnostics = FALSE
-      )
+      scalar = .consumer_a2
     ),
     confidence = list(
       target = DPprior_target_K(20L, 4, confidence = "high"),
@@ -298,10 +310,7 @@ test_that("target_K routes match scalar normalized and used authority", {
     ),
     cv = list(
       target = DPprior_target_K(20L, 4, cv_K = sqrt(8) / 4),
-      scalar = function() DPprior_fit(
-        20L, 4, cv_K = sqrt(8) / 4, method = "A2-MN", M = 80L,
-        check_diagnostics = FALSE
-      )
+      scalar = .fit16_cv
     )
   )
   for (route in routes) {
@@ -516,10 +525,7 @@ test_that("fit-attached diagnostics use the exact authority contract", {
 
 
 test_that("A2 diagnostics bind byte-identically to central orders", {
-  fit <- DPprior_fit(
-    50L, 5, 8, method = "A2-KL", M = 80L,
-    check_diagnostics = TRUE
-  )
+  fit <- .consumer_kl50()
   .fit16_expect_canonical(fit, "a2_kl")
   raw <- .fit16_raw(fit)
   expect_identical(raw[["status", exact = TRUE]], "converged")
@@ -637,6 +643,25 @@ test_that("diagnostic policy warning is emitted only after successful return", {
   .fit16_expect_canonical(condition[["result", exact = TRUE]])
 })
 
+
+test_that("a below rule compares the upper tail to the action threshold", {
+  policy <- list(
+    estimand = "W_SB", direction = "below",
+    weight_threshold = 0.5, action_threshold = 0.5
+  )
+  fit <- NULL
+  expect_warning(
+    fit <- DPprior_fit(50L, 5, 8, warning_policy = policy),
+    regexp = "P(W_SB > 0.5)", fixed = TRUE,
+    class = "dpprior_diagnostic_policy_warning"
+  )
+  record <- fit$diagnostics$policy_results[[1L]]
+  tail_prob <- prob_wsb_exceeds(0.5, fit$parameters$a, fit$parameters$b)
+  expect_equal(record$value, tail_prob)
+  expect_lt(tail_prob, policy$action_threshold)
+  expect_identical(record$outcome, "triggered")
+  expect_match(fit$diagnostics$warnings, "P(W_SB > 0.5)", fixed = TRUE)
+})
 
 test_that("W_SB warns after validation and W_max is explicit unavailable", {
   WSB_policy <- list(
@@ -854,7 +879,7 @@ test_that("forged target accessors cannot redirect wrapper target reads", {
 
 
 test_that("non-authoritative legacy-view poison cannot change science", {
-  backend <- DPprior_a2_newton(20L, 4, 8, M = 80L, verbose = FALSE)
+  backend <- .fit16_direct()
   poisoned <- .fit16_raw(backend)
   compatibility <- poisoned[["compatibility", exact = TRUE]]
   views <- compatibility[["views", exact = TRUE]]
@@ -938,11 +963,10 @@ test_that("verify_DPprior_fit validates the canonical smoke route", {
   expect_true(verify_DPprior_fit(verbose = FALSE))
 })
 
-test_that("the same finite moments bind across storage modes without changing the request", {
-  cases <- list(list(mu_K=5, var_K=10), list(mu_K=5L, var_K=10),
-    list(mu_K=5, var_K=10L), list(mu_K=5L, var_K=10L),
-    list(mu_K=5, confidence="medium"), list(mu_K=5L, confidence="medium"))
-  ref <- DPprior_fit(50L, 5, 10)
+.fit16_reference <- .consumer_fixture(function() DPprior_fit(50L, 5, 10))
+
+.fit16_check_storage <- function(cases) {
+  ref <- .fit16_reference()
   for (args in cases) {
     target <- do.call(DPprior_target_K, c(list(J = 50L), args))
     for (fit in list(do.call(DPprior_fit, c(list(J = 50L), args)),
@@ -954,6 +978,14 @@ test_that("the same finite moments bind across storage modes without changing th
       expect_identical(fit$target$K$request, target$request)
     }
   }
+  target
+}
+
+test_that("the same finite moments bind across storage modes without changing the request", {
+  target <- .fit16_check_storage(list(
+    list(mu_K = 5L, var_K = 10), list(mu_K = 5, var_K = 10L),
+    list(mu_K = 5L, confidence = "medium")
+  ))
   expect_error(DPprior_fit(50, factor("5"), 10), class = "dpprior_error")
   expect_error(DPprior_fit(51, target_K = target), class = "dpprior_target_integrity_error")
   for (name in c("support","units","implied","pmf")) {
@@ -971,6 +1003,14 @@ test_that("the same finite moments bind across storage modes without changing th
   expect_false(.dp_equal_moment_fields(list(mean = 5L), list(mean = factor("5")), "mean"))
   expect_true(.dp_equal_moment_fields(list(mu_K=5L,var_K=10), list(mu_K=5,var_K=10L),
                                       c("mu_K","var_K")))
+})
+
+test_that("remaining storage combinations agree for direct and target input", {
+  skip_on_cran()
+  .fit16_check_storage(list(
+    list(mu_K = 5, var_K = 10),
+    list(mu_K = 5L, var_K = 10L), list(mu_K = 5, confidence = "medium")
+  ))
 })
 
 test_that("ordinary scalar names do not become units or corrupt wrapper records", {

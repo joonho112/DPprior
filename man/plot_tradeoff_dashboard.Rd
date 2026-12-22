@@ -54,11 +54,11 @@ plot \code{metric = "K_loss"} with \code{\link[=plot_tradeoff_curve]{plot_tradeo
 goal <- list(metric = "wsb_tail", threshold = 0.5,
              relation = "target", value = 0.30)
 path <- compute_tradeoff_curve(
-  J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
-  lambda_seq = c(0.25, 0.5, 0.75, 1)
+  J = 20, K_target = list(mu_K = 5, var_K = 8), target = goal,
+  lambda_seq = c(0.25, 0.5, 1)
 )
-board <- plot_tradeoff_dashboard(path, w1_target_prob = 0.30, show = FALSE)
-class(board)
+# Compare the fitted probabilities with a study limit of 0.35.
+plot_tradeoff_dashboard(path, w1_target_prob = 0.35, engine = "base")
 
 }
 \seealso{

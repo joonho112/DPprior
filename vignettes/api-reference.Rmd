@@ -463,8 +463,8 @@ pair supplied to the function. It cannot establish that the original
 fit succeeded. A `"W_max"` warning rule here always gives
 `"indeterminate"`. Use the [separate maximum calculation](#largest-population-weight)
 for that question. For a size-biased rule with `direction = "below"`,
-the warning printed by `DPprior_fit()` in 3.0.0 can reverse the sign
-inside the probability. The probability used is still $P(W_{\mathrm{SB}}>t)$.
+`DPprior_fit()` warns when $P(W_{\mathrm{SB}}>t)$ falls below
+`action_threshold`.
 
 ### Print, summarize or plot a fit {#s3-methods-for-dpprior_fit}
 

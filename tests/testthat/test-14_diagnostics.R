@@ -714,3 +714,17 @@ test_that("comparison consumes canonical fits without mutating them", {
 test_that("diagnostics self-check exercises the canonical producer", {
   expect_true(verify_diagnostics(verbose = FALSE))
 })
+
+test_that("the weight grid and the old warning rule use the size-biased tail", {
+  at <- c(0.25, 0.5, 0.75)
+  weights <- w1_grid(2, 1, x_grid = at)
+  expect_identical(attr(weights, "estimand"), "W_SB")
+  expect_equal(weights$survival, prob_wsb_exceeds(at, 2, 1))
+  expect_equal(weights$cdf + weights$survival, rep(1, length(at)))
+  high <- NULL
+  expect_warning(
+    high <- check_dominance_risk(2, 1),
+    class = "dpprior_deprecated_warning"
+  )
+  expect_identical(high, weights$survival[2] > 0.3)
+})

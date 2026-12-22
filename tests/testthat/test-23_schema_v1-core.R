@@ -1119,6 +1119,13 @@
 }
 
 
+.schema23_count <- .consumer_fixture(function() {
+  DPprior_fit(
+    J = 20L, mu_K = 5, var_K = 8,
+    method = "A2-MN", M = 80L, check_diagnostics = FALSE
+  )
+})
+
 .schema23_legacy_fit <- function(lambda = 0.5,
                                  loss_type = "relative",
                                  max_iter = 50L,
@@ -1128,10 +1135,14 @@
                                  weight_target = list(prob = list(
                                    threshold = 0.5, value = 0.3
                                  ))) {
-  K_only <- DPprior_fit(
-    J = J, mu_K = mu_K, var_K = var_K,
-    method = "A2-MN", M = 80L, check_diagnostics = FALSE
-  )
+  K_only <- if (missing(J) && missing(mu_K) && missing(var_K)) {
+    .schema23_count()
+  } else {
+    DPprior_fit(
+      J = J, mu_K = mu_K, var_K = var_K,
+      method = "A2-MN", M = 80L, check_diagnostics = FALSE
+    )
+  }
   suppressWarnings(DPprior_dual(
     K_only, weight_target, lambda = lambda, max_iter = max_iter,
     M = 80L, loss_type = loss_type
@@ -1210,9 +1221,11 @@
 }
 
 
+.schema23_legacy_default <- .consumer_fixture(function() .schema23_legacy_fit())
+
 .schema23_fit <- function(mode = "a2_moment") {
   if (identical(mode, "dual_legacy")) {
-    return(.schema23_legacy_fit())
+    return(.schema23_legacy_default())
   }
   method <- switch(
     mode,
@@ -3294,7 +3307,7 @@
 }
 
 
-.schema23_sensitivity <- function() {
+.schema23_sensitivity <- .consumer_fixture(function() {
   evidence <- .schema23_sensitivity_fit_evidence()
   canonical_content <- .dp_sensitivity_canonical_string(list(
     request = .dp_sensitivity_identity_request(evidence$request),
@@ -3444,7 +3457,7 @@
     ),
     sensitivity = sensitivity
   )
-}
+})
 
 
 .schema23_sensitivity_route_evidence <- function(
@@ -3663,7 +3676,7 @@
 }
 
 
-.schema23_sensitivity_failed <- function() {
+.schema23_sensitivity_failed <- .consumer_fixture(function() {
   out <- .schema23_sensitivity()
   key <- out$sensitivity$scenarios$scenario_key[[1L]]
   failure_condition <- .schema23_sensitivity_condition(
@@ -3705,10 +3718,10 @@
   out$verification$reason <- "failed scenario evidence preserved"
   .dpprior_validate_result_v1(out)
   out
-}
+})
 
 
-.schema23_sensitivity_infeasible <- function() {
+.schema23_sensitivity_infeasible <- .consumer_fixture(function() {
   out <- .schema23_sensitivity()
   request <- list(J = 1L, target_pmf = 1, method = "A2-KL", M = 20L)
   certificate <- .schema23_sensitivity_condition(
@@ -3765,10 +3778,10 @@
   out$verification$reason <- "certified J=1 nonidentifiability reconciled"
   .dpprior_validate_result_v1(out)
   out
-}
+})
 
 
-.schema23_sensitivity_interval <- function() {
+.schema23_sensitivity_interval <- .consumer_fixture(function() {
   out <- .schema23_sensitivity()
   old_key <- out$sensitivity$scenarios$scenario_key[[1L]]
   raw_requested <- list(
@@ -3863,7 +3876,7 @@
   stopifnot(!identical(old_key, key))
   .dpprior_validate_result_v1(out)
   out
-}
+})
 
 
 .schema23_sensitivity_interval_infeasible <- function(
@@ -4804,10 +4817,7 @@ test_that("dual_legacy binds natural and forced fallback execution routes", {
 
 
 test_that("dual_legacy accepts a freshly bound A2-KL K-only baseline", {
-  K_only <- DPprior_fit(
-    J = 50L, mu_K = 5, var_K = 8, method = "A2-KL", M = 80L,
-    check_diagnostics = TRUE
-  )
+  K_only <- .consumer_kl50()
   fit <- suppressWarnings(DPprior_dual(
     K_only, list(mean = 0.3), lambda = 1, loss_type = "adaptive", M = 80L
   ))
@@ -7173,6 +7183,12 @@ test_that("opaque migration metadata cannot influence canonical consumers", {
 })
 
 
+.schema23_chisq <- .consumer_fixture(function() {
+  DPprior_a2_kl(
+    20L, list(mu_K = 4, var_K = 5), method = "chisq", M = 40L
+  )
+})
+
 test_that("native producer compatibility views stay non-authoritative", {
   fits <- list(
     a1 = DPprior_a1(50L, 5, 8),
@@ -7180,9 +7196,7 @@ test_that("native producer compatibility views stay non-authoritative", {
     a2_kl_explicit = DPprior_a2_kl(
       12L, rep(1 / 12, 12L), method = "pmf", M = 40L
     ),
-    a2_kl_chisq = DPprior_a2_kl(
-      20L, list(mu_K = 4, var_K = 5), method = "chisq", M = 40L
-    )
+    a2_kl_chisq = .schema23_chisq()
   )
   markers <- c(
     a1 = "a1_v0", a2_moment = "legacy_v2",
@@ -8631,6 +8645,23 @@ test_that("diagnostic authority fails closed and preserves approximate truth", {
 })
 
 
+.schema23_check_kl_scenario <- function(scenario) {
+  producer <- .dpprior_run_elicitation_sensitivity(
+    50L, list(scenario), M = 80L, check_diagnostics = FALSE
+  )
+  producer_raw <- unclass(producer)
+  expect_identical(producer_raw$status, "converged")
+  expect_identical(
+    producer_raw$sensitivity$fit_evidence[[1L]]$method, "A2-KL"
+  )
+  expect_invisible(.dpprior_validate_result_v1(producer))
+}
+
+test_that("A2-KL also accepts the medium confidence route", {
+  skip_on_cran()
+  .schema23_check_kl_scenario(list(mu_K = 5, confidence = "medium", method = "A2-KL"))
+})
+
 test_that("sensitivity route provenance and target authority are exact", {
   route_evidence <- list(
     direct = .schema23_sensitivity_route_evidence("direct_variance"),
@@ -8679,20 +8710,7 @@ test_that("sensitivity route provenance and target authority are exact", {
     )
     expect_invisible(.dpprior_validate_result_v1(route_objects[[name]]))
   }
-  for (scenario in list(
-    list(mu_K = 5, var_K = 8, method = "A2-KL"),
-    list(mu_K = 5, confidence = "medium", method = "A2-KL")
-  )) {
-    producer <- .dpprior_run_elicitation_sensitivity(
-      50L, list(scenario), M = 80L, check_diagnostics = FALSE
-    )
-    producer_raw <- unclass(producer)
-    expect_identical(producer_raw$status, "converged")
-    expect_identical(
-      producer_raw$sensitivity$fit_evidence[[1L]]$method, "A2-KL"
-    )
-    expect_invisible(.dpprior_validate_result_v1(producer))
-  }
+  .schema23_check_kl_scenario(list(mu_K = 5, var_K = 8, method = "A2-KL"))
   A1_diagnostic_failure <- route_objects$confidence_medium_default
   key <- A1_diagnostic_failure$sensitivity$scenarios$scenario_key[[1L]]
   diagnostic_condition <- .schema23_sensitivity_condition(
@@ -9054,9 +9072,7 @@ test_that("fit-attached diagnostics are bound to fresh canonical authority", {
   source_fits <- list(
     a1 = DPprior_a1(20L, 5, 8),
     a2_moment = DPprior_a2_newton(20L, 5, 8, M = 80L),
-    a2_kl = DPprior_a2_kl(
-      20L, list(mu_K = 4, var_K = 5), method = "chisq", M = 40L
-    )
+    a2_kl = .schema23_chisq()
   )
   attached <- lapply(source_fits, .schema23_attach_fit_diagnostics)
   for (fit in attached) {

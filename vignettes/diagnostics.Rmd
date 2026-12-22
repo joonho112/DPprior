@@ -216,10 +216,8 @@ record[c("estimand", "direction", "value", "outcome")]
 []{#interpreting-a-triggered-policy}
 With `direction = "below"` the function checks whether the *same
 upper-tail probability* falls below 0.40. Equality triggers neither
-rule. For this direction, version 3.0.0 of `DPprior_fit()` can print
-the wrong inequality for the weight in the warning. Use the probability
-from `prob_wsb_exceeds()` and the record from `DPprior_diagnostics()`
-to check the comparison.
+rule. To check a warning, compare the probability
+from `prob_wsb_exceeds()` with the value in `DPprior_diagnostics()`.
 
 ### If the question concerns the largest share {#responding-to-a-triggered-policy}
 

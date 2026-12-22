@@ -11,58 +11,6 @@
   ))
 }
 
-.viz18_a1 <- function() .viz18_cached("a1", function() {
-  DPprior_fit(
-    20L, mu_K = 4, confidence = "medium", method = "A1",
-    check_diagnostics = FALSE
-  )
-})
-
-.viz18_a2 <- function() .viz18_cached("a2", function() {
-  DPprior_fit(
-    20L, 4, 8, method = "A2-MN", M = 80L,
-    check_diagnostics = FALSE
-  )
-})
-
-.viz18_hard <- function() .viz18_cached("hard", function() {
-  fit <- DPprior_fit(
-    50L, 3, 10, method = "A2-MN", M = 80L,
-    check_diagnostics = FALSE
-  )
-  DPprior_dual_hard(
-    fit,
-    list(
-      metric = "wsb_tail", threshold = 0.5,
-      relation = "<=", bound = 0.25
-    ),
-    M = 20L, M_verify = 60L,
-    control = list(
-      scan_points = 9L, scan_keep = 5L,
-      profile_starts = 2L, maxit = 100L
-    )
-  )
-})
-
-.viz18_soft <- function() .viz18_cached("soft", function() {
-  DPprior_dual_soft(
-    .viz18_a2(),
-    list(
-      metric = "wsb_tail", relation = "target",
-      threshold = 0.5, value = 0.3
-    ),
-    lambda = 1, M_fit = 80L, M_verify = 160L
-  )
-})
-
-.viz18_legacy <- function() .viz18_cached("legacy", function() {
-  suppressWarnings(DPprior_dual(
-    .viz18_a2(),
-    list(prob = list(threshold = 0.5, value = 0.3)),
-    lambda = 1, M = 80L
-  ))
-})
-
 .viz18_no_candidate <- function() .viz18_cached("no-candidate", function() {
   fit <- DPprior_fit(
     20L, 5, 8, method = "A2-MN", M = 80L,
@@ -140,8 +88,8 @@ test_that("colors and theme retain the public visualization contract", {
 
 test_that("one canonical fit view serves A1, A2, hard, soft, and legacy", {
   fits <- list(
-    .viz18_a1(), .viz18_a2(), .viz18_hard(),
-    .viz18_soft(), .viz18_legacy()
+    .consumer_a1(), .consumer_a2(), .consumer_hard(),
+    .consumer_soft(), .consumer_legacy()
   )
   modes <- c("a1_proxy", "a2_moment", "dual_hard", "dual_soft", "dual_legacy")
   for (index in seq_along(fits)) {
@@ -167,20 +115,30 @@ test_that("one canonical fit view serves A1, A2, hard, soft, and legacy", {
   }
 })
 
-test_that("single-fit ggplot views are canonical for A1, A2, and legacy", {
-  skip_if_not_installed("ggplot2")
-  for (fit in list(.viz18_a1(), .viz18_a2(), .viz18_legacy())) {
+.viz18_single_plots <- function(fits) {
+  for (fit in fits) {
     expect_s3_class(plot_alpha_prior(fit, show = FALSE), "ggplot")
     expect_s3_class(plot_K_prior(fit, show = FALSE), "ggplot")
     expect_s3_class(plot_w1_prior(fit, show = FALSE), "ggplot")
     dashboard <- .viz18_null_device(plot_prior_dashboard(fit, show = FALSE))
     expect_true(inherits(dashboard, "gtable") || is.list(dashboard))
   }
+}
+
+test_that("single-fit ggplot views work for A2", {
+  skip_if_not_installed("ggplot2")
+  .viz18_single_plots(list(.consumer_a2()))
+})
+
+test_that("single-fit ggplot views also work for A1 and legacy", {
+  skip_on_cran()
+  skip_if_not_installed("ggplot2")
+  .viz18_single_plots(list(.consumer_a1(), .consumer_legacy()))
 })
 
 test_that("single-fit captions name status, verification, and estimand", {
   skip_if_not_installed("ggplot2")
-  a1_alpha <- plot_alpha_prior(.viz18_a1(), show = FALSE)
+  a1_alpha <- plot_alpha_prior(.consumer_a1(), show = FALSE)
   expect_match(a1_alpha$labels$caption, "mode=a1_proxy")
   expect_match(a1_alpha$labels$caption, "status=approximate")
   expect_match(a1_alpha$labels$caption, "verified=no")
@@ -188,13 +146,13 @@ test_that("single-fit captions name status, verification, and estimand", {
   expect_match(a1_alpha$labels$caption, "usable=no")
   expect_match(a1_alpha$labels$caption, "estimand=Gamma concentration")
 
-  a2_K <- plot_K_prior(.viz18_a2(), show = FALSE)
+  a2_K <- plot_K_prior(.consumer_a2(), show = FALSE)
   expect_match(a2_K$labels$caption, "scope=fit_only")
   expect_match(a2_K$labels$caption, "complete=yes")
   expect_match(a2_K$labels$caption, "target estimand=")
   expect_match(a2_K$labels$caption, "achieved estimand=")
 
-  legacy_w <- plot_w1_prior(.viz18_legacy(), show = FALSE)
+  legacy_w <- plot_w1_prior(.consumer_legacy(), show = FALSE)
   expect_match(legacy_w$labels$caption, "mode=dual_legacy")
   expect_match(legacy_w$labels$caption, "scope=history_only")
   expect_match(legacy_w$labels$caption, "deprecated legacy dual fit")
@@ -202,13 +160,47 @@ test_that("single-fit captions name status, verification, and estimand", {
 
 test_that("base show=FALSE validates but creates no plotting device", {
   before <- grDevices::dev.cur()
-  for (fit in list(.viz18_a1(), .viz18_a2(), .viz18_legacy())) {
+  for (fit in list(.consumer_a1(), .consumer_a2(), .consumer_legacy())) {
     expect_null(plot_alpha_prior(fit, engine = "base", show = FALSE))
     expect_null(plot_K_prior(fit, engine = "base", show = FALSE))
     expect_null(plot_w1_prior(fit, engine = "base", show = FALSE))
     expect_null(plot_prior_dashboard(fit, engine = "base", show = FALSE))
   }
   expect_identical(grDevices::dev.cur(), before)
+})
+
+test_that("hidden dashboards do not open the default graphics device", {
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("gtable")
+  skip_if(grDevices::dev.cur() != 1L, "A device is already open")
+  local({
+    previous <- options(device = function(...) stop("Unexpected default device"))
+    on.exit(options(previous), add = TRUE)
+    before <- grDevices::dev.list()
+    board <- plot_prior_dashboard(.consumer_a2(), show = FALSE)
+    expect_s3_class(board, "gtable")
+    expect_identical(grDevices::dev.list(), before)
+    board <- plot_dual_dashboard(.consumer_soft(), title = "Trial", show = FALSE)
+    expect_s3_class(board, "gtable")
+    expect_identical(grDevices::dev.list(), before)
+    board <- plot_tradeoff_dashboard(.viz18_curve(), show = FALSE)
+    expect_s3_class(board, "gtable")
+    expect_identical(grDevices::dev.list(), before)
+  })
+})
+
+test_that("base dashboards preserve the caller's scales and margins", {
+  .viz18_null_device({
+    graphics::par(cex = 0.95, mex = 0.93, mar = c(2, 3, 2, 1))
+    fields <- c("cex", "mex", "mar", "mai", "mfrow", "oma")
+    before <- graphics::par(fields)
+    plot_prior_dashboard(.consumer_a2(), engine = "base", title = "Trial")
+    expect_equal(graphics::par(fields), before)
+    plot_dual_dashboard(.consumer_soft(), engine = "base")
+    expect_equal(graphics::par(fields), before)
+    plot_tradeoff_dashboard(.viz18_curve(), engine = "base")
+    expect_equal(graphics::par(fields), before)
+  })
 })
 
 test_that("direct parameter plotting remains separate from fit science", {
@@ -224,7 +216,7 @@ test_that("direct parameter plotting remains separate from fit science", {
 })
 
 test_that("canonical summary uses nested target and achieved records", {
-  fit <- .viz18_a2()
+  fit <- .consumer_a2()
   raw <- unclass(fit)
   summary <- .dpprior_compute_summary(fit)
   expect_identical(
@@ -248,7 +240,7 @@ test_that("canonical summary uses nested target and achieved records", {
 })
 
 test_that("compatibility alias tampering is rejected rather than plotted", {
-  fit <- .viz18_a2()
+  fit <- .consumer_a2()
   raw <- unclass(fit)
   raw[["a"]] <- raw[["parameters", exact = TRUE]][["a", exact = TRUE]] + 10
   class(raw) <- class(fit)
@@ -268,7 +260,7 @@ test_that("canonical fit access bypasses poisoned fit accessors", {
       calls <<- calls + 1L
       stop("poison bracket")
     }, envir = environment())
-    fit <- .viz18_a2()
+    fit <- .consumer_a2()
     for (draw in list(plot_alpha_prior, plot_K_prior, plot_w1_prior)) {
       expect_null(draw(fit, engine = "base", show = FALSE))
       if (requireNamespace("ggplot2", quietly = TRUE)) {
@@ -282,7 +274,7 @@ test_that("canonical fit access bypasses poisoned fit accessors", {
 })
 
 test_that("nested canonical target classes are distilled before scientific reads", {
-  fit <- .viz18_a2()
+  fit <- .consumer_a2()
   calls <- 0L
   method_name <- "[[.dpprior_K_target"
   had_method <- exists(method_name, envir = .GlobalEnv, inherits = FALSE)
@@ -311,7 +303,7 @@ test_that("nested canonical target classes are distilled before scientific reads
 test_that("hard and soft dual comparisons use authoritative input-fit lineage", {
   skip_if_not_installed("ggplot2")
   skip_if_not_installed("gtable")
-  for (fit in list(.viz18_hard(), .viz18_soft())) {
+  for (fit in list(.consumer_hard(), .consumer_soft())) {
     expect_null(plot_dual_comparison(
       fit, engine = "base", show = FALSE
     ))
@@ -325,8 +317,8 @@ test_that("hard and soft dual comparisons use authoritative input-fit lineage", 
 test_that("dual summary is hard-constraint or soft-tradeoff specific", {
   skip_if_not_installed("ggplot2")
   for (case in list(
-    list(fit = .viz18_hard(), required = "Constraint", absent = "Lambda"),
-    list(fit = .viz18_soft(), required = "Lambda", absent = "Constraint")
+    list(fit = .consumer_hard(), required = "Constraint", absent = "Lambda"),
+    list(fit = .consumer_soft(), required = "Lambda", absent = "Constraint")
   )) {
     dual <- .dpprior_visualization_dual_view(case$fit)
     baseline <- dual$baseline$parameters
@@ -348,14 +340,14 @@ test_that("dual summary is hard-constraint or soft-tradeoff specific", {
 
 test_that("explicit comparison baseline must exactly match provenance.input_fit", {
   expect_null(plot_dual_comparison(
-    .viz18_soft(), .viz18_a2(), engine = "base", show = FALSE
+    .consumer_soft(), .consumer_a2(), engine = "base", show = FALSE
   ))
   mismatch <- DPprior_fit(
     20L, 4.2, 8, method = "A2-MN", M = 80L,
     check_diagnostics = FALSE
   )
   condition <- .viz18_capture(plot_dual_comparison(
-    .viz18_soft(), mismatch, engine = "base", show = FALSE
+    .consumer_soft(), mismatch, engine = "base", show = FALSE
   ))
   expect_s3_class(condition, "dpprior_visualization_input_error")
   expect_identical(condition$code, "comparison_input_fit_mismatch")
@@ -365,7 +357,7 @@ test_that("explicit comparison baseline must exactly match provenance.input_fit"
     20L, 4, 8, M = 80L, M_verify = 240L, verbose = FALSE
   )
   condition <- .viz18_capture(plot_dual_comparison(
-    .viz18_soft(), different_verifier, engine = "base", show = FALSE
+    .consumer_soft(), different_verifier, engine = "base", show = FALSE
   ))
   expect_s3_class(condition, "dpprior_visualization_input_error")
   expect_identical(condition$code, "comparison_input_fit_mismatch")
@@ -374,7 +366,7 @@ test_that("explicit comparison baseline must exactly match provenance.input_fit"
 test_that("legacy comparison is typed unavailable and never uses compatibility", {
   for (fun in list(plot_dual_comparison, plot_dual_dashboard)) {
     condition <- .viz18_capture(fun(
-      .viz18_legacy(), engine = "base", show = FALSE
+      .consumer_legacy(), engine = "base", show = FALSE
     ))
     expect_s3_class(condition, "dpprior_s3_unavailable_error")
     expect_s3_class(condition, "dpprior_visualization_data_error")
@@ -396,7 +388,7 @@ test_that("candidate NULL is a typed visualization data error", {
 
 test_that("non-dual input to a dual view fails typed", {
   condition <- .viz18_capture(plot_dual_comparison(
-    .viz18_a2(), engine = "base", show = FALSE
+    .consumer_a2(), engine = "base", show = FALSE
   ))
   expect_s3_class(condition, "dpprior_visualization_input_error")
   expect_identical(condition$code, "visualization_not_dual_fit")
@@ -843,7 +835,7 @@ test_that("a fresh PMF does not approve an incomplete request", {
 })
 
 test_that("a finite parameter-boundary candidate is drawn separately", {
-  source <- .viz18_a2()
+  source <- .consumer_a2()
   limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
   curve <- compute_tradeoff_curve(
     20L, list(mu_K = 4, var_K = 8), lambda_seq = c(0.2, 0.5, 1),

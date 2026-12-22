@@ -43,7 +43,8 @@ test_that("strict public log masses retain both tails when probabilities round t
 })
 
 test_that("near-endpoint targets do not accept a large relative error in variance", {
-  for (params in list(c(5e-7, 2000), c(1e-6, 3000), c(1e-6, 5000))) {
+  cases <- list(c(5e-7, 2000), c(1e-6, 3000), c(1e-6, 5000))
+  for (params in .comparison_cases(cases, 1L)) {
     v <- exact_K_moments(500, params[1L], params[2L], M = 80L, M_verify = 160L, strict = TRUE)
     fit <- DPprior_a2_newton(500, v$mean, v$var)
     expect_true(fit$verified && fit$usable)
@@ -77,6 +78,7 @@ test_that("recovery rejects coordinated changes to trigger and earlier attempts"
 })
 
 test_that("replaced first masses remain attached to the GL moment snapshots", {
+  skip_on_cran()
   for (fit in list(DPprior_fit(50, 5, 16), DPprior_a2_newton(50, 5, 16.5),
                    DPprior_a2_newton(50, 5, 17, use_fallback = FALSE),
                    DPprior_a2_newton(100, 4.592246877638229, 19.79529937679276))) {

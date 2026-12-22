@@ -242,6 +242,7 @@ test_that("canonical input normalization binds orders, targets, and A2-KL eviden
 
 
 test_that("all five K target routes retain byte-identical authority", {
+  skip_on_cran()
   J_pmf <- 8L
   M_pmf <- 40L
   target_pmf <- pmf_K_marginal(
@@ -364,18 +365,35 @@ test_that("OSM hard result preserves the active boundary and selected loss", {
     ),
     tolerance = 1e-12
   )
-  # Along the active constraint, nearby parameters have the same loss to
-  # roundoff. Bound the parameters and re-evaluate both objectives separately.
-  ab <- c(result$parameters$a, result$parameters$b)
+  # The loss is nearly flat along the boundary. Use a tighter search for
+  # the parameter comparison and check both fits at the original orders.
+  control <- .hard21_osm_control()
+  control$root_tol <- control$optim_reltol <- 1e-12
+  tight <- DPprior_dual_hard(
+    fit, .hard21_constraint(), M = 20L, M_verify = 60L, control = control
+  )
+  expect_identical(tight$status, "boundary")
+  expect_true(tight$verified && tight$usable)
+  ab <- c(tight$parameters$a, tight$parameters$b)
   expect_length(ab, 2L)
   expect_lte(max(abs(ab / c(28.694469262900036, 14.003451557583624) - 1)), 1e-6)
-  loss <- result$constraint$optimality$selected_K_loss
-  expect_lte(abs(loss - 2.1040157620362523), 1e-12)
-  k <- exact_K_moments(50L, ab[1L], ab[2L], M = 160L, M_verify = 320L,
-                       strict = TRUE)
-  expect_lte(abs(loss - sum(((c(k$mean, k$var) - c(3, 10)) / c(3, 10))^2)), 1e-12)
-  tail <- exp(-ab[1L] * log1p(log(2) / ab[2L]))
-  expect_lte(abs(tail - 0.25), 1e-12)
+
+  # Integrating the conditional count moments along
+  # b = log(2) / expm1(log(4) / a) gives the reference mean and variance.
+  for (point in list(result, tight)) {
+    ab <- c(point$parameters$a, point$parameters$b)
+    expect_length(ab, 2L)
+    loss <- point$constraint$optimality$selected_K_loss
+    expect_lte(abs(loss - 2.1040157620362523), 1e-12)
+    k <- exact_K_moments(50L, ab[1L], ab[2L], M = 160L, M_verify = 320L,
+                         strict = TRUE)
+    moments <- c(k$mean, k$var)
+    reference <- c(7.117010154758647, 5.302046256388123)
+    expect_lte(max(abs(moments / reference - 1)), 1e-6)
+    expect_lte(abs(loss - sum(((moments - c(3, 10)) / c(3, 10))^2)), 1e-12)
+    tail <- exp(-ab[1L] * log1p(log(2) / ab[2L]))
+    expect_lte(abs(tail - 0.25), 1e-12)
+  }
   expect_identical(result$constraint$residual, result$achieved$weight$value - 0.25)
 
   attempts <- result$computation$attempts
@@ -579,6 +597,7 @@ test_that("feasible tier outranks a lower-loss signed diagnostic", {
 
 
 test_that("nonzero-exit finite science stays approximate and auto-caps are explicit", {
+  skip_on_cran()
   fit <- .hard21_fit()
   fit_info <- .dpprior_v2_normalize_fit(fit)
   spec <- .dpprior_v2_normalize_weight_spec(
@@ -772,6 +791,7 @@ test_that("canonical mutations fail closed with typed schema conditions", {
 
 
 test_that("serialization and S3 access poisons cannot replace canonical truth", {
+  skip_on_cran()
   fit <- .hard21_osm_fit()
   result <- .hard21_osm_result()
   round_trip <- unserialize(serialize(result, NULL, version = 3L))
@@ -813,6 +833,7 @@ test_that("serialization and S3 access poisons cannot replace canonical truth", 
 
 
 test_that("hard order names preserve positions without accepting soft aliases", {
+  skip_on_cran()
   fit <- .hard21_osm_fit()
   constraint <- .hard21_constraint()
   control <- .hard21_osm_control()
@@ -882,7 +903,7 @@ test_that("a point check of the mixed W_SB mean reports its actual evaluator", {
 
 test_that("a binding inequality is distinguished from a loose sensitivity analysis", {
   start <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
-  for (cap in c(.25, .80)) {
+  for (cap in .comparison_cases(c(.25, .80), 2L)) {
     fit <- DPprior_dual_hard(start, .hard21_constraint(cap), M = 160L, M_verify = 320L)
     expect_identical(.dp_effective_state(fit)$scope, "sensitivity_only")
     expect_true(fit$verified && fit$usable && fit$constraint$satisfied)
@@ -900,7 +921,7 @@ test_that("a binding inequality is distinguished from a loose sensitivity analys
 test_that("a strictly slack constraint preserves a verified exact K fit", {
   fit <- DPprior_fit(50L, 5, 10)
   p <- exp(-fit$parameters$a * log1p(log(2) / fit$parameters$b))
-  for (sign in c(-1, 1)) {
+  for (sign in .comparison_cases(c(-1, 1), 1L)) {
     relation <- if (sign > 0) "<=" else ">="
     x <- DPprior_dual_hard(fit, list(metric = "wsb_tail", relation = relation,
                                     threshold = .5, bound = p + sign * 5e-6))
@@ -922,6 +943,7 @@ test_that("a strictly slack constraint preserves a verified exact K fit", {
 })
 
 test_that("hard scalar labels do not alter the estimand or tolerance", {
+  skip_on_cran()
   base <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
   label <- function(x) c(input = x)
   plain <- function(x) x

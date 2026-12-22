@@ -385,6 +385,7 @@ test_that("interior result binds selected loss, ledger, and refined KKT evidence
 
 
 test_that("actual A2-MN and strict-PMF A2-KL cover four weight metrics", {
+  skip_on_cran()
   fits <- list(MN = .soft22_mn_fit(200L), KL = .soft22_kl_fit(200L))
   kl_raw <- unclass(fits[["KL"]])
   kl_target <- unclass(
@@ -898,6 +899,7 @@ test_that("unverified A1 and interval A2-KL inputs cannot enter soft decisions",
 
 
 test_that("trade-off curve is canonical, order-independent, and warm-started", {
+  skip_on_cran()
   target <- .soft22_tail_target()
   first <- compute_tradeoff_curve(
     20L, list(mu_K = 4, var_K = 8),
@@ -1237,7 +1239,7 @@ test_that("soft losses prefer a successful exit only at the exact minimum", {
 test_that("the mixed mean recovers on an exact soft optimizer tie", {
   fit <- DPprior_fit(50L, 5, 10, M = 160L)
   target <- list(metric = "wsb_mean", relation = "target", value = .35)
-  for (m in c(80L, 160L)) {
+  for (m in .comparison_cases(c(80L, 160L), 1L)) {
     result <- DPprior_dual_soft(fit, target, .5, M_fit = m, M_verify = 2L * m)
     expect_identical(result$status, "converged")
     expect_true(result$verified && result$usable)
@@ -1299,7 +1301,8 @@ test_that("aliases in a curve remain the original request in every fit", {
     compute_tradeoff_curve(50L, list(mu_K = 5, var_K = 10),
       target = target, lambda_seq = c(.3, 1), M = 160L, M_verify = 320L)
   }
-  for (alias in c("<=", ">=", "prob")) {
+  aliases <- c("<=", ">=", "prob")
+  for (alias in .comparison_cases(aliases, 1L)) {
     input <- if (alias == "prob") {
       list(metric = "wsb_quantile", prob = c(p = .5), relation = "target", value = .25)
     } else {

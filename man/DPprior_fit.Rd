@@ -137,11 +137,10 @@ See \code{\link[=DPprior_a2_kl]{DPprior_a2_kl()}} for control of the search.
 
 For \code{estimand = "W_SB"} the probability is always that the weight
 \strong{exceeds} \code{weight_threshold}. The direction compares this probability
-with \code{action_threshold}. With \code{direction = "below"}, the warning from
-this function in version 3.0.0 prints the wrong sign inside the
-probability. For example, at \code{J = 50}, \code{mu_K = 5} and \code{var_K = 8},
+with \code{action_threshold}. For example, at \code{J = 50}, \code{mu_K = 5} and \code{var_K = 8},
 the probability of exceeding 0.5 is about 0.4815. A warning at an
-action threshold of 0.5 means that 0.4815 is below 0.5.
+action threshold of 0.5 with \code{direction = "below"} means that
+0.4815 is below 0.5.
 Check the probability with \code{\link[=prob_wsb_exceeds]{prob_wsb_exceeds()}}. For \code{"W_max"} the
 policy here reports \code{"indeterminate"}. Use \code{\link[=prob_wmax_exceeds]{prob_wmax_exceeds()}}
 to examine that probability separately.

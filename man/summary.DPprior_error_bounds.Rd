@@ -20,6 +20,6 @@ Use the table to see how the two sources of approximation error
 vary with the concentration. The total column is an upper bound.
 }
 \examples{
-x <- DPprior_error_bounds(50, 1.6, 1.2)
+x <- DPprior_error_bounds(10, a = 2, b = 8)
 summary(x)
 }

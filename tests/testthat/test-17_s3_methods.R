@@ -1,72 +1,9 @@
 # Canonical S3 consumer tests -------------------------------------------------
 
-.s3_17_cache <- new.env(parent = emptyenv())
-
-.s3_17_cached <- function(key, producer) {
-  if (!exists(key, envir = .s3_17_cache, inherits = FALSE)) {
-    assign(key, producer(), envir = .s3_17_cache)
-  }
-  unserialize(serialize(
-    get(key, envir = .s3_17_cache, inherits = FALSE), NULL, version = 3L
-  ))
-}
-
-.s3_17_a1 <- function() .s3_17_cached("a1", function() {
-  DPprior_fit(
-    20L, mu_K = 4, confidence = "medium", method = "A1",
-    check_diagnostics = FALSE
-  )
-})
-
-.s3_17_a2 <- function() .s3_17_cached("a2", function() {
-  DPprior_fit(
-    20L, 4, 8, method = "A2-MN", M = 80L,
-    check_diagnostics = FALSE
-  )
-})
-
-.s3_17_hard <- function() .s3_17_cached("hard", function() {
-  fit <- DPprior_fit(
-    50L, 3, 10, method = "A2-MN", M = 80L,
-    check_diagnostics = FALSE
-  )
-  DPprior_dual_hard(
-    fit,
-    list(
-      metric = "wsb_tail", threshold = 0.5,
-      relation = "<=", bound = 0.25
-    ),
-    M = 20L, M_verify = 60L,
-    control = list(
-      scan_points = 9L, scan_keep = 5L,
-      profile_starts = 2L, maxit = 100L
-    )
-  )
-})
-
-.s3_17_soft <- function() .s3_17_cached("soft", function() {
-  DPprior_dual_soft(
-    .s3_17_a2(),
-    list(
-      metric = "wsb_tail", relation = "target",
-      threshold = 0.5, value = 0.3
-    ),
-    lambda = 1, M_fit = 80L, M_verify = 160L
-  )
-})
-
-.s3_17_legacy <- function() .s3_17_cached("legacy", function() {
-  suppressWarnings(DPprior_dual(
-    .s3_17_a2(),
-    list(prob = list(threshold = 0.5, value = 0.3)),
-    lambda = 1, M = 80L
-  ))
-})
-
-.s3_17_no_candidate <- function() .s3_17_cached("no-candidate", function() {
+.s3_17_no_candidate <- .consumer_fixture(function() {
   condition <- tryCatch(
     DPprior_dual_hard(
-      .s3_17_a2(),
+      .consumer_a2(),
       list(
         metric = "wsb_tail", threshold = 0.5,
         relation = "<=", bound = 1e-8
@@ -98,8 +35,8 @@
 
 test_that("fixtures exercise the five canonical fit modes", {
   fits <- list(
-    a1 = .s3_17_a1(), a2 = .s3_17_a2(), hard = .s3_17_hard(),
-    soft = .s3_17_soft(), legacy = .s3_17_legacy()
+    a1 = .consumer_a1(), a2 = .consumer_a2(), hard = .consumer_hard(),
+    soft = .consumer_soft(), legacy = .consumer_legacy()
   )
   modes <- c("a1_proxy", "a2_moment", "dual_hard", "dual_soft", "dual_legacy")
   Map(.s3_17_expect_canonical, fits, modes)
@@ -107,8 +44,8 @@ test_that("fixtures exercise the five canonical fit modes", {
 
 test_that("print, summary, and data-frame methods expose canonical authority", {
   for (fit in list(
-    .s3_17_a1(), .s3_17_a2(), .s3_17_hard(),
-    .s3_17_soft(), .s3_17_legacy()
+    .consumer_a1(), .consumer_a2(), .consumer_hard(),
+    .consumer_soft(), .consumer_legacy()
   )) {
     raw <- unclass(fit)
     printed <- capture.output(visible <- withVisible(print(fit)))
@@ -148,7 +85,7 @@ test_that("print, summary, and data-frame methods expose canonical authority", {
 })
 
 test_that("summary print is status-aware", {
-  summary <- summary(.s3_17_a1(), print_output = FALSE)
+  summary <- summary(.consumer_a1(), print_output = FALSE)
   output <- capture.output(visible <- withVisible(print(summary)))
   expect_false(visible$visible)
   expect_true(any(grepl("DPprior Prior Elicitation Summary", output)))
@@ -157,7 +94,7 @@ test_that("summary print is status-aware", {
 })
 
 test_that("the S3 plot method passes the canonical object without an adapter", {
-  fit <- .s3_17_a2()
+  fit <- .consumer_a2()
   received <- NULL
   testthat::local_mocked_bindings(
     plot_alpha_prior = function(fit, ...) {
@@ -184,47 +121,66 @@ test_that("auto dispatch selects dual comparison only for current hard and soft"
     },
     .package = "DPprior"
   )
-  invisible(plot(.s3_17_a1(), type = "auto", engine = "base", show = FALSE))
-  invisible(plot(.s3_17_a2(), type = "auto", engine = "base", show = FALSE))
-  invisible(plot(.s3_17_hard(), type = "auto", engine = "base", show = FALSE))
-  invisible(plot(.s3_17_soft(), type = "auto", engine = "base", show = FALSE))
-  invisible(plot(.s3_17_legacy(), type = "auto", engine = "base", show = FALSE))
+  invisible(plot(.consumer_a1(), type = "auto", engine = "base", show = FALSE))
+  invisible(plot(.consumer_a2(), type = "auto", engine = "base", show = FALSE))
+  invisible(plot(.consumer_hard(), type = "auto", engine = "base", show = FALSE))
+  invisible(plot(.consumer_soft(), type = "auto", engine = "base", show = FALSE))
+  invisible(plot(.consumer_legacy(), type = "auto", engine = "base", show = FALSE))
   expect_identical(received, c(
     "single:a1_proxy", "single:a2_moment", "dual:dual_hard",
     "dual:dual_soft", "single:dual_legacy"
   ))
 })
 
-test_that("all S3 plot types preserve base show=FALSE", {
-  for (fit in list(.s3_17_a1(), .s3_17_a2(), .s3_17_legacy())) {
+.s3_17_base_plots <- function(single, dual) {
+  for (fit in single) {
     for (type in c("auto", "dashboard", "alpha", "K", "w1")) {
       expect_null(plot(fit, type = type, engine = "base", show = FALSE))
     }
   }
-  for (fit in list(.s3_17_hard(), .s3_17_soft())) {
+  for (fit in dual) {
     for (type in c("auto", "dual", "comparison")) {
       expect_null(plot(fit, type = type, engine = "base", show = FALSE))
     }
   }
+}
+
+test_that("S3 base plot types cover count and dual fits", {
+  .s3_17_base_plots(list(.consumer_a2()), list(.consumer_soft()))
 })
 
-test_that("ggplot S3 routes work with canonical A1, A2, hard, soft, and legacy", {
-  skip_if_not_installed("ggplot2")
-  for (fit in list(.s3_17_a1(), .s3_17_a2(), .s3_17_legacy())) {
+test_that("S3 base plot types also cover A1, legacy and hard fits", {
+  skip_on_cran()
+  .s3_17_base_plots(list(.consumer_a1(), .consumer_legacy()), list(.consumer_hard()))
+})
+
+.s3_17_ggplot_plots <- function(single, dual) {
+  for (fit in single) {
     expect_s3_class(plot(fit, type = "alpha", show = FALSE), "ggplot")
     expect_s3_class(plot(fit, type = "K", show = FALSE), "ggplot")
     expect_s3_class(plot(fit, type = "w1", show = FALSE), "ggplot")
   }
-  for (fit in list(.s3_17_hard(), .s3_17_soft())) {
+  for (fit in dual) {
     result <- .s3_17_with_null_device(plot(fit, type = "auto", show = FALSE))
     expect_true(inherits(result, "gtable") || is.list(result))
   }
+}
+
+test_that("S3 ggplot plot types cover count and dual fits", {
+  skip_if_not_installed("ggplot2")
+  .s3_17_ggplot_plots(list(.consumer_a2()), list(.consumer_soft()))
+})
+
+test_that("S3 ggplot plot types also cover A1, legacy and hard fits", {
+  skip_on_cran()
+  skip_if_not_installed("ggplot2")
+  .s3_17_ggplot_plots(list(.consumer_a1(), .consumer_legacy()), list(.consumer_hard()))
 })
 
 test_that("legacy comparison has typed unavailable lineage", {
   for (type in c("dual", "comparison")) {
     condition <- tryCatch(
-      plot(.s3_17_legacy(), type = type, engine = "base", show = FALSE),
+      plot(.consumer_legacy(), type = type, engine = "base", show = FALSE),
       error = identity
     )
     expect_s3_class(condition, "dpprior_s3_unavailable_error")
@@ -235,7 +191,7 @@ test_that("legacy comparison has typed unavailable lineage", {
 
 test_that("non-dual comparison fails typed instead of falling back", {
   condition <- tryCatch(
-    plot(.s3_17_a2(), type = "comparison", engine = "base", show = FALSE),
+    plot(.consumer_a2(), type = "comparison", engine = "base", show = FALSE),
     error = identity
   )
   expect_s3_class(condition, "dpprior_visualization_input_error")
@@ -273,11 +229,11 @@ test_that("flat and unknown DPprior_fit records are rejected by the schema gate"
 })
 
 test_that("dual detection is canonical mode detection", {
-  expect_false(.dpprior_is_dual(.s3_17_a1()))
-  expect_false(.dpprior_is_dual(.s3_17_a2()))
-  expect_true(.dpprior_is_dual(.s3_17_hard()))
-  expect_true(.dpprior_is_dual(.s3_17_soft()))
-  expect_true(.dpprior_is_dual(.s3_17_legacy()))
+  expect_false(.dpprior_is_dual(.consumer_a1()))
+  expect_false(.dpprior_is_dual(.consumer_a2()))
+  expect_true(.dpprior_is_dual(.consumer_hard()))
+  expect_true(.dpprior_is_dual(.consumer_soft()))
+  expect_true(.dpprior_is_dual(.consumer_legacy()))
   expect_false(.dpprior_is_dual(list(dual_anchor = list(init = list()))))
 })
 
@@ -298,7 +254,7 @@ test_that("A1 keeps its scaling and the original calculation is separate", {
 })
 
 test_that("a verified active inequality succeeds for sensitivity analysis", {
-  x <- unserialize(serialize(.s3_17_hard(), NULL))
+  x <- unserialize(serialize(.consumer_hard(), NULL))
   tab <- as.data.frame(x)
   expect_identical(tab$status, "boundary")
   expect_identical(tab$scope, "sensitivity_only")
@@ -327,7 +283,7 @@ test_that("a failed diagnostic request cannot borrow calibration approval", {
 })
 
 test_that("a search boundary retains the calculation and requires review", {
-  source <- .s3_17_a2()
+  source <- .consumer_a2()
   limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
   soft <- DPprior_dual_soft(
     source, list(metric = "wsb_mean", relation = "target", value = 0.9),

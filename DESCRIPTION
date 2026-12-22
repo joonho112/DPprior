@@ -27,15 +27,12 @@ Imports:
     graphics
 Suggests:
     ggplot2 (>= 3.4.0),
-    gridExtra,
     knitr,
     rmarkdown,
     testthat (>= 3.2.1),
-    gtable,
-    scales,
-    microbenchmark
+    gtable
 Config/testthat/edition: 3
-VignetteBuilder: knitr
+VignetteBuilder: knitr, rmarkdown
 URL: https://joonho112.github.io/DPprior/,
     https://github.com/joonho112/DPprior
 BugReports: https://github.com/joonho112/DPprior/issues

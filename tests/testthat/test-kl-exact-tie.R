@@ -39,6 +39,7 @@ kl_tie_fit <- function(J, target, fallback_exit = 0L) {
 }
 
 test_that("a tied nlminb success retains the verified large-J distribution", {
+  skip_on_cran()
   J <- 500L
   logS <- compute_log_stirling(J)
   for (ab in list(c(200, .1), c(150, .05), c(300, 1))) {

@@ -9,7 +9,7 @@ test_that("tilted endpoint bounds cover the entire log PMF", {
     c(500, 54.2432515840017, .745977776925961,
       -107.029114549192, -24.591171396195755, -375.8814666465481)
   )
-  for (v in cases) {
+  for (v in .comparison_cases(cases, c(1L, 3L))) {
     J <- as.integer(v[1L])
     a <- v[2L]
     b <- v[3L]

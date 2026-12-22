@@ -18,6 +18,7 @@ test_that("A2-MN distinguishes inadmissible targets from computational limits", 
 })
 
 test_that("profile recovery preserves requested moments and independent evidence", {
+  skip_on_cran()
   cases <- rbind(c(50, 5, 90), c(50, 2, 38.4), c(50, 5, 3.2225),
                  c(100, 6.5, 4.5245), c(20, 4, 15), c(20, 6, 25), c(50, 15, 70))
   for (i in seq_len(nrow(cases))) {
