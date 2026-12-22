@@ -7013,8 +7013,13 @@ test_that("A2 migration target and optional fixed audit are fully bound", {
     audit <- migrated$compatibility$views$fixed_candidate_recomputation
     for (field in names(audit)) {
       forged <- migrated
-      forged$compatibility$views$fixed_candidate_recomputation[[field]] <-
+      # With M = 80 the first valid verification order is 160.
+      value <- if (field == "M_verification") {
+        159L
+      } else {
         .schema23_mutate_plain_leaf(audit[[field, exact = TRUE]])
+      }
+      forged$compatibility$views$fixed_candidate_recomputation[[field]] <- value
       expect_error(.dpprior_validate_result_v1(forged),
                    class = "dpprior_schema_error")
 
@@ -7053,6 +7058,27 @@ test_that("A2 migration target and optional fixed audit are fully bound", {
     expect_invisible(.dpprior_validate_result_v1(conservative_downgrade))
     expect_false(conservative_downgrade$usable)
     expect_false(conservative_downgrade$verified)
+  }
+})
+
+
+test_that("A2 migration checks the stored values at the recorded order", {
+  for (mode in c("a2_moment", "a2_kl")) {
+    relabeled <- .schema23_migrated_A2(mode, verify = TRUE, M_verify = 160L)
+    fresh <- .schema23_migrated_A2(mode, verify = TRUE, M_verify = 161L)
+    expect_invisible(.dpprior_validate_result_v1(fresh))
+
+    # Adjacent orders can give identical values after rounding. A change
+    # of order alone is detectable only if a stored value differs.
+    relabeled$compatibility$views$fixed_candidate_recomputation$
+      M_verification <- 161L
+    if (identical(relabeled$compatibility$views$fixed_candidate_recomputation,
+                  fresh$compatibility$views$fixed_candidate_recomputation)) {
+      expect_invisible(.dpprior_validate_result_v1(relabeled))
+    } else {
+      expect_error(.dpprior_validate_result_v1(relabeled),
+                   class = "dpprior_schema_error")
+    }
   }
 })
 
