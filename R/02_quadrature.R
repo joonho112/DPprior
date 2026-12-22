@@ -221,71 +221,69 @@
 }
 
 
-#' Gauss-Laguerre Quadrature Nodes and Weights
+#' Compute generalized Gauss-Laguerre nodes and weights
 #'
-#' Computes generalized Gauss-Laguerre quadrature nodes and weights via
-#' eigendecomposition of the Jacobi matrix. These are used to approximate
-#' integrals of the form \eqn{\int_0^\infty f(x) x^\beta e^{-x} dx}.
+#' Use the rule to approximate an integral with weight
+#' \eqn{x^\beta e^{-x}}{x^beta * exp(-x)} on the positive real line. The argument
+#' `alpha_param` supplies \eqn{\beta}{beta}. With the unnormalized weights
+#' \eqn{w_m}, the approximation is
+#' \deqn{\int_0^\infty f(x)x^\beta e^{-x}\,dx
+#'   \approx \sum_{m=1}^M w_m f(x_m).}{integral(0,Inf) f(x) * x^beta * exp(-x) dx is approximately sum(m=1,...,M) w_m * f(x_m).}
 #'
-#' @param M Integer; number of quadrature nodes (at least 1, typically 40-120).
-#' @param alpha_param Numeric; Laguerre parameter (must be > -1).
-#'   For standard Laguerre polynomials, use 0. For integrating against
-#'   Gamma(a, b), use \code{alpha_param = a - 1}.
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{nodes}}{Numeric vector of quadrature nodes \eqn{x_m}.}
-#'     \item{\code{weights}}{Numeric vector of quadrature weights \eqn{w_m}.}
-#'     \item{\code{weights_log}}{Numeric vector of \eqn{\log(w_m)} for
-#'       numerical stability.}
-#'   }
-#'   The list also carries a \code{quadrature_metadata} attribute recording
-#'   node count, Laguerre parameter, algorithm, and cache provenance.
+#' @param M Number of nodes, an integer from 1 to 512.
+#' @param alpha_param Finite exponent greater than -1. The default
+#'   of zero gives the standard Laguerre rule. For a Gamma distribution
+#'   with shape `a` use `a - 1`. See [build_gamma_quadrature()] to
+#'   account for the rate.
 #'
 #' @details
-#' The algorithm constructs a tridiagonal Jacobi matrix \eqn{J} of size
-#' \eqn{M \times M}:
-#' \itemize{
-#'   \item Diagonal: \eqn{a_k = 2k + 1 + \alpha} for \eqn{k = 0, \ldots, M-1}
-#'   \item Off-diagonal: \eqn{b_k = \sqrt{k(k + \alpha)}} for \eqn{k = 1, \ldots, M-1}
-#' }
-#' Eigendecomposition \eqn{J = V D V^T} yields:
-#' \itemize{
-#'   \item Nodes = eigenvalues (diagonal of \eqn{D})
-#'   \item Weights = \eqn{\Gamma(\alpha + 1) \cdot V[1,:]^2}
-#' }
+#' The generalized Laguerre polynomials are orthogonal under this
+#' weight. The Golub-Welsch method uses their symmetric tridiagonal
+#' Jacobi matrix of order \eqn{M}. Its diagonal entries are
+#' \eqn{2k + 1 + \beta}{2k + 1 + beta} for \eqn{k = 0,\ldots,M-1}{k = 0,...,M-1}. The adjacent
+#' off-diagonal entries are \eqn{\sqrt{k(k+\beta)}}{sqrt(k*(k+beta))} for
+#' \eqn{k = 1,\ldots,M-1}{k = 1,...,M-1}. The eigenvalues give the nodes. The squared
+#' first entries of the corresponding unit eigenvectors give the
+#' normalized weights.
 #'
-#' The generalized Laguerre polynomials \eqn{L_n^{(\alpha)}(x)} are orthogonal
-#' with respect to the weight function \eqn{w(x) = x^\alpha e^{-x}} on
-#' \eqn{[0, \infty)}.
+#' @return A list of four numeric vectors, each of length `M`.
+#'
+#'   * `nodes` gives the points \eqn{x_m} in increasing order.
+#'   * `weights` gives the integration weights. In exact arithmetic they
+#'     sum to \eqn{\Gamma(\beta+1)}{Gamma(beta+1)}. Large exponents can give `Inf`.
+#'   * `weights_log` gives their natural logarithms.
+#'   * `weights_norm` gives weights scaled to sum to one. Small weights
+#'     can round to zero, in which case `weights_log` can contain `-Inf`.
+#'
+#'   The `quadrature_metadata` attribute records the order, exponent,
+#'   algorithm, number of zero normalized weights, and whether the
+#'   function reused a previously computed rule.
 #'
 #' @examples
-#' # Standard Laguerre (alpha_param = 0)
-#' quad <- gauss_laguerre_nodes(40)
-#' sum(quad$weights)  # Should equal Gamma(1) = 1
+#' q <- gauss_laguerre_nodes(40)
+#' sum(q$weights)                           # Gamma(1) = 1
 #'
-#' # For Gamma(2.5, b) integration, use alpha_param = 1.5
-#' quad <- gauss_laguerre_nodes(80, alpha_param = 1.5)
-#' sum(quad$weights)  # Should equal Gamma(2.5)
+#' q <- gauss_laguerre_nodes(80, alpha_param = 1.5)
+#' c(raw = sum(q$weights), expected = gamma(2.5))
+#' sum(q$weights_norm)                      # 1
 #'
 #' @references
 #' Golub, G. H., & Welsch, J. H. (1969). Calculation of Gauss Quadrature Rules.
 #' \emph{Mathematics of Computation}, 23(106), 221-230.
 #'
-#' @seealso \code{\link{build_gamma_quadrature}} for Gamma distribution integration,
-#'   \code{\link{integrate_gamma}} for high-level expectation computation
+#' @seealso [build_gamma_quadrature()], [integrate_gamma()].
 #'
 #' @export
 gauss_laguerre_nodes <- function(M, alpha_param = 0) {
   # Input validation
-  if (!is.numeric(M) || length(M) != 1L || !is.finite(M) ||
+  if (!.dpprior_is_plain_numeric(M) || length(M) != 1L || !is.finite(M) ||
       M != floor(M) || M < 1L) {
     .dpprior_abort_legacy_numeric(
       "M must be a positive integer", M, "M", "positive integer",
       "dpprior_control_error", scalar = TRUE, integer = TRUE
     )
   }
-  if (!is.numeric(alpha_param) || length(alpha_param) != 1L ||
+  if (!.dpprior_is_plain_numeric(alpha_param) || length(alpha_param) != 1L ||
       !is.finite(alpha_param) || alpha_param <= -1) {
     .dpprior_abort_legacy_numeric(
       "alpha_param must be a finite number > -1", alpha_param,
@@ -294,7 +292,6 @@ gauss_laguerre_nodes <- function(M, alpha_param = 0) {
     )
   }
 
-  M <- as.integer(M)
   if (M > .QUADRATURE_MAX_NODES) {
     .dpprior_abort_invalid(
       sprintf(
@@ -306,6 +303,9 @@ gauss_laguerre_nodes <- function(M, alpha_param = 0) {
     )
   }
 
+  # Check the bound before integer coercion. Keep caller labels out of the cache.
+  M <- as.integer(M)
+  alpha_param <- as.numeric(alpha_param)
   cache_key <- .quadrature_cache_key(M, alpha_param)
   cached <- .quadrature_cache_get(cache_key)
   if (!is.null(cached)) {
@@ -417,53 +417,46 @@ gauss_laguerre_nodes <- function(M, alpha_param = 0) {
 }
 
 
-#' Build Quadrature for Gamma(a, b) Integration
+#' Construct a quadrature rule for a Gamma distribution
 #'
-#' Transforms standard Gauss-Laguerre quadrature for integration against
-#' a Gamma(a, b) distribution with shape \code{a} and rate \code{b}.
+#' Obtain nodes and normalized weights for averaging a function of
+#' the concentration parameter \eqn{\alpha}{alpha} under a Gamma prior.
+#' The same rule can be used for several functions.
 #'
-#' @param a Numeric; shape parameter of Gamma distribution (must be > 0).
-#' @param b Numeric; rate parameter of Gamma distribution (must be > 0).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{a}}{Shape parameter.}
-#'     \item{\code{b}}{Rate parameter.}
-#'     \item{\code{alpha_nodes}}{Numeric vector of transformed nodes
-#'       \eqn{\alpha_m = x_m / b} on the \eqn{\alpha} scale.}
-#'     \item{\code{weights_normalized}}{Numeric vector of normalized weights
-#'       that sum to 1.}
-#'   }
-#'   The list also carries a \code{quadrature_metadata} attribute with the
-#'   selected \code{M}, Gamma parameterization, node-cache provenance, and
-#'   normalization method. List component names are unchanged.
+#' @param a Positive, finite Gamma shape. The calculation requires
+#'   `a - 1` to be distinguishable from -1 in floating-point arithmetic.
+#' @param b Positive, finite Gamma rate. The scale is `1 / b`.
+#' @param M Number of nodes, an integer from 1 to 512 (default 80).
 #'
 #' @details
-#' For \eqn{\alpha \sim \text{Gamma}(a, b)}:
-#' \deqn{E[g(\alpha)] = \frac{1}{\Gamma(a)} \int_0^\infty g(x/b) x^{a-1} e^{-x} dx}
+#' For shape \eqn{a} and rate \eqn{b}, set \eqn{x = b\alpha}{x = b * alpha}.
+#' The expectation then has the form
+#' \deqn{E[g(\alpha)] = \frac{1}{\Gamma(a)}
+#'   \int_0^\infty g(x/b)x^{a-1}e^{-x}\,dx.}{E[g(alpha)] = integral(0,Inf) g(x/b) * x^(a-1) * exp(-x) dx / Gamma(a).}
+#' The generalized Laguerre rule uses exponent \eqn{a-1}. Dividing
+#' each node by the rate puts it on the scale of \eqn{\alpha}{alpha}. The
+#' weights are normalized on the log scale. For normalized weights
+#' \eqn{\tilde w_m}{w_tilde_m} and transformed nodes \eqn{\alpha_m}{alpha_m}, use
+#' \deqn{E[g(\alpha)] \approx \sum_{m=1}^M \tilde w_m g(\alpha_m).}{E[g(alpha)] is approximately sum(m=1,...,M) w_tilde_m * g(alpha_m).}
+#' Accuracy depends on the function. Increasing `M` need not reduce
+#' the error at every step.
 #'
-#' Using generalized Laguerre quadrature with parameter \eqn{\alpha_{\text{param}} = a - 1}:
-#' \deqn{E[g(\alpha)] \approx \sum_{m=1}^M \tilde{w}_m g(\alpha_m)}
+#' @return A list with the supplied shape `a` and rate `b`, the `M`
+#'   transformed nodes `alpha_nodes` and their `weights_normalized`.
+#'   The weights sum to one up to rounding. Some can be zero. An
+#'   extreme rate can produce nonfinite nodes and an error.
 #'
-#' where \eqn{\alpha_m = x_m / b} and \eqn{\tilde{w}_m} are normalized weights
-#' summing to 1.
-#'
-#' The weights are normalized in log-space for numerical stability. Accuracy
-#' as \code{M} changes is integrand-dependent and is not generally monotone.
+#'   The `quadrature_metadata` attribute records the order, Gamma
+#'   parameterization, normalization method, and details of the
+#'   original rule, including whether it was reused.
 #'
 #' @examples
-#' # Build quadrature for Gamma(2.5, 1.5)
-#' quad <- build_gamma_quadrature(2.5, 1.5)
+#' q <- build_gamma_quadrature(a = 2.5, b = 1.5)
+#' sum(q$weights_normalized)
+#' c(mean = sum(q$weights_normalized * q$alpha_nodes), expected = 2.5 / 1.5)
 #'
-#' # Check weights sum to 1
-#' sum(quad$weights_normalized)
-#'
-#' # Check mean: E[alpha] should be a/b = 2.5/1.5
-#' sum(quad$weights_normalized * quad$alpha_nodes)
-#'
-#' @seealso \code{\link{gauss_laguerre_nodes}} for raw quadrature computation,
-#'   \code{\link{integrate_gamma}} for high-level expectation computation
+#' @seealso [gauss_laguerre_nodes()] for the original nodes,
+#'   [integrate_gamma()] to evaluate an expectation directly.
 #'
 #' @export
 build_gamma_quadrature <- function(a, b, M = .QUAD_NODES_DEFAULT) {
@@ -496,7 +489,10 @@ build_gamma_quadrature <- function(a, b, M = .QUAD_NODES_DEFAULT) {
 
   # Normalize weights in log-space for numerical stability. This does not
   # imply monotone convergence in M for a general integrand.
-  logw <- quad$weights_log
+  # Raw weights include the common lgamma(a) offset. Once Gamma(a)
+  # overflows, subtracting that offset loses digits (about 1e-9 in the
+  # total mass at a=3e6). The eigenvector weights already omit it.
+  logw <- if (a > 171) log(quad$weights_norm) else quad$weights_log
   logw_norm <- logw - logsumexp_vec(logw)
   weights_normalized <- exp(logw_norm)
   normalized_sum <- sum(weights_normalized)
@@ -531,42 +527,45 @@ build_gamma_quadrature <- function(a, b, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Integrate Function Against Gamma Distribution
+#' Approximate an expectation under a Gamma distribution
 #'
-#' High-level interface for computing \eqn{E[f(\alpha)]} where
-#' \eqn{\alpha \sim \text{Gamma}(a, b)}.
+#' Average `f(alpha)` over a Gamma distribution with shape `a` and
+#' rate `b`. The quadrature weights already account for the density,
+#' so supply only the function to be averaged.
 #'
-#' @param f Function to integrate; must accept a single numeric argument
-#'   and return a single numeric value.
-#' @param a Numeric; shape parameter of Gamma distribution (must be > 0).
-#' @param b Numeric; rate parameter of Gamma distribution (must be > 0).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#'
-#' @return Numeric; approximation of \eqn{E[f(\alpha)]}.
+#' @param f A function called once at each node with one numeric
+#'   argument. Each call must return one finite numeric value.
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate. The scale is `1 / b`.
+#' @param M Number of nodes, an integer from 1 to 512 (default 80).
 #'
 #' @details
-#' Uses Gauss-Laguerre quadrature to approximate:
-#' \deqn{E[f(\alpha)] = \int_0^\infty f(\alpha) \frac{b^a}{\Gamma(a)} \alpha^{a-1} e^{-b\alpha} d\alpha}
+#' With nodes \eqn{\alpha_m}{alpha_m} and normalized weights \eqn{w_m} from
+#' [build_gamma_quadrature()], the calculation approximates
+#' \deqn{E[f(\alpha)] =
+#'   \int_0^\infty f(\alpha)\frac{b^a}{\Gamma(a)}
+#'   \alpha^{a-1}e^{-b\alpha}\,d\alpha
+#'   \approx \sum_{m=1}^M w_m f(\alpha_m).}{E[f(alpha)] = integral(0,Inf) f(alpha) * b^a/Gamma(a) * alpha^(a-1) * exp(-b*alpha) d alpha, approximately sum(m=1,...,M) w_m * f(alpha_m).}
 #'
-#' The approximation is:
-#' \deqn{E[f(\alpha)] \approx \sum_{m=1}^M w_m f(\alpha_m)}
+#' In exact arithmetic, the rule integrates polynomials of degree at
+#' most \eqn{2M-1} exactly. For other functions, comparing two orders
+#' can reveal sensitivity to the choice of `M`. Their difference does
+#' not bound the integration error.
 #'
-#' where \eqn{\alpha_m} are quadrature nodes and \eqn{w_m} are normalized weights.
-#'
-#' For polynomial integrands of degree up to \eqn{2M - 1}, the quadrature is exact.
-#' For other smooth functions, accuracy improves rapidly with \eqn{M}.
+#' @return One number estimating the expectation in the units of `f`.
+#'   The function uses the specified order and supplies no error estimate.
 #'
 #' @examples
-#' # E[alpha] for Gamma(2.5, 1.5) should be 2.5/1.5
-#' integrate_gamma(identity, 2.5, 1.5)
+#' a <- 2.5
+#' b <- 1.5
+#' integrate_gamma(identity, a, b)             # a / b
+#' integrate_gamma(function(x) x^2, a, b)      # a * (a + 1) / b^2
 #'
-#' # E[alpha^2] for Gamma(2.5, 1.5) should be 2.5*3.5/1.5^2
-#' integrate_gamma(function(x) x^2, 2.5, 1.5)
+#' # Compare two approximations to E[log(1 + alpha)].
+#' integrate_gamma(log1p, a, b, M = 40)
+#' integrate_gamma(log1p, a, b, M = 80)
 #'
-#' # More complex function
-#' integrate_gamma(function(x) log(x + 1), 2.5, 1.5)
-#'
-#' @seealso \code{\link{build_gamma_quadrature}} for the underlying quadrature
+#' @seealso [build_gamma_quadrature()] for the rule and its numerical limits.
 #'
 #' @export
 integrate_gamma <- function(f, a, b, M = .QUAD_NODES_DEFAULT) {
@@ -581,35 +580,27 @@ integrate_gamma <- function(f, a, b, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Verify Quadrature Accuracy Against Known Gamma Moments
+#' Check a quadrature rule against known Gamma moments
 #'
-#' Validates quadrature implementation by comparing computed expectations
-#' against known closed-form Gamma distribution moments.
+#' Compare the numerical mean, second moment, and variance with
+#' \eqn{a/b}, \eqn{a(a+1)/b^2}, and \eqn{a/b^2}, respectively.
+#' The numerical variance is the second moment minus the squared
+#' mean. Agreement for these moments alone says little about the
+#' accuracy for a different integrand.
 #'
-#' @param a Numeric; shape parameter of Gamma distribution.
-#' @param b Numeric; rate parameter of Gamma distribution.
-#' @param M Integer; number of quadrature nodes.
-#' @param tol Numeric; tolerance for verification (default: 1e-10).
-#' @param verbose Logical; if \code{TRUE}, print detailed results.
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate.
+#' @param M Number of quadrature nodes, an integer from 1 to 512.
+#' @param tol Absolute tolerance for each comparison (default `1e-10`).
+#' @param verbose If `TRUE`, print the values and absolute errors.
 #'
-#' @return Logical; \code{TRUE} if all moments match within tolerance.
-#'
-#' @details
-#' For \eqn{\alpha \sim \text{Gamma}(a, b)}:
-#' \itemize{
-#'   \item \eqn{E[\alpha] = a/b}
-#'   \item \eqn{E[\alpha^2] = a(a+1)/b^2}
-#'   \item \eqn{Var(\alpha) = a/b^2}
-#' }
+#' @return A single logical value, returned invisibly. All three
+#'   absolute errors must be strictly less than `tol` for `TRUE`.
 #'
 #' @examples
 #' \dontrun{
-#' # Should return TRUE
-#' verify_quadrature(2.5, 1.5, M = 80)
-#'
-#' # More challenging case
-#' verify_quadrature(0.5, 2.0, M = 100, verbose = TRUE)
-#'
+#' DPprior:::verify_quadrature(2.5, 1.5, M = 80)
+#' DPprior:::verify_quadrature(0.5, 2, M = 100, verbose = TRUE)
 #' }
 #' @keywords internal
 verify_quadrature <- function(a, b, M, tol = 1e-10, verbose = TRUE) {
@@ -654,29 +645,27 @@ verify_quadrature <- function(a, b, M, tol = 1e-10, verbose = TRUE) {
 }
 
 
-#' Get Quadrature Information Summary
+#' Inspect the range of Gamma quadrature nodes and weights
 #'
-#' Returns summary information about the quadrature nodes and weights
-#' for a given Gamma(a, b) distribution.
+#' The session keeps up to 16 Laguerre rules, indexed by order and
+#' exponent `a - 1`. Changing only the rate `b` allows reuse of the
+#' rule. [build_gamma_quadrature()] divides its nodes by the new rate.
 #'
-#' @param a Numeric; shape parameter of Gamma distribution.
-#' @param b Numeric; rate parameter of Gamma distribution.
-#' @param M Integer; number of quadrature nodes.
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate.
+#' @param M Number of quadrature nodes, an integer from 1 to 512
+#'   (default 80).
 #'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{n_nodes}}{Number of quadrature nodes.}
-#'     \item{\code{alpha_range}}{Range of alpha nodes (min, max).}
-#'     \item{\code{weight_range}}{Range of normalized weights (min, max).}
-#'     \item{\code{gamma_mean}}{Theoretical mean of Gamma(a, b).}
-#'     \item{\code{gamma_sd}}{Theoretical SD of Gamma(a, b).}
-#'     \item{\code{coverage}}{Approximate coverage in terms of SD from mean.}
-#'   }
+#' @return A list giving the node count (`n_nodes`), ranges of
+#'   transformed nodes (`alpha_range`) and normalized weights
+#'   (`weight_range`), and the Gamma mean (`gamma_mean`) and standard
+#'   deviation (`gamma_sd`). The two values in `coverage` are distances
+#'   from the mean to the extreme nodes in standard deviations.
+#'   They do not measure probability mass.
 #'
 #' @examples
 #' \dontrun{
-#' summary_quadrature(2.5, 1.5, M = 80)
-#'
+#' DPprior:::summary_quadrature(2.5, 1.5, M = 80)
 #' }
 #' @keywords internal
 summary_quadrature <- function(a, b, M = .QUAD_NODES_DEFAULT) {
@@ -700,25 +689,31 @@ summary_quadrature <- function(a, b, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Convergence Diagnostic for Quadrature
+#' Compare Gamma expectations across quadrature orders
 #'
-#' Examines how quadrature accuracy improves with increasing number of nodes.
+#' Evaluate [integrate_gamma()] at each requested order. A small
+#' change between estimates does not guarantee a small integration
+#' error.
 #'
-#' @param f Function to integrate.
-#' @param a Numeric; shape parameter of Gamma distribution.
-#' @param b Numeric; rate parameter of Gamma distribution.
-#' @param M_values Integer vector; number of nodes to test.
-#' @param true_value Numeric; known true value (optional).
+#' @param f Function of one node returning one finite number.
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate.
+#' @param M_values Integer orders from 1 to 512 in the order to compare.
+#'   The default is `c(10, 20, 50, 80, 100)`.
+#' @param true_value Optional known expectation for comparison.
 #'
-#' @return A data frame with columns: M, estimate, change, relative_change.
+#' @return A data frame with the order `M` and its `estimate`. The
+#'   signed `change` subtracts the preceding estimate. `relative_change`
+#'   divides the absolute change by the absolute preceding estimate.
+#'   Both are `NA` in the first row. Supplying `true_value` adds the
+#'   absolute `error` and `relative_error`, which divides that error
+#'   by `abs(true_value)`. A zero denominator can give `Inf` or `NaN`.
 #'
 #' @examples
 #' \dontrun{
-#' # Check convergence for E[alpha]
-#' convergence_quadrature(identity, 2.5, 1.5,
+#' DPprior:::convergence_quadrature(identity, 2.5, 1.5,
 #'                        M_values = c(10, 20, 50, 80, 100),
-#'                        true_value = 2.5/1.5)
-#'
+#'                        true_value = 2.5 / 1.5)
 #' }
 #' @keywords internal
 convergence_quadrature <- function(f, a, b, M_values = c(10, 20, 50, 80, 100),
@@ -741,24 +736,29 @@ convergence_quadrature <- function(f, a, b, M_values = c(10, 20, 50, 80, 100),
 }
 
 
-#' Independently Verify a Gamma Quadrature Integral at Higher Order
+#' Check a Gamma expectation at a higher quadrature order
 #'
-#' Internal helper that evaluates the same contracted integrand at selected
-#' and higher node counts, records both computation metadata objects, and
-#' applies a combined absolute/relative tolerance to their difference.
+#' Compare two Gauss-Laguerre approximations to the same expectation.
+#' This checks sensitivity to the order within one quadrature method.
 #'
-#' @param f Function to integrate.
-#' @param a,b Gamma shape and rate.
-#' @param M Selected quadrature order.
-#' @param M_verify Independent verification order. The minimum admissible order
-#'   is \code{max(2*M, M+40)}. When \code{NULL}, that minimum is used. Because
-#'   the supported ceiling is 512 nodes, verification is unavailable when
-#'   \code{M > 256}; the function then raises a typed verification error even
-#'   if an explicit \code{M_verify} is supplied.
-#' @param abs_tol,rel_tol Non-negative finite tolerances.
+#' @param f Function of one node returning one finite number.
+#' @param a,b Positive, finite Gamma shape and rate.
+#' @param M Initial order (default 80). Integers from 1 to 512 are
+#'   accepted as orders, but checking requires `M <= 256`.
+#' @param M_verify Second order, at least `max(2 * M, M + 40)` and
+#'   at most 512. The default `NULL` uses the minimum. For `M > 256`, the error
+#'   `dpprior_quadrature_verification_error` occurs even with an explicit order.
+#' @param abs_tol,rel_tol Nonnegative finite absolute and relative
+#'   tolerances, by default `1e-12` and `1e-10`.
 #'
-#' @return A list containing selected and verification estimates, absolute
-#'   difference, tolerance, pass flag, and versioned metadata.
+#' @return A list with estimates `selected` and `verification`, their
+#'   `abs_difference`, and the `tolerance`, calculated as
+#'   `abs_tol + rel_tol * max(abs(selected), abs(verification))`.
+#'   When both estimates and their difference are finite and the
+#'   difference is at most the tolerance, `passed` is true and `status`
+#'   is `"converged"`. A nonfinite estimate gives `"failed"`. Other
+#'   discrepancies give `"approximate"`. The `metadata` list records
+#'   both orders, the required minimum, and details of both rules.
 #'
 #' @keywords internal
 .verify_gamma_quadrature_order <- function(
@@ -775,10 +775,9 @@ convergence_quadrature <- function(f, a, b, M_values = c(10, 20, 50, 80, 100),
     M, "M", minimum = 1L, maximum = .QUADRATURE_MAX_NODES,
     .subclass = "dpprior_control_error"
   )
-  M_verification_required <-
-    .quadrature_verification_required_order(M)
-  verification_available <-
-    M_verification_required <= .QUADRATURE_MAX_NODES
+  orders <- .dp_verify_orders(M, M_verify)
+  M_verification_required <- orders$required
+  verification_available <- orders$available
   if (!verification_available) {
     .dpprior_abort_invalid(
       sprintf(
@@ -871,4 +870,36 @@ convergence_quadrature <- function(f, a, b, M_values = c(10, 20, 50, 80, 100),
       verification = .quadrature_metadata(verification_quad)
     )
   )
+}
+
+# Record the requested order separately from an order that is actually usable.
+# Public entry points validate counts and may have different typed errors.
+.dp_verify_orders <- function(M, M_verify = NULL) {
+  selected <- as.integer(M)
+  required <- .quadrature_verification_required_order(selected)
+  available <- required <= .QUADRATURE_MAX_NODES
+  requested <- !is.null(M_verify)
+  valid <- requested && available && is.numeric(M_verify) &&
+    length(M_verify) == 1L && is.null(dim(M_verify)) && is.finite(M_verify) &&
+    M_verify == floor(M_verify) && M_verify >= required &&
+    M_verify <= .QUADRATURE_MAX_NODES
+  reason <- if (!available) "verification_unavailable" else if (!requested) {
+    "fixed_order_unverified"
+  } else if (!valid) "insufficient_verification_order" else "verification_requested"
+  list(selected = selected, required = required, used = if (valid) as.integer(M_verify) else NA_integer_,
+       available = available, requested = requested, reason = reason,
+       ceiling = as.integer(.QUADRATURE_MAX_NODES))
+}
+
+# Compare scalar components with their own tolerances. For a reference error u,
+# d + u must fit in T, and the reference must resolve at least one tenth of T.
+.dp_verify_numeric <- function(x, ref, u, abs_tol = 1e-10, rel_tol = 1e-8) {
+  if (!is.numeric(x) || !is.numeric(ref) || !is.numeric(u) || !length(x) ||
+      length(x) != length(ref) || length(x) != length(u) ||
+      any(!is.finite(c(x, ref, u))) || any(u < 0) ||
+      length(abs_tol) != 1L || length(rel_tol) != 1L ||
+      any(!is.finite(c(abs_tol, rel_tol))) || abs_tol < 0 || rel_tol < 0) return(FALSE)
+  tol <- abs_tol + rel_tol * pmax(abs(x), abs(ref))
+  delta <- abs(x - ref)
+  all(is.finite(tol) & u <= tol / 10 & delta <= tol & u <= tol - delta)
 }

@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{log_pmf_K_marginal}
 \alias{log_pmf_K_marginal}
-\title{Log Marginal PMF of K_J under Gamma Hyperprior}
+\title{Log probabilities of the cluster count under a Gamma prior}
 \usage{
 log_pmf_K_marginal(
   J,
@@ -16,55 +16,42 @@ log_pmf_K_marginal(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (must be >= 1).}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (must be > 0).}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (must be > 0).}
+\item{logS}{Log Stirling table from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix from
-\code{\link{compute_log_stirling}}.}
+\item{M}{Number of quadrature nodes, by default 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: \code{.QUAD_NODES_DEFAULT}).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512.}
 
-\item{M_verify}{Optional independent quadrature order satisfying the
-package verification rule (at least \code{max(2*M, M+40)}, within the
-supported ceiling). When supplied, the selected PMF is compared with a
-fresh higher-order PMF.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for comparing distributions and moments.}
 
-\item{abs_tol, rel_tol}{Non-negative absolute and relative tolerances for the
-selected-versus-verification L1 discrepancy and the PMF-versus-direct-
-moment checks at both quadrature orders.}
-
-\item{strict}{Logical; require successful higher-order verification when
-\code{TRUE}; otherwise return the selected PMF with explicit approximation
-metadata.}
+\item{strict}{If \code{TRUE}, require a second order and successful verification.}
 }
 \value{
-Numeric vector of length \eqn{J+1} containing log-probabilities
-for \eqn{k = 0, 1, \ldots, J}. Entry \code{[1]} corresponds to \eqn{k=0}
-and is always \code{-Inf}.
+A numeric vector of length \code{J + 1}. Entry \code{k + 1} holds the
+log probability of \code{k} clusters. The first entry is \code{-Inf}.
+The \code{"marginal_metadata"} attribute records the method and checks,
+including the original comparisons if a replacement was used.
 }
 \description{
-Computes \eqn{\log P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J}
-using log-space mixing for numerical stability.
+Combine conditional count distributions on the log scale to preserve
+small tail probabilities. See \code{\link[=pmf_K_marginal]{pmf_K_marginal()}} for probabilities on
+the original scale.
 }
 \details{
-This routine normalizes \eqn{P(K_J = \cdot \mid \alpha_m)} at each quadrature
-node before mixing, and then mixes in log-space via \code{logsumexp_vec}:
-\deqn{\log p_k \approx \log\sum_m \exp\{\log w_m + \log p_{k\mid m}\}.}
-
-The log-space computation is essential for numerical stability when:
-\itemize{
-\item J is large (tail probabilities become very small)
-\item Alpha values span a wide range (extreme quadrature nodes)
-\item Parameters lead to concentrated distributions
-}
-
-A verified result must pass both the selected-versus-verification PMF L1
-budget and an independent cross-representation audit: at each order, the
-mean and variance represented by the PMF must agree with the direct
-marginal-moment quadrature. Thus two mutually agreeing but scientifically
-incorrect PMFs cannot be classified as converged.
+At each node \eqn{m}, first normalize the conditional probabilities
+\eqn{p_{k\mid m}}{p_(k|m)}. For quadrature weights \eqn{w_m}, sum on the log scale,
+\deqn{\log p_k \approx \log\sum_m
+  \exp\{\log w_m+\log p_{k\mid m}\}.}{log p_k is approximately log(sum over m of exp(log w_m + log p_(k|m))).}
+Verification compares the full distributions, the probability of
+one cluster and the moments computed directly and from the probabilities.
+It also checks both orders against an integral over log concentration.
+A replacement integral requires a separate check.
 }
 \keyword{internal}

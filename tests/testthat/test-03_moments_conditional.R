@@ -428,3 +428,18 @@ test_that("Verification functions return TRUE for valid inputs", {
   expect_true(verify_underdispersion(50, verbose = FALSE))
   expect_true(verify_derivative(50, 2.0, verbose = FALSE))
 })
+
+test_that("finite conditional sums remain stable when K is very close to J", {
+  J <- 500L
+  for (alpha in c(1e10, 1e15, 1e20)) {
+    q <- seq_len(J - 1L) / (alpha + seq_len(J - 1L))
+    expect_equal(mean_K_given_alpha(J, alpha), J - sum(q), tolerance = 1e-14)
+    expect_gt(var_K_given_alpha(J, alpha), 0)
+    expect_lt(abs(var_K_given_alpha(J, alpha) / sum(q * (1 - q)) - 1), 1e-12)
+  }
+  # No subtraction of two large raw moments is needed.
+  direct <- .dp_integrate_gamma(100L, .5, 1e-14)
+  expect_true(direct$ok)
+  expect_lt(abs(direct$deficit - .00011724115578), 1e-12)
+  expect_lt(abs(direct$value[["variance"]] - .005461091343576492), 1e-12)
+})

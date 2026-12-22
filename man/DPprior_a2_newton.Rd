@@ -1,7 +1,7 @@
 % Please edit documentation in R/11_a2_newton.R
 \name{DPprior_a2_newton}
 \alias{DPprior_a2_newton}
-\title{A2-MN Calibrated-Moment Newton Solver}
+\title{Match the mean and variance of the cluster count by Newton's method}
 \usage{
 DPprior_a2_newton(
   J,
@@ -23,172 +23,126 @@ DPprior_a2_newton(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (number of observations/sites). Must be >= 2.}
+\item{J}{Number of units to cluster, from 3 to 500. With two units,
+the mean determines the variance, so the count cannot identify
+both Gamma parameters.}
 
-\item{mu_K}{Numeric; target prior mean \eqn{E[K_J]}. Must satisfy \eqn{1 < \mu_K < J}.}
+\item{mu_K}{Target mean, strictly between 1 and \code{J}.}
 
-\item{var_K}{Numeric; target prior variance \eqn{\mathrm{Var}(K_J)}. Must be positive.}
+\item{var_K}{Target variance. See Details for its range at a given mean.}
 
-\item{a0}{Numeric or NULL; initial shape parameter. If NULL, computed via
-\code{\link{DPprior_a1}}.}
+\item{a0, b0}{Starting values for the shape and rate. Supply both as
+positive numbers with natural logs in \verb{[-15, 15]}, or omit both.}
 
-\item{b0}{Numeric or NULL; initial rate parameter. If NULL, computed via
-\code{\link{DPprior_a1}}.}
+\item{tol_F, tol_rel}{Absolute and relative tolerances for matching
+each moment. The first must be positive and the second nonnegative.
+Both default to \code{1e-8}.}
 
-\item{tol_F}{Positive numeric; absolute part of the componentwise moment
-tolerance. Retained under its historical name for compatibility.}
+\item{tol_step}{Positive stopping tolerance for the size of a Newton
+step, by default \code{1e-10}.}
 
-\item{tol_rel}{Non-negative numeric; relative part of the componentwise
-tolerance. Each component uses
-\code{tol_F + tol_rel * max(abs(target), 1)}.}
+\item{max_iter}{Positive integer limit on Newton iterations, by
+default 20. A value below 20 also disables the profile search.}
 
-\item{tol_step}{Numeric; stopping tolerance for Newton step size.
-Default: 1e-10.}
+\item{damping}{If \code{TRUE}, shorten a Newton step by backtracking when
+the full step does not give sufficient improvement.}
 
-\item{max_iter}{Integer; maximum Newton iterations. Default: 20.}
+\item{use_fallback}{If \code{TRUE}, allow a Nelder-Mead search on the log
+scale and, when needed, the profile search described below.}
 
-\item{damping}{Logical; if TRUE, use backtracking line search for
-damped Newton updates. Default: TRUE.}
+\item{M}{Number of quadrature nodes for fitting, by default 80.
+Use an integer from 10 to 256 to allow verification.}
 
-\item{use_fallback}{Logical; if TRUE, use Nelder-Mead fallback when Newton
-fails to converge. Default: TRUE.}
+\item{M_verify}{Number of nodes for the second calculation. By
+default this is \code{max(2 * M, M + 40)}, also the minimum allowed.
+The maximum is 512.}
 
-\item{M}{Integer; number of quadrature nodes for moment computation.
-Default: 80.}
+\item{verification_abs_tol, verification_rel_tol}{Nonnegative absolute
+and relative tolerances for agreement between quadrature orders.
+At least one must be positive.}
 
-\item{M_verify}{Optional integer; independent verification order. It must be
-at least \code{max(2*M, M+40)} and no greater than 512. The required order
-is selected automatically when available. If the required order exceeds
-512, the function fails closed with a typed no-candidate condition. The
-numerical source candidate is then available only in the condition's
-non-authoritative compatibility view, with guidance to refit using
-\code{M <= 256}.}
-
-\item{verification_abs_tol, verification_rel_tol}{Non-negative absolute and
-relative tolerances for selected-versus-verification order stability. At
-least one must be positive.}
-
-\item{verbose}{Logical; if TRUE, print iteration progress. Default: FALSE.}
+\item{verbose}{If \code{TRUE}, print progress during fitting.}
 }
 \value{
-A canonical \code{dpprior.result/1} \code{DPprior_fit} object with
-authoritative nested components:
-\describe{
-\item{\code{parameters}}{Gamma shape, rate, and parameterization.}
-\item{\code{J}}{Integer; sample size}
-\item{\code{target}}{Canonical immutable \code{K} target.}
-\item{\code{achieved},\code{residuals}}{Selected-order public
-moment evidence.}
-\item{\code{method}}{Character; "A2-MN" or "A2-MN+NM" if fallback was used}
-\item{\code{status}}{One of \code{"converged"}, \code{"boundary"},
-\code{"approximate"}, or \code{"failed"}.}
-\item{\code{usable},\code{verified}}{Logical status fields derived from
-the numerical and independent-verification gates.}
-\item{\code{computation}}{Orders, fixed scaling, typed attempts,
-candidate ledger, fallback, termination, and trace.}
-\item{\code{verification}}{Independent higher-order recomputation,
-componentwise adequacy, and order-stability evidence.}
-\item{\code{provenance},\code{compatibility}}{Canonical provenance
-plus a quarantined non-authoritative legacy view.}
-}
-Finite results also retain exact compatibility aliases \code{a}, \code{b},
-\code{converged}, \code{iterations}, \code{termination}, \code{fit},
-\code{diagnostics}, \code{trace}, and \code{attempts}. If no independent
-verifier order is available, the function signals a
-\code{dpprior_a2_no_candidate} condition containing a valid parameterless
-failed result in its \code{result} field.
+A \code{DPprior_fit} object. Read \code{method} to see which search
+supplied the result (\code{"A2-MN"}, \code{"A2-MN+NM"} or \code{"A2-MN+profile"}).
+Compare \code{target$K$implied}, \code{achieved$K} and \code{residuals$K}. The
+Gamma shape and rate are \code{parameters$a} and \code{parameters$b}.
+
+Check \code{status}, \code{scope}, \code{complete}, \code{verified} and \code{usable} in
+\code{as.data.frame()}. Review a \code{"boundary"} fit against the search
+limits. An \code{"approximate"} fit can contain parameter values even
+though the fit failed a check. See \code{computation} for attempts,
+stopping reasons and the iteration trace, \code{verification} for the
+final checks and \code{inverse} for a profile search. A trace row's
+\code{derivative_status} applies to that iteration. A new derivative
+calculation at the solution can remain uncertain even when the
+two moments pass their checks.
+
+For \code{M} from 257 to 512, the required second order is unavailable.
+A \code{dpprior_a2_no_candidate} error carries a failed fit in its
+\code{result} field without usable parameters. Refit with \code{M <= 256}.
 }
 \description{
-Seeks Gamma(a, b) hyperprior parameters that match target moments for the
-number of clusters K_J under a Dirichlet process prior, and reports
-convergence only after an independent higher-order check.
+Find a Gamma shape and rate for which the prior mean and variance of
+the number of occupied clusters match the two targets at sample size
+\code{J}. For a fit that also checks the implied prior distributions,
+use \code{\link[=DPprior_fit]{DPprior_fit()}}.
 }
 \details{
-This implements TSMM Stage 2 (A2-MN) from Lee (2026).
-The A2-MN algorithm uses Newton's method in log-scale to ensure positivity
-of the Gamma parameters. The Jacobian uses score-function identities and
-their order-refinement diagnostics. Residual components are scaled by
-\code{max(abs(target), 1)} and checked individually under an explicit
-absolute-plus-relative budget; a small aggregate norm cannot hide a failed
-component.
+For a given mean, consider the fixed concentration that gives this
+mean. The target variance must exceed the variance at that concentration
+and be less than \code{(mu_K - 1) * (J - mu_K)}. Near the lower limit,
+numerical precision may prevent a decision about feasibility.
 
-\strong{Algorithm Steps:}
-\enumerate{
-\item Initialize: \eqn{(a_0, b_0)} from A1 closed-form or user-provided
-\item Log-parameterize: \eqn{\eta = (\log a, \log b)}
-\item For each iteration:
-\itemize{
-\item Compute moments \eqn{(M_1, V)} and Jacobian \eqn{J_F}
-\item Compute natural-unit and scaled component residuals
-\item Transform Jacobian to log-scale: \eqn{J_{\log} = J_F \cdot \text{diag}(a, b)}
-\item Newton step: \eqn{\Delta = -J_{\log}^{-1} F}
-\item Backtracking line search (if damping enabled)
-\item Update: \eqn{\eta \leftarrow \eta + \lambda \Delta}
-}
-\item If needed, run the predeclared Nelder--Mead fallback on
-\eqn{(\log a,\log b)}, never on raw positive parameters
-\item Independently recompute the selected candidate at a distinct
-higher quadrature order; retain the fit-order candidate unchanged
-}
+The default starting values come from \code{\link[=DPprior_a1]{DPprior_a1()}}. A variance
+adjustment at this step affects only the starting values. If no
+suitable start is available, the function tries a fixed grid of log
+shapes and rates. The original targets apply throughout the fit.
 
-\strong{Termination and status:}
-\itemize{
-\item Optimizer exit, a small step, or line-search exhaustion is never by
-itself convergence.
-\item \code{converged} requires the selected- and higher-order residual
-gates plus the quadrature-stability gate.
-\item \code{approximate} retains a finite but unusable candidate when a
-solver or available independent-verification gate is unmet.
-\item An unavailable required verifier order produces a typed
-\code{failed}/no-candidate result; it never exposes the numerical source
-candidate as public scientific output.
-\item Singular/ill-conditioned Jacobians, line-search failure,
-stagnation, fallback outcome, and verification failure have stable
-reason codes in \code{computation} and the compatibility audit view.
-}
+In the second stage of two-stage moment matching (Lee, in press,
+online supplement C), let \eqn{F} be the vector of fitted minus
+target moments. Write \eqn{D} for its derivative with respect to
+shape and rate. The Newton update solves
+\deqn{D\,\mathrm{diag}(a,b)\,\Delta=-F}{D * diag(a,b) * Delta = -F}
+for the change in log shape and log rate. See \code{\link[=moments_with_jacobian]{moments_with_jacobian()}}
+for the score identities. A small step can stop the iterations even
+when the moments still miss their targets.
 
-A1 projection may be requested explicitly to obtain an initialization only.
-Its projection record is retained in the non-authoritative initialization
-audit view, while the canonical requested A2 target is immutable and is
-never silently projected.
+The fit checks each absolute residual against
+\code{tol_F + tol_rel * max(abs(target), 1)}. For the Newton and Nelder-Mead
+solutions the checks include both quadrature orders at the same
+parameter values, stability across orders and a separate integral.
+Version 3 can also search over shapes, solving for the rate at the
+requested mean at each shape. This profile solution has its own
+integration checks. Failure to find a checked solution does not
+establish that the targets are infeasible.
 }
 \examples{
-# Basic usage
 fit <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
-print(fit)
+as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+fit$residuals$K
+# Repeat the integration at the fitted shape and rate.
+m <- exact_K_moments(50, fit$parameters$a, fit$parameters$b,
+                     M = 160, M_verify = 320, strict = TRUE)
+c(mean = m$mean, variance = m$var)
 
-# Inspect the selected-order match and independent verification
-achieved <- exact_K_moments(
-  50, fit$parameters$a, fit$parameters$b
-)
-cat(sprintf("Target E[K]=5, Achieved E[K]=\%.10f\n", achieved$mean))
-cat(sprintf("Target Var=8, Achieved Var=\%.10f\n", achieved$var))
-
-# Compare A1 vs A2 accuracy
-a1 <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-a1_mom <- exact_K_moments(
-  50, a1$parameters$a, a1$parameters$b
-)
-a2_mom <- exact_K_moments(
-  50, fit$parameters$a, fit$parameters$b
-)
-cat(sprintf("A1 mean error: \%.6f\n", abs(a1_mom$mean - 5)))
-cat(sprintf("A2 mean error: \%.2e\n", abs(a2_mom$mean - 5)))
-
-# View iteration trace (includes step size and Jacobian determinant)
-head(fit$computation$trace)
+# Examine the stopping reason after allowing just one Newton step.
+short <- DPprior_a2_newton(50, 5, 8, max_iter = 1, use_fallback = FALSE)
+as.data.frame(short)[c("status", "scope", "usable")]
+short$computation$termination
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{DPprior_a1}} for closed-form initialization,
-\code{\link{moments_with_jacobian}} for Jacobian computation,
-\code{\link{exact_K_moments}} for moment verification
+\code{\link[=exact_K_moments]{exact_K_moments()}}, \code{\link[=compare_a1_a2]{compare_a1_a2()}}.
 
-Other elicitation:
+Other elicitation functions:
 \code{\link[=DPprior_a1]{DPprior_a1()}},
 \code{\link[=DPprior_a2_kl]{DPprior_a2_kl()}},
 \code{\link[=DPprior_dual]{DPprior_dual()}},
@@ -198,3 +152,4 @@ Other elicitation:
 \code{\link[=DPprior_target_K]{DPprior_target_K()}}
 }
 \concept{elicitation}
+\concept{elicitation functions}

@@ -1,48 +1,47 @@
 % Please edit documentation in R/08_weights_w1.R
 \name{density_w1}
 \alias{density_w1}
-\title{Density of the First Size-Biased DP Weight}
+\title{Density of the first size-biased weight}
 \usage{
 density_w1(x, a, b, log = FALSE)
 }
 \arguments{
-\item{x}{Numeric vector; evaluation points.}
+\item{x}{Numeric vector of weights at which to evaluate the density.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha}
-(a > 0).}
+\item{a, b}{Positive, finite shape and rate of the Gamma prior for
+the concentration parameter.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha}
-(b > 0).}
-
-\item{log}{Logical; if \code{TRUE}, returns log-density. Default is \code{FALSE}.}
+\item{log}{If \code{TRUE}, return the natural logarithm of the density.
+The default is \code{FALSE}.}
 }
 \value{
-Numeric vector of density (or log-density if \code{log = TRUE}) values.
-Returns 0 (or -Inf on log scale) for x outside (0, 1).
+One density or log density per element of \code{x}. At both
+endpoints and outside the unit interval the function returns zero,
+or \code{-Inf} on the log scale. These endpoint values are a convention.
+Missing inputs in \code{x} give \code{NA}.
 }
 \description{
-Computes the probability density \eqn{p(w_1 = x \mid a, b)}.
+Evaluate the prior density of the population weight of a randomly
+drawn unit's component. For the probability of a range of weights,
+take the difference of two values of \code{\link[=cdf_w1]{cdf_w1()}}.
 }
 \details{
-The marginal density of \eqn{w_1} is:
-\deqn{p(w_1 | a, b) = \frac{a \cdot b^a}{(1-w_1) \cdot [b - \log(1-w_1)]^{a+1}}}
-
-\strong{Important:} For small values of a (a < 1), the density has significant
-mass concentrated very close to x = 1.
+Differentiating the distribution function gives
+\deqn{f(x) = \frac{a b^a}{(1-x)[b-\log(1-x)]^{a+1}},
+  \quad 0 < x < 1.}{f(x) = a*b^a / ((1-x) * [b-log(1-x)]^(a+1)), 0 < x < 1.}
+The density grows without bound as \code{x} approaches one from below.
+For a small shape and a fixed rate, considerable probability can
+lie very close to one.
 }
 \examples{
-# Density at several points
-x <- seq(0.1, 0.9, by = 0.1)
+x <- c(0.3, 0.5, 0.9)
 density_w1(x, a = 2, b = 1)
-
-# Log-density for numerical stability
-density_w1(0.5, a = 2, b = 1, log = TRUE)
+density_w1(x, a = 2, b = 1, log = TRUE)
+diff(cdf_w1(c(0.3, 0.5), a = 2, b = 1))
 
 }
 \seealso{
-\code{\link{cdf_w1}}, \code{\link{quantile_w1}}
-
-Other weights_w1:
+Other functions for component weights:
 \code{\link[=cdf_w1]{cdf_w1()}},
 \code{\link[=mean_w1]{mean_w1()}},
 \code{\link[=prob_w1_exceeds]{prob_w1_exceeds()}},
@@ -53,4 +52,5 @@ Other weights_w1:
 \code{\link[=var_w1]{var_w1()}},
 \code{\link[=wmax_tail_bounds]{wmax_tail_bounds()}}
 }
+\concept{functions for component weights}
 \concept{weights_w1}

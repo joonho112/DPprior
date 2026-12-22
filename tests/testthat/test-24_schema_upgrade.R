@@ -83,6 +83,11 @@ make_v1_wrapper_fit <- function(method = "A2-MN",
     "a", "b", "J", "target", "method", "status", "converged",
     "iterations", "termination", "fit", "solver_diagnostics", "trace"
   )]
+  if (identical(method, "A1")) {
+    raw[c("solver_diagnostics", "trace")] <- list(NULL, NULL)
+    raw$iterations <- 0L
+    raw$termination <- NA_character_
+  }
   if (include_diagnostics) {
     raw$diagnostics <- make_v1_diagnostics()
   }
@@ -120,33 +125,7 @@ make_v1_dual_fit <- function() {
 }
 
 
-make_v1_diagnostics <- function() {
-  structure(list(
-    J = 20L,
-    a = 1.27223464009856,
-    b = 0.58075377814199,
-    alpha = list(
-      mean = 2.19, sd = 1.94, cv = 0.887, median = 1.65,
-      quantiles = c(`5%` = 0.19, `50%` = 1.65, `95%` = 6.03)
-    ),
-    K = list(
-      mean = 5, var = 8, sd = sqrt(8), mode = 4L, median = 5L,
-      quantiles = c(`5%` = 1L, `50%` = 5L, `95%` = 10L),
-      pmf = rep(0.05, 20L)
-    ),
-    weights = list(
-      mean = 0.42, median = 0.343,
-      quantiles = c(`5%` = 0.024, `50%` = 0.343, `95%` = 0.996),
-      prob_exceeds = c(`0.5` = 0.368, `0.9` = 0.13),
-      dominance_risk = "moderate"
-    ),
-    coclustering = list(
-      mean = 0.42, var = 0.073, sd = 0.269,
-      interpretation = "Moderate prior co-clustering"
-    ),
-    warnings = character()
-  ), class = "DPprior_diagnostics")
-}
+make_v1_diagnostics <- function() .legacy_v11_diagnostics()
 
 
 capture_upgrade_conditions <- function(expr) {
@@ -406,8 +385,7 @@ test_that("all supported v1 fit shapes migrate conservatively", {
     wrapper_with_diagnostics = list(
       make_v1_wrapper_fit("A2-MN", include_diagnostics = TRUE),
       "a2_moment", FALSE
-    ),
-    dual = list(make_v1_dual_fit(), "dual_legacy", TRUE)
+    )
   )
 
   for (case in cases) {
@@ -524,7 +502,7 @@ test_that("nested legacy diagnostic bundles have an explicit loss disposition", 
 })
 
 
-test_that("allow_legacy is limited to A1 and retained legacy Dual-Anchor", {
+test_that("allow_legacy permits only an unverified A1 approximation without diagnostics", {
   a2 <- suppressWarnings(DPprior:::upgrade_DPprior_object(
     make_v1_a2_mn_fit(), allow_legacy = TRUE
   ))
@@ -534,10 +512,6 @@ test_that("allow_legacy is limited to A1 and retained legacy Dual-Anchor", {
   a1_opt_in <- suppressWarnings(DPprior:::upgrade_DPprior_object(
     make_v1_a1_fit(), allow_legacy = TRUE
   ))
-  dual <- suppressWarnings(DPprior:::upgrade_DPprior_object(
-    make_v1_dual_fit(), allow_legacy = TRUE
-  ))
-
   expect_false(a2$usable)
   expect_false(a1_default$usable)
   expect_true(a1_opt_in$usable)
@@ -551,17 +525,16 @@ test_that("allow_legacy is limited to A1 and retained legacy Dual-Anchor", {
     a1_opt_in$verification$selected_snapshot$M,
     a1_opt_in$compatibility$views$fixed_candidate_recomputation$M_selected
   )
-  expect_identical(dual$mode, "dual_legacy")
-  expect_true(dual$usable)
-  expect_false(dual$verified)
-  expect_true("legacy" %in% names(dual))
-  expect_false("constraint" %in% names(dual))
-  expect_false("tradeoff" %in% names(dual))
-  dual_core <- unclass(dual)
-  dual_core$compatibility <- NULL
-  expect_false(has_recursive_name(
-    dual_core, "constraint_satisfied"
-  ))
+  for (opt in c(FALSE, TRUE)) {
+    rejected <- capture_upgrade_conditions(upgrade_DPprior_object(
+      make_v1_dual_fit(), allow_legacy = opt
+    ))
+    expect_length(rejected$warnings, 0L)
+    expect_null(rejected$value)
+    expect_s3_class(rejected$terminal, "dpprior_legacy_object_error")
+    expect_identical(rejected$terminal$code, "legacy_dual_read_only")
+    expect_match(rejected$terminal$upgrade_action, "unconfirmed")
+  }
 })
 
 
@@ -600,6 +573,22 @@ test_that("diagnostics are freshly recomputed without dominance category", {
   expect_true(result$value$verified)
   expect_true(result$value$verification$performed)
   expect_true(result$value$verification$passed)
+  expect_identical(result$value$provenance$backend$package_version,
+                   as.character(utils::packageVersion("DPprior")))
+  expect_identical(
+    result$value$compatibility$views$source$source_package_version, "1.1.0"
+  )
+  # Subunit quantities use their own scale, without an artificial floor of 1.
+  t <- result$value$tolerances$diagnostics
+  selected <- result$value$verification$selected_snapshot$achieved
+  verifier <- result$value$verification$verifier_snapshot$achieved
+  for (component in c("weights", "coclustering")) {
+    field <- paste0(component, ".mean")
+    expected <- t$absolute + t$relative *
+      max(abs(selected[[component]]$mean), abs(verifier[[component]]$mean))
+    expect_identical(t$refinement[[field]], expected)
+    expect_lt(t$refinement[[field]], t$absolute + t$relative)
+  }
   component_check <-
     result$value$verification$components$component_aggregation
   expect_true(component_check$passed)
@@ -634,6 +623,51 @@ test_that("diagnostics are freshly recomputed without dominance category", {
   expect_identical(
     DPprior:::.dpprior_validate_object(result$value), result$value
   )
+})
+
+
+test_that("legacy diagnostics cannot promote matching orders without independent PMF evidence", {
+  source <- make_v1_diagnostics()
+  before <- serialize(source, NULL, version = 3L)
+  integrate <- .dp_integrate_gamma
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(J, a, b, what = "moments", engine = "legendre") {
+      if (identical(what, "pmf")) {
+        return(list(ok = FALSE, engine = engine, reason = "integration budget exceeded"))
+      }
+      integrate(J, a, b, what, engine)
+    }, .package = "DPprior"
+  )
+  result <- capture_upgrade_conditions(
+    DPprior:::upgrade_DPprior_object(source, verify = TRUE)
+  )
+  expect_null(result$terminal)
+  expect_length(result$warnings, 1L)
+  expect_s3_class(result$warnings[[1L]], "dpprior_legacy_object_warning")
+  value <- result$value
+  # Both original GL orders agree at the requested tolerances. Missing
+  # independent evidence alone must suffice to block the K component.
+  checks <- c("K.mean", "K.variance", "K.pmf_l1")
+  delta <- value$residuals$diagnostics[checks]
+  tolerance <- value$tolerances$diagnostics$refinement[checks]
+  expect_true(all(is.finite(delta) & is.finite(tolerance) & delta <= tolerance))
+  expect_identical(value$status, "approximate")
+  expect_false(value$usable)
+  expect_false(value$verified)
+  expect_true(value$verification$performed)
+  expect_false(value$verification$passed)
+  expect_identical(
+    value$verification$components$component_aggregation$value,
+    c(alpha = TRUE, K = FALSE, weights = TRUE, coclustering = TRUE)
+  )
+  expect_false(value$diagnostics$K$verified)
+  expect_false(value$diagnostics$K$usable)
+  expect_identical(value$diagnostics$K$status, "approximate")
+  expect_identical(serialize(source, NULL, version = 3L), before)
+  expect_identical(DPprior:::.dpprior_validate_object(value), value)
+  forged <- value
+  forged$diagnostics$K$verified <- TRUE
+  expect_error(.dpprior_validate_result_v1(forged), class = "dpprior_schema_error")
 })
 
 

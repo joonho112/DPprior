@@ -353,7 +353,14 @@ test_that("A1 proxy moments avoid finite underflow and overflow intermediates", 
   b <- 1e160
   expect_identical(a * cJ * (b + cJ) / (b * b), 0)
   reference <- exp(log(a) + log(cJ) + log(b + cJ) - 2 * log(b))
-  errors <- a1_moment_error(J, a, b)
+  # On some platforms log(P1) rounds to either side of the analytical
+  # lower bound when 1-P1 is below machine precision. The proxy is still
+  # finite, and a flagged estimate may never claim independent verification.
+  errors <- withCallingHandlers(a1_moment_error(J, a, b),
+    dpprior_marginal_warning = function(w) {
+      expect_true(w$code %in% c("first_mass_uncertain", "outside_support"))
+      invokeRestart("muffleWarning")
+    })
   expect_equal(errors$a1_var, reference, tolerance = 1e-13)
   expect_gt(errors$a1_var, 0)
 
@@ -428,6 +435,71 @@ test_that("expected TV bound verifies adaptively and exposes GL disagreement", {
     ),
     class = "dpprior_tv_bound_convergence_error"
   )
+})
+
+test_that("a rounded Gamma quantile does not erase the omitted TV mass", {
+  # Left-tail probabilities at the smallest normal alpha, computed with
+  # 80-digit incomplete Gamma ratios. The last case has a normal b * alpha.
+  cases <- data.frame(
+    a = c(0.01, 0.001, 0.0005, 0.001),
+    b = c(1e-18, 1e-18, 1e-18, 1e5),
+    left = c(0.000557114822857732, 0.472713133951097,
+             0.687541510168423, 0.498422534190082)
+  )
+  for (i in seq_len(nrow(cases))) {
+    result <- expected_tv_bound(
+      100L, cases$a[i], cases$b[i], M = 160L, M_verify = 320L, strict = TRUE
+    )
+    md <- attr(result, "tv_bound_metadata")
+    for (part in list(md$adaptive_selected, md$adaptive_verification)) {
+      expect_equal(part$lower_alpha, .Machine$double.xmin, tolerance = 0)
+      expect_equal(part$omitted_lower_probability, cases$left[i],
+                   tolerance = 2e-13)
+      expect_gt(part$omitted_upper_probability, 0)
+      expect_equal(part$omitted_probability,
+                   part$omitted_lower_probability + part$omitted_upper_probability)
+      expect_equal(part$upper_bound, min(1, part$estimate +
+        part$integration_error + part$omitted_probability), tolerance = 1e-14)
+    }
+    audit <- md$quadrature_audit
+    expect_false(audit$verified)
+    if (cases$b[i] == 1e-18) {
+      expect_lte(audit$absolute_difference, audit$tolerance)
+      expect_identical(audit$reason, "adaptive_reference_disagreement")
+      expect_true(all(audit$adaptive_differences > audit$adaptive_tolerances))
+    }
+  }
+})
+
+test_that("the public TV report distinguishes the adaptive bound and GL audit", {
+  report <- DPprior_error_bounds(
+    100L, 0.001, 1e-18, M = 160L, M_verify = 320L, strict = TRUE
+  )
+  expect_true(report$verified)
+  expect_equal(as.numeric(report$tv_bounds$marginal), 0.51245267633,
+               tolerance = 1e-8)
+  expect_output(print(report), "GL audit: +APPROXIMATE")
+  expect_output(print(report), "Omitted Gamma probability allowance")
+
+  # An integrand genuinely saturated at both orders can still pass.
+  control <- expected_tv_bound(100L, 2, 1e-12, M = 80L, M_verify = 160L)
+  audit <- attr(control, "tv_bound_metadata")$quadrature_audit
+  expect_true(audit$verified)
+  expect_true(all(audit$adaptive_differences + audit$adaptive_error_bound <=
+                  audit$adaptive_tolerances))
+})
+
+test_that("the TV integral retains Gamma density at subnormal scaled nodes", {
+  # At cJ = 0, the linearization bound is one for all positive alpha.
+  # Hence the integral over the finite interval equals the retained mass.
+  result <- expected_tv_bound(100L, 0.001, 1e-300, cJ = 0)
+  md <- attr(result, "tv_bound_metadata")
+  for (part in list(md$adaptive_selected, md$adaptive_verification)) {
+    expect_equal(part$estimate + part$omitted_probability, 1, tolerance = 1e-9)
+  }
+  expect_equal(as.numeric(result), 1, tolerance = 1e-12)
+  expect_error(expected_tv_bound(100L, 2, .Machine$double.xmin / 100),
+               class = "dpprior_tv_bound_integration_error")
 })
 
 test_that("marginal TV bound does not contradict exact PMF discrepancy", {

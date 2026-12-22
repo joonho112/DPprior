@@ -1,7 +1,7 @@
 % Please edit documentation in R/10_a1_mapping.R
 \name{DPprior_a1}
 \alias{DPprior_a1}
-\title{A1 Closed-Form Prior Elicitation}
+\title{Initial Gamma parameters from an approximate cluster count model}
 \usage{
 DPprior_a1(
   J,
@@ -13,103 +13,108 @@ DPprior_a1(
 )
 }
 \arguments{
-\item{J}{Integer; number of items/sites (must be >= 2).}
+\item{J}{Number of units to cluster, an integer of at least 2.
+With two units no variance satisfies both bounds below. The
+subsequent fit with \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}} allows at most 500 units.}
 
-\item{mu_K}{Numeric; target prior mean of \eqn{K_J} (must satisfy \eqn{1 < \mu_K < J}).}
+\item{mu_K}{Target mean number of occupied clusters, a single number
+strictly between 1 and \code{J}.}
 
-\item{var_K}{Numeric; target prior variance of \eqn{K_J} (must be > 0).}
+\item{var_K}{Target variance of the cluster count, a single finite,
+positive number. It must be at most \code{(mu_K - 1) * (J - mu_K)}.
+To use A1 without projection it must also exceed \code{mu_K - 1}.
+When \code{mu_K >= J - 1}, no variance satisfies both bounds,
+even with \code{projection = "nearest"}.}
 
-\item{scaling}{Character; scaling constant method: "log" (default),
-"harmonic", or "digamma".}
+\item{scaling}{Choice of multiplier for the Poisson mean. See
+\code{\link[=compute_scaling_constant]{compute_scaling_constant()}} for \code{"log"} (the default),
+\code{"harmonic"} and \code{"digamma"}.}
 
-\item{epsilon}{Numeric; preferred numerical-interior buffer and near-boundary
-tolerance. The buffer is adaptively capped in narrow feasible domains and
-floored at local floating-point spacing. A target is changed only when an
-explicit projection is requested. Default is
-\code{.TOL_PROJECTION_BUFFER} (1e-6).}
+\item{epsilon}{Positive, finite number controlling the size of a
+projection and the check for proximity to either bound. The
+default is \code{1e-6}. See Details.}
 
-\item{projection}{Character; A1 target-projection policy. The default
-\code{"error"} never changes the requested target. Set
-\code{"nearest"} to explicitly opt into projection of an A1-infeasible
-variance to the nearest numerically interior A1 target. The original and
-projected targets, distance, and policy are retained in the result.}
+\item{projection}{With \code{"error"} (the default), the function stops
+if the variance is at or below \code{mu_K - 1}. With \code{"nearest"},
+it raises such a variance to a value just above that bound and
+issues one projection warning. The mean stays fixed. Neither
+option can correct a variance above the upper bound.}
 }
 \value{
-A canonical \code{dpprior.result/1} \code{DPprior_fit} object.
-Gamma shape and rate are in \code{parameters}; the immutable canonical
-target is in \code{target$K}; proxy achievements and residuals are in
-\code{achieved} and \code{residuals}. The \code{proxy},
-\code{computation}, \code{verification}, and \code{provenance} records
-retain the closed-form formula, scaling, projection, and algebraic
-round-trip evidence. A1 is always labelled \code{status = "approximate"},
-\code{usable = TRUE}, and \code{verified = FALSE}: its proxy identity is
-not finite-design verification. Registered flat aliases are migration
-views and are not authoritative scientific fields.
+A \code{DPprior_fit} object (\code{dpprior.result/1}). Read the initial
+shape and rate in \code{parameters$a} and \code{parameters$b}. The original
+and used targets are in \code{target$K$request} and \code{target$K$used}.
+The projection rule, change and distance are in \code{proxy$projection}.
+See \code{computation$scaling} for the multiplier used. Older names
+such as \code{cJ} remain available for compatibility.
+
+The moments in \code{achieved$K} and the differences in \code{residuals$K}
+refer to the approximation. The check in \code{proxy$mapping_verification}
+substitutes the parameters back into the approximate formulas.
+A stored \code{usable} value of \code{TRUE} applies only to that calculation.
+In \code{as.data.frame()} the scope is \code{"initialization_only"}, the
+status is \code{"approximate"} and both \code{verified} and \code{usable} are
+\code{FALSE}. Use \code{\link[=exact_K_moments]{exact_K_moments()}} to see what the initial parameters
+imply at the given \code{J}.
 }
 \description{
-Maps target beliefs about the number of clusters \eqn{(\mu_K, \sigma^2_K)}
-to Gamma hyperprior parameters \eqn{(a, b)} using the A1 closed-form
-approximation based on Negative Binomial moment matching.
+Calculate starting values for the shape and rate of a Gamma prior on
+the Dirichlet process concentration. A1 matches the mean and variance
+of an approximate count distribution. Use \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}} to
+match the moments for the actual number of units and check the fit.
 }
 \details{
-\subsection{Theory (TSMM Stage 1)}{
+Let \eqn{K_J} be the number of occupied clusters. In the first
+stage of two-stage moment matching, we approximate the number
+beyond the first by
+\deqn{K_J-1\mid\alpha \approx \mathrm{Poisson}(\alpha c_J).}{K_J - 1 given alpha is approximately Poisson(alpha * c_J).}
+With Gamma shape \eqn{a} and rate \eqn{b} for \eqn{\alpha}{alpha}, this
+gives a negative binomial distribution for \eqn{K_J-1} with size
+\eqn{a} and probability \eqn{b/(b+c_J)}.
 
-The A1 method uses a shifted Negative Binomial approximation:
-\deqn{K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
+Write \eqn{m=\mu_K-1}{m=mu_K-1} and \eqn{D=\sigma_K^2-m}{D=sigma_K^2-m}, where \eqn{\sigma_K^2}{sigma_K^2}
+is the variance after any requested projection. Matching the two
+moments gives
+\deqn{a=m^2/D,\qquad b=m c_J/D.}{a = m^2/D, b = m*c_J/D.}
+These formulas require \eqn{D>0}. A smaller variance may still be
+possible under the Dirichlet process for the given \code{J}. When
+\code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}} adjusts a variance to obtain starting values,
+it retains the original target for the numerical fit.
 
-With \eqn{\alpha \sim \text{Gamma}(a, b)}, the marginal becomes:
-\deqn{K_J - 1 \approx \text{NegBin}(a, b/(b + c_J))}
-}
+For example, \code{DPprior_a1(50, 5, 3, projection = "nearest")} warns
+that the variance changes from 3 to 4.000017. The preferred increase
+above \eqn{m} is \eqn{\epsilon(1+m^2)}{epsilon * (1+m^2)}. The function caps this amount
+at half the available gap, allowing for numerical precision. It stops
+if no representable variance lies above \eqn{m} and at or below the
+upper bound. A variance already in this range is left unchanged.
 
-\subsection{Inverse Formulas (Theorem 1)}{
-
-Let \eqn{m = \mu_K - 1} (shifted mean) and \eqn{D = \sigma^2_K - m}.
-If \eqn{D > 0} (overdispersion):
-\deqn{a = m^2 / D, \quad b = m \cdot c_J / D}
-
-If \eqn{D \leq 0}, the target is infeasible for A1. The default is a typed
-error. Projection occurs only with \code{projection = "nearest"} and emits
-exactly one typed projection warning.
-}
-
-\subsection{Feasibility}{
-
-The NegBin model requires overdispersion: \eqn{\sigma^2_K > \mu_K - 1}.
-High-confidence specifications (low variance) may violate this constraint
-under the A1 proxy, even though they may be feasible under the exact DP.
-}
+If your inputs come from a named numeric vector, extract each
+value with \code{[[}. For example, use \code{x[["mean"]]} or \code{unname(x["mean"])}
+for \code{mu_K}. In version 3.0.0 a name on \code{J}, \code{mu_K} or \code{var_K} can cause
+a direct call to \code{DPprior_a1()} to fail.
 }
 \examples{
-# Basic usage with moment targets
-fit <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-print(fit)
+initial <- DPprior_a1(J = 50, mu_K = 5, var_K = 10)
+as.data.frame(initial)[c("scope", "status", "verified", "usable")]
 
-# Using VIF specification
-fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, 2))
-
-# Using confidence-based specification
-vif <- confidence_to_vif("medium")
-fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, vif))
-
-# Explicit projection of an A1-infeasible variance
-fit <- DPprior_a1(J = 50, mu_K = 5, var_K = 3,
-                  projection = "nearest")
-
-# Compare scaling methods
-fit_log <- DPprior_a1(50, 5, 8, scaling = "log")
-fit_harm <- DPprior_a1(50, 5, 8, scaling = "harmonic")
+# How close are the moments for 50 units to the targets of 5 and 10?
+pars <- initial$parameters
+actual <- exact_K_moments(50, a = pars$a, b = pars$b, M = 160)
+initial$achieved$K[c("mean", "variance")]
+actual[c("mean", "var")]
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{vif_to_variance}} for VIF conversion,
-\code{\link{confidence_to_vif}} for confidence mapping,
-\code{\link{print.DPprior_fit}} for print method
+\code{\link[=vif_to_variance]{vif_to_variance()}}, \code{\link[=confidence_to_vif]{confidence_to_vif()}}, \code{\link[=cv_alpha_to_variance]{cv_alpha_to_variance()}},
+\code{\link[=print.DPprior_fit]{print.DPprior_fit()}}
 
-Other elicitation:
+Other elicitation functions:
 \code{\link[=DPprior_a2_kl]{DPprior_a2_kl()}},
 \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}},
 \code{\link[=DPprior_dual]{DPprior_dual()}},
@@ -119,3 +124,4 @@ Other elicitation:
 \code{\link[=DPprior_target_K]{DPprior_target_K()}}
 }
 \concept{elicitation}
+\concept{elicitation functions}

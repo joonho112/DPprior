@@ -85,7 +85,9 @@
     ),
     code = code,
     operation = operation,
-    schema = "dpprior.result/1",
+    schema = view[["core"]][["schema"]],
+    scope = view[["core"]][["scope"]],
+    complete = view[["core"]][["complete"]],
     mode = view[["core", exact = TRUE]][["mode", exact = TRUE]],
     status = view[["core", exact = TRUE]][["status", exact = TRUE]],
     usable = view[["core", exact = TRUE]][["usable", exact = TRUE]],
@@ -109,6 +111,7 @@
   validated <- .dpprior_require_schema(
     fit, kind = "fit", allow_legacy = FALSE
   )
+  state <- .dp_effective_state(validated)
   raw <- .dpprior_visualization_plain_record(unclass(validated))
   target <- raw[["target", exact = TRUE]]
   achieved <- raw[["achieved", exact = TRUE]]
@@ -121,13 +124,15 @@
   view <- list(
     raw = raw,
     core = list(
-      schema = "dpprior.result/1",
+      schema = .dpprior_upgrade_schema_label(raw[["schema"]]),
       mode = mode,
       method = raw[["method", exact = TRUE]],
       J = raw[["J", exact = TRUE]],
-      status = raw[["status", exact = TRUE]],
-      usable = raw[["usable", exact = TRUE]],
-      verified = raw[["verified", exact = TRUE]],
+      status = state$status,
+      usable = state$usable,
+      verified = state$verified,
+      complete = state$complete,
+      scope = state$scope,
       message = raw[["message", exact = TRUE]],
       migrated = !is.null(migration) && identical(
         migration[["adapter", exact = TRUE]], "upgrade_DPprior_object"
@@ -243,6 +248,15 @@
     )
   }
   baseline <- .dpprior_visualization_input_fit_view(input_fit)
+  # A compact v2 baseline lacks the original request and its diagnostics.
+  # An explicitly supplied comparison cannot restore this missing history.
+  origin <- current[["raw"]][["origin"]]
+  parent_state <- if (is.null(origin)) {
+    list(scope = "history_only", usable = FALSE, verified = FALSE, complete = FALSE)
+  } else {
+    .dp_effective_state(origin[["parent"]])
+  }
+  baseline$core[names(parent_state)] <- parent_state
   if (!is.null(fit_K_only)) {
     supplied <- .dpprior_visualization_fit_view(
       fit_K_only, operation = paste(operation, "explicit baseline"),
@@ -299,21 +313,25 @@
   )
 }
 
+.dpprior_plot_state <- function(core) {
+  sprintf(
+    "status=%s, scope=%s\ncomplete=%s, usable=%s, verified=%s",
+    core[["status"]], core[["scope"]],
+    if (isTRUE(core[["complete"]])) "yes" else "no",
+    if (isTRUE(core[["usable"]])) "yes" else "no",
+    if (isTRUE(core[["verified"]])) "yes" else "no"
+  )
+}
+
 .dpprior_visualization_fit_caption <- function(view, estimand) {
   if (is.null(view)) return(NULL)
-  core <- view[["core", exact = TRUE]]
-  caption <- sprintf(
-    "fit mode=%s; status=%s; verified=%s; estimand=%s",
-    core[["mode", exact = TRUE]],
-    core[["status", exact = TRUE]],
-    if (isTRUE(core[["verified", exact = TRUE]])) "yes" else "no",
-    estimand
+  core <- view[["core"]]
+  caption <- paste(
+    .dpprior_plot_state(core), paste0("fit mode=", core[["mode"]]),
+    paste0("estimand=", estimand), sep = "\n"
   )
-  if (identical(core[["mode", exact = TRUE]], "dual_legacy")) {
-    caption <- paste0(
-      caption,
-      "; deprecated legacy dual fit (descriptive single-fit view only)"
-    )
+  if (identical(core[["mode"]], "dual_legacy")) {
+    caption <- paste(caption, "deprecated legacy dual fit", sep = "\n")
   }
   caption
 }
@@ -324,6 +342,9 @@
   operator <- target_weight[["operator", exact = TRUE]]
   value <- target_weight[["value", exact = TRUE]]
   metric <- target_weight[["metric", exact = TRUE]]
+  if (identical(metric, "wsb_tail")) {
+    return(sprintf("P(W_SB > %.3g) %s %.4g", target_weight[["threshold"]], operator, value))
+  }
   sprintf("%s [%s] %s %.4g", estimand, metric, operator, value)
 }
 
@@ -1059,28 +1080,33 @@
       metric = metric
     )
   }
+  states <- lapply(fit_records, function(record) .dp_effective_state(record[["fit"]]))
   plot_data <- data.frame(
     point_id = raw[["point_id", exact = TRUE]],
     lambda = lambda,
     value = value,
-    status = raw[["status", exact = TRUE]],
-    usable = raw[["usable", exact = TRUE]],
-    verified = raw[["verified", exact = TRUE]],
+    status = vapply(states, "[[", character(1L), "status"),
+    usable = vapply(states, "[[", logical(1L), "usable"),
+    verified = vapply(states, "[[", logical(1L), "verified"),
+    complete = vapply(states, "[[", logical(1L), "complete"),
+    scope = vapply(states, "[[", character(1L), "scope"),
     outcome = raw[["outcome", exact = TRUE]],
     condition_code = raw[["condition_code", exact = TRUE]],
     available = available,
     stringsAsFactors = FALSE
   )
-  available_index <- which(available)
-  line_data <- plot_data[available_index, , drop = FALSE]
-  line_data[["segment"]] <- cumsum(c(
-    TRUE, diff(available_index) != 1L
-  ))
+  # Retain finite descriptive points but never join them to an approved path.
+  plot_data$approved <- plot_data$usable & plot_data$verified & plot_data$complete
+  approved_index <- which(available & plot_data$approved)
+  line_data <- plot_data[approved_index, , drop = FALSE]
+  line_data[["segment"]] <- if (length(approved_index)) {
+    cumsum(c(TRUE, diff(approved_index) != 1L))
+  } else integer()
   list(
     data = plot_data,
     line_data = line_data,
     requested_points = nrow(plot_data),
-    available_points = nrow(line_data),
+    available_points = sum(available),
     unavailable_points = sum(!available)
   )
 }
@@ -1107,13 +1133,31 @@
 # Theme and Colors
 # =============================================================================
 
-#' Publication-Quality Theme for DPprior Plots
+#' Use the DPprior theme in a ggplot2 figure
 #'
-#' @param base_size Numeric; base font size (default: 11).
-#' @param base_family Character; base font family (default: "").
-#' @return A ggplot2 theme object.
+#' Apply the same fonts, grid lines and title alignment as the prior
+#' plots. The theme hides the legend. To show one, add a legend position
+#' after applying the theme, as in the example.
 #'
-#' @family visualization
+#' @param base_size Base font size in points. The default is 11.
+#' @param base_family Font family. An empty string uses the device default.
+#'
+#' @return A ggplot2 theme. This function requires the optional package
+#'   ggplot2.
+#'
+#' @examples
+#' if (requireNamespace("ggplot2", quietly = TRUE)) {
+#'   d <- data.frame(x = rep(c(1, 2), 2), y = c(0.6, 0.4, 0.4, 0.6),
+#'                   prior = rep(c("A", "B"), each = 2))
+#'   ggplot2::ggplot(d, ggplot2::aes(x, y, color = prior)) +
+#'     ggplot2::geom_point() +
+#'     ggplot2::labs(x = "Cluster count", y = "Prior probability") +
+#'     theme_DPprior() +
+#'     ggplot2::theme(legend.position = "bottom")
+#' }
+#'
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 theme_DPprior <- function(base_size = 11, base_family = "") {
@@ -1132,10 +1176,22 @@ theme_DPprior <- function(base_size = 11, base_family = "") {
     )
 }
 
-#' DPprior Color Palette
-#' @return A named list with color values.
+#' Colors for prior distributions and comparisons
 #'
-#' @family visualization
+#' Use the same colors across plots. In comparisons, `k_only` marks
+#' the fit to the cluster count and `dual` marks the fit that also
+#' accounts for a weight.
+#'
+#' @return A named list of eight hexadecimal color strings. The other
+#'   names are `primary`, `secondary`, `accent`, `ink`, `warning` and
+#'   `shade`. The palette can be used with base graphics or ggplot2.
+#'
+#' @examples
+#' colors <- DPprior_colors()
+#' unlist(colors[c("k_only", "dual")])
+#'
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 DPprior_colors <- function() {
@@ -1196,7 +1252,24 @@ DPprior_colors <- function() {
   )
 }
 
-#' Canonical K PMF Computation for Visualization
+#' Obtain the cluster count probabilities used in a plot
+#'
+#' Compute the count distribution under a Gamma prior on concentration
+#' using the same calculation as the count diagnostics.
+#'
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default `NULL` uses the package setting of 80.
+#'
+#' @return A list with counts `k` from 1 to `J` and matching probabilities
+#'   `pmf`. The first entry is the probability of one cluster. Check
+#'   `method`, `status`, `verified` and `verification` for this calculation.
+#'   The field `provenance` records which methods supplied and checked
+#'   the probabilities. If the distribution cannot be computed, the
+#'   function stops without substituting another distribution.
+#'
 #' @keywords internal
 .dpprior_get_K_pmf <- function(J, a, b, M = NULL) {
   M <- .dpprior_coalesce(M, .dpprior_get_quad_nodes_default())
@@ -1238,6 +1311,10 @@ DPprior_colors <- function() {
     ))
   }
 
+  performed <- isTRUE(obj$metadata$verification$performed)
+  engines <- .diagnostic_K_engines(
+    obj$metadata$engine, obj$metadata$verification_rule, performed
+  )
   list(
     k = obj$support,
     pmf = obj$pmf,
@@ -1245,13 +1322,14 @@ DPprior_colors <- function() {
     status = obj$metadata$status %||% obj$status %||% "approximate",
     verified = identical(
       obj$metadata$status %||% obj$status, "converged"
-    ) && isTRUE(obj$metadata$verification$passed),
+    ) && performed && isTRUE(obj$metadata$verification$passed),
     verification = obj$metadata$verification %||% NULL,
     provenance = list(
       requested_method = "canonical_diagnostic_pmf",
       selected_method =
         obj$metadata$engine %||% "canonical_diagnostics_pmf",
-      is_fallback = FALSE,
+      is_fallback = engines$is_fallback,
+      verification_method = engines$verification,
       marginal_metadata = obj$metadata
     )
   )
@@ -1261,7 +1339,33 @@ DPprior_colors <- function() {
 # Summary Statistics Computation
 # =============================================================================
 
-#' Compute Summary Statistics
+#' Collect prior summaries for the plotting functions
+#'
+#' Compute the distribution of the cluster count and summarize the
+#' concentration and the weight of a random unit's component.
+#'
+#' @param fit A `DPprior_fit` object with retained Gamma parameters.
+#'   When supplied, its parameters and design size take precedence.
+#' @param a Positive Gamma shape, required when `fit` is `NULL`.
+#' @param b Positive Gamma rate, required when `fit` is `NULL`.
+#' @param J Number of units from 1 to 500. With direct parameter input
+#'   the default is 50.
+#' @param ci_level Probability in the central prior interval for the
+#'   concentration, between zero and one. The default is 0.95.
+#'
+#' @return A list containing `a`, `b`, `J` and three summaries. The
+#'   `alpha` list gives the mean, coefficient of variation and prior
+#'   interval. The `K` list gives probabilities for counts 1 through
+#'   `J`, cumulative probabilities, moments, mode and numerical checks.
+#'   The `w1` list gives the mean, median and upper tail probabilities
+#'   at 0.5 and 0.9 for the size-biased weight.
+#'
+#'   With a fit, `target` and `achieved` give the recorded count
+#'   moments. These can differ from the fresh calculation in `K`.
+#'   The top-level status and scope describe the fit. With direct
+#'   parameters, the target moments are `NA` and the achieved moments
+#'   come from the computed count distribution.
+#'
 #' @keywords internal
 .dpprior_compute_summary <- function(fit = NULL, a = NULL, b = NULL, J = NULL,
                                      ci_level = 0.95) {
@@ -1313,8 +1417,9 @@ DPprior_colors <- function() {
     achieved_estimand <- "fresh_visualization_PMF"
     core <- list(
       mode = "direct_parameters", method = NA_character_,
-      status = Kp$status %||% "approximate", usable = TRUE,
-      verified = Kp$verified %||% FALSE, message = "direct parameter input"
+      status = Kp$status %||% "approximate", usable = isTRUE(Kp$verified),
+      verified = isTRUE(Kp$verified), complete = isTRUE(Kp$verified),
+      scope = "direct_parameters", message = "direct parameter input"
     )
   } else {
     target_K <- view[["target", exact = TRUE]][["K", exact = TRUE]]
@@ -1359,6 +1464,8 @@ DPprior_colors <- function() {
     status = core[["status", exact = TRUE]],
     usable = core[["usable", exact = TRUE]],
     verified = core[["verified", exact = TRUE]],
+    complete = core[["complete"]],
+    scope = core[["scope"]],
     message = core[["message", exact = TRUE]],
     constraint = if (is.null(view)) NULL else {
       view[["constraint", exact = TRUE]]
@@ -1381,29 +1488,45 @@ DPprior_colors <- function() {
 # Individual Plot Functions
 # =============================================================================
 
-#' Plot Prior Density of Alpha
+#' Plot the Gamma prior for the concentration parameter
 #'
-#' @param fit A DPprior_fit object, or NULL if a and b provided directly.
-#' @param a Numeric; shape parameter (used if fit is NULL).
-#' @param b Numeric; rate parameter (used if fit is NULL).
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param ci_level Credible interval level (default 0.95).
-#' @param n_grid Number of grid points.
-#' @param show If TRUE, print the plot.
-#' @return A ggplot object or invisible(NULL) for base.
+#' The horizontal axis gives the concentration parameter \eqn{\alpha}{alpha}
+#' and the vertical axis its prior density. The dashed line marks the
+#' prior mean \eqn{a/b}. The dotted lines mark the endpoints of the
+#' equal-tailed prior interval. The label "CI" refers to the central
+#' probability interval under this prior.
+#'
+#' @param fit A fitted object from [DPprior_fit()] or a related function
+#'   with Gamma parameters and a reported cluster count result. If supplied,
+#'   the fit determines the parameters.
+#' @param a,b Positive Gamma shape and rate when `fit` is omitted.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param ci_level Probability in the central interval, between 0 and 1.
+#'   The default is 0.95.
+#' @param n_grid Number of points on the density curve. The default is 500.
+#' @param show If `TRUE` (the default), draw the plot.
+#'
+#' @return With ggplot2, a `ggplot` object. Set `show = FALSE` to
+#'   modify it before printing. Base graphics return `NULL` invisibly
+#'   and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' The curve uses a finite grid starting at 0.001. In particular,
+#' for a shape less than one the density increases without bound as
+#' \eqn{\alpha}{alpha} approaches zero. The interval uses Gamma quantiles
+#' calculated independently of the grid.
 #'
 #' @examples
-#' # From fit object
 #' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-#' plot_alpha_prior(fit)
+#' alpha_plot <- plot_alpha_prior(fit, ci_level = 0.90)
+#' plot_alpha_prior(a = 1.6, b = 1.2, engine = "base")
 #'
-#' # Direct parameter specification
-#' plot_alpha_prior(a = 1.6, b = 1.2)
+#' @seealso [plot.DPprior_fit()]
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
-#'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_alpha_prior <- function(fit = NULL, a = NULL, b = NULL,
@@ -1488,28 +1611,61 @@ plot_alpha_prior <- function(fit = NULL, a = NULL, b = NULL,
 }
 
 
-#' Plot Prior PMF of K_J
+#' Plot prior probabilities for the number of occupied clusters
 #'
-#' @param fit A DPprior_fit object, or NULL if J, a, b provided directly.
-#' @param J Integer; sample size (used if fit is NULL).
-#' @param a Numeric; shape parameter (used if fit is NULL).
-#' @param b Numeric; rate parameter (used if fit is NULL).
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param max_k Maximum k to display. If NULL, auto-determined by CDF >= 0.999.
-#' @param show_cdf If TRUE, overlay CDF line. Default is FALSE.
-#' @param show If TRUE, print the plot.
-#' @return A ggplot object or invisible(NULL) for base.
+#' Each bar gives the probability that `J` units occupy the indicated
+#' number of clusters. These probabilities average over the Gamma
+#' prior for the concentration parameter.
+#'
+#' @param fit A fitted object from [DPprior_fit()] or a related function
+#'   with Gamma parameters and a reported cluster count result. If supplied,
+#'   the fit determines the parameters.
+#' @param J Number of units, an integer from 1 to 500, when `fit` is omitted.
+#' @param a,b Positive Gamma shape and rate when `fit` is omitted.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param max_k Largest count to display. Use `J` to show all counts.
+#'   If omitted, the display range depends on the mode and upper tail
+#'   as described below.
+#' @param show_cdf If `TRUE`, add a cumulative probability curve in
+#'   ggplot2. Base graphics always include this curve.
+#' @param show If `TRUE` (the default), draw the plot.
+#'
+#' @return With ggplot2, a `ggplot` object. Set `show = FALSE` to
+#'   modify it before printing. Base graphics return `NULL` invisibly
+#'   and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' The curve gives the cumulative probability through each count
+#' multiplied by the height of the tallest displayed bar. Use
+#' [cdf_K_marginal()] to read cumulative probabilities on their
+#' original scale. Limiting the display leaves the probabilities and
+#' the summary statistics for the full distribution unchanged.
+#'
+#' The default cutoff starts at the 99.9th percentile, capped at 100.
+#' It is then increased if necessary to show at least 15 counts and
+#' at least 10 counts beyond the mode, up to `J`.
+#'
+#' In ggplot2, a dashed line marks the target mean when available and
+#' a solid line marks the mean reported by the fit. These lines can
+#' coincide. With direct parameters the solid line marks the mean of
+#' the full count distribution. Base graphics omit both mean lines.
+#'
+#' The summary above the plot uses the newly computed distribution.
+#' For an A1 fit its mean can differ from the approximate mean stored
+#' in the fit. The plot reports the numerical check on the probabilities
+#' separately from the status of the fit.
 #'
 #' @examples
 #' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-#' plot_K_prior(fit)
+#' count_plot <- plot_K_prior(fit, show_cdf = TRUE)
+#' direct_plot <- plot_K_prior(J = 50, a = 1.6, b = 1.2, max_k = 12)
 #'
-#' plot_K_prior(J = 50, a = 1.6, b = 1.2)
+#' @seealso [pmf_K_marginal()], [plot.DPprior_fit()]
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
-#'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_K_prior <- function(fit = NULL, J = NULL, a = NULL, b = NULL,
@@ -1564,20 +1720,7 @@ plot_K_prior <- function(fit = NULL, J = NULL, a = NULL, b = NULL,
       df, target_mu, achieved_mu, K_mean, K_var, K_mode, a, b,
       status = summ$K$status, verified = summ$K$verified,
       method = summ$K$pmf_method,
-      context = if (is.null(fit)) NULL else sprintf(
-        paste0(
-          "fit mode=%s; status=%s; verified=%s; ",
-          "target estimand=%s; achieved estimand=%s%s"
-        ),
-        summ$mode, summ$status,
-        if (isTRUE(summ$verified)) "yes" else "no",
-        summ$target$estimand, summ$achieved$estimand,
-        if (identical(summ$mode, "dual_legacy")) {
-          "; deprecated legacy dual fit"
-        } else {
-          ""
-        }
-      )
+      context = if (is.null(fit)) NULL else .dpprior_plot_state(summ)
     )
     return(invisible(NULL))
   }
@@ -1620,20 +1763,15 @@ plot_K_prior <- function(fit = NULL, J = NULL, a = NULL, b = NULL,
     summ$K$pmf_method
   )
   if (!is.null(fit)) {
-    fit_caption <- sprintf(
-      paste0(
-        "fit mode=%s; status=%s; verified=%s; ",
-        "target estimand=%s; achieved estimand=%s"
-      ),
-      summ$mode, summ$status,
-      if (isTRUE(summ$verified)) "yes" else "no",
-      summ$target$estimand, summ$achieved$estimand
+    fit_caption <- paste(
+      .dpprior_plot_state(summ),
+      paste0("fit mode=", summ$mode),
+      paste0("target estimand=", summ$target$estimand),
+      paste0("achieved estimand=", summ$achieved$estimand),
+      sep = "\n"
     )
     if (identical(summ$mode, "dual_legacy")) {
-      fit_caption <- paste0(
-        fit_caption,
-        "; deprecated legacy dual fit (descriptive single-fit view only)"
-      )
+      fit_caption <- paste(fit_caption, "deprecated legacy dual fit", sep = "\n")
     }
     caption_text <- paste(fit_caption, caption_text, sep = "\n")
   }
@@ -1655,29 +1793,47 @@ plot_K_prior <- function(fit = NULL, J = NULL, a = NULL, b = NULL,
 }
 
 
-#' Plot Prior Density of the First Size-Biased DP Weight
+#' Plot the prior density of the first size-biased weight
 #'
-#' @param fit A DPprior_fit object, or NULL if a, b provided directly.
-#' @param a Numeric; shape parameter (used if fit is NULL).
-#' @param b Numeric; rate parameter (used if fit is NULL).
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param thresholds Strictly increasing numeric vector of exactly two tail
-#'   thresholds in \eqn{(0,1)} for the first size-biased DP weight
-#'   (default: \code{c(0.5, 0.9)}).
-#' @param n_grid Number of grid points.
-#' @param show If TRUE, print the plot.
-#' @return A ggplot object or invisible(NULL) for base.
+#' The horizontal axis gives the population share of the component
+#' containing a randomly drawn unit. The vertical axis gives the prior
+#' density of this share. To ask whether any component exceeds a given
+#' share, see [prob_wmax_exceeds()].
+#'
+#' @param fit A fitted object from [DPprior_fit()] or a related function
+#'   with Gamma parameters and a reported cluster count result. If supplied,
+#'   the fit determines the parameters.
+#' @param a,b Positive Gamma shape and rate when `fit` is omitted.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param thresholds Two increasing shares strictly between 0 and 1.
+#'   The default is `c(0.5, 0.9)`.
+#' @param n_grid Number of points on the density curve. The default is 500.
+#' @param show If `TRUE` (the default), draw the plot.
+#'
+#' @return With ggplot2, a `ggplot` object. Set `show = FALSE` to
+#'   modify it before printing. Base graphics return `NULL` invisibly
+#'   and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' Dashed lines mark both thresholds. Shading starts at the first.
+#' The curve is evaluated on a grid just inside the unit interval.
+#' The density can rise sharply near one, and the ggplot2 display may
+#' clip this peak. Read the reported tail probabilities or use
+#' [prob_wsb_exceeds()] for the probability above either threshold.
+#' These probabilities come from the distribution function.
 #'
 #' @examples
 #' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-#' plot_w1_prior(fit)
+#' weight_plot <- plot_w1_prior(fit, thresholds = c(0.4, 0.5))
+#' prob_wsb_exceeds(c(0.4, 0.5), fit$parameters$a, fit$parameters$b)
+#' direct_plot <- plot_w1_prior(a = 1.6, b = 1.2)
 #'
-#' plot_w1_prior(a = 1.6, b = 1.2)
+#' @seealso [density_w1()], [summary_w1()], [plot.DPprior_fit()]
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
-#'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
@@ -1792,7 +1948,23 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
 }
 
 
-#' Summary Table Plot
+#' Build the prior dashboard's summary table
+#'
+#' Use `ggplot2` to display the fit status and scope, the Gamma prior
+#' and its concentration summary, the target count mean, the recorded
+#' count mean and variance, and the quantities those moments describe.
+#' The last weight rows give the mean size-biased weight and its upper
+#' tail probabilities at 0.5 and 0.9.
+#'
+#' @param fit A `DPprior_fit` object with retained Gamma parameters.
+#' @param base_size Base font size in points for the theme. Default 11.
+#' @param ci_level Probability in the central prior interval for the
+#'   concentration, between zero and one. The default is 0.95.
+#'
+#' @return A `ggplot` object. Its data contain `Metric` and `Value`
+#'   labels and a row number. The `Mode` row identifies the fitting
+#'   approach. A historical dual fit has an additional caution.
+#'
 #' @keywords internal
 .dpprior_summary_table_plot <- function(fit, base_size = 11, ci_level = 0.95) {
   .dpprior_require_ggplot2()
@@ -1804,7 +1976,8 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
   # plotable as single fits, but are labelled deprecated and are never used as
   # a source of comparison lineage.
   metrics <- c(
-    "J", "Mode", "Method", "Status", "Verified", "Gamma prior",
+    "J", "Mode", "Method", "Status", "Scope", "Complete", "Usable", "Verified",
+    "Gamma prior",
     "E[alpha]", "CV(alpha)", sprintf("%d%% CI(alpha)", round(100*ci_level)),
     "Target E[K]", "Target estimand", "Achieved E[K]", "Achieved Var(K)",
     "Achieved estimand", "E[W_SB]", "P(W_SB > 0.5)", "P(W_SB > 0.9)"
@@ -1814,6 +1987,9 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
     as.character(summ$mode),
     as.character(summ$method),
     as.character(summ$status),
+    summ$scope,
+    if (isTRUE(summ$complete)) "yes" else "no",
+    if (isTRUE(summ$usable)) "yes" else "no",
     if (isTRUE(summ$verified)) "yes" else "no",
     sprintf("Gamma(%.4f, %.3f)", summ$a, summ$b),
     sprintf("%.3f", summ$alpha$mean),
@@ -1856,7 +2032,22 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
 }
 
 
-#' Create Dashboard using gtable (no patchwork needed)
+#' Arrange four plots in two rows
+#'
+#' Assemble four `ggplot2` panels with `grid` and `gtable`. The panels
+#' have equal widths and heights. An optional title spans both columns.
+#'
+#' @param p1 A `ggplot` object for the upper left panel.
+#' @param p2 A `ggplot` object for the upper right panel.
+#' @param p3 A `ggplot` object for the lower left panel.
+#' @param p4 A `ggplot` object for the lower right panel.
+#' @param title A single title. Use `NULL` (the default) or an empty
+#'   string to omit it.
+#'
+#' @return A `gtable` object, or `NULL` when `gtable` or `grid` is
+#'   unavailable. In that case the calling dashboard can return the
+#'   individual plots. The function does not draw them.
+#'
 #' @keywords internal
 .dpprior_dashboard_gtable <- function(p1, p2, p3, p4, title = NULL) {
   if (!requireNamespace("gtable", quietly = TRUE) ||
@@ -1891,23 +2082,53 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
 }
 
 
-#' 4-Panel Prior Dashboard
+#' View the implications of a Gamma prior for one study
 #'
-#' @param fit A DPprior_fit object.
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param ci_level Credible interval level.
-#' @param title Optional overall title for the dashboard.
-#' @param show If TRUE, draw the dashboard.
-#' @return A gtable grob (for ggplot2) or invisible(NULL) for base.
+#' Compare the prior on the concentration parameter with the distributions
+#' it implies for the number of occupied clusters and the population
+#' share of the component containing a randomly drawn unit. The fourth
+#' panel summarizes the fit.
+#'
+#' @param fit A fit from [DPprior_fit()] or a related function with Gamma
+#'   parameters and a reported cluster count result.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param ci_level Central prior probability for the interval marked
+#'   "CI" in the concentration plot. The default is 0.95.
+#' @param title Optional overall title.
+#' @param show If `TRUE` (the default), draw the four panels. Use a wide
+#'   graphics window to leave room for the labels.
+#'
+#' @return With ggplot2, a `gtable` object. To draw a saved dashboard
+#'   named `board`, use `grid::grid.draw(board)`. If gtable or grid
+#'   is unavailable, the function returns a list of plots invisibly
+#'   and shows them separately when `show = TRUE`. Base graphics return
+#'   `NULL` invisibly and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' The count panel uses the probabilities at the fitted Gamma parameters.
+#' The summary gives the count moments recorded in the fit. These can
+#' differ for an approximate fit. Check the fit's scope and status
+#' even when the probability calculation passed its numerical checks.
+#' The weight panel shows the first size-biased weight. Its two tail
+#' probabilities refer to population shares above 0.5 and 0.9.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' board <- plot_prior_dashboard(fit, ci_level = 0.90, show = FALSE)
+#' class(board)
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+#' @seealso [plot.DPprior_fit()]
 #'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_prior_dashboard <- function(fit,
@@ -1928,9 +2149,9 @@ plot_prior_dashboard <- function(fit,
     on.exit(graphics::par(op), add = TRUE)
 
     if (!is.null(title) && nzchar(title)) {
-      graphics::par(mfrow = c(2, 2), mar = c(4, 4, 3, 1), oma = c(0, 0, 2, 0))
+      graphics::par(mfrow = c(2, 2), mar = c(5.2, 4, 4.5, 1), mgp = c(1.9, 0.55, 0), oma = c(0, 0, 2, 0))
     } else {
-      graphics::par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+      graphics::par(mfrow = c(2, 2), mar = c(5.2, 4, 4.5, 1), mgp = c(1.9, 0.55, 0))
     }
 
     plot_alpha_prior(fit, engine = "base", ci_level = ci_level)
@@ -1978,42 +2199,62 @@ plot_prior_dashboard <- function(fit,
 # Dual-Anchor Visualization Functions
 # =============================================================================
 
-#' Plot Dual-Anchor Comparison Dashboard
+#' Compare a count fit with a fit that also accounts for a weight
 #'
-#' Creates a comparison dashboard showing K-only vs dual-anchor solutions.
-#' Displays changes in alpha, K, and the first size-biased weight
-#' \eqn{W_{SB}} side-by-side.
+#' Examine how the weight requirement changes the distribution of the
+#' cluster count. Blue marks the original count fit ("K-only") and
+#' orange marks the fit with the additional requirement ("Dual-anchor").
 #'
-#' @param fit_dual A canonical hard or soft dual fit from
-#'   \code{DPprior_dual_hard()} or \code{DPprior_dual_soft()}. Retained legacy
-#'   fits have no authoritative comparison lineage and raise a typed
-#'   unavailable condition.
-#' @param fit_K_only Optional canonical K-only fit. If supplied, it must exactly
-#'   match the authoritative \code{provenance.input_fit} reference retained by
-#'   \code{fit_dual}.
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param title Optional title for the dashboard.
-#' @param show If TRUE, draw the plot.
+#' @param fit_dual A result from [DPprior_dual_hard()] or
+#'   [DPprior_dual_soft()] that retains fitted parameters and the
+#'   original count fit for comparison.
+#' @param fit_K_only Optional original count fit. Its recorded parameters,
+#'   target and other identifying information must match the reference
+#'   in `fit_dual` exactly. Omit it to use that reference.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param title Optional overall title. The default identifies the
+#'   constraint or the weight on the count loss.
+#' @param show If `TRUE` (the default), draw the four panels. Use a wide
+#'   graphics window to leave room for the labels.
 #'
-#' @return A gtable grob or list of ggplot objects.
+#' @return With ggplot2, a `gtable` object. To draw a saved dashboard
+#'   named `board`, use `grid::grid.draw(board)`. If gtable or grid
+#'   is unavailable, the function returns a list of plots invisibly
+#'   and shows them separately when `show = TRUE`. Base graphics return
+#'   `NULL` invisibly and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' With ggplot2, the top panels compare the Gamma densities for the
+#' concentration and the probabilities of each cluster count. The bars
+#' extend to the larger of the two 99.9th percentiles, up to 50 clusters.
+#' The lower panels compare densities of the first size-biased weight
+#' and give a table of fitted values. The dashed line in the weight
+#' panel always marks 0.5, even if the fit used another threshold.
+#' Check the actual weight requirement in the table.
+#'
+#' Base graphics show the two density comparisons and two text panels.
+#' The last panel reports changes in the count moments and percentage
+#' reductions relative to the original fit in the mean weight and the
+#' probability of a weight above 0.5.
+#'
+#' A comparison requires a saved reference to the original fit. An older
+#' [DPprior_dual()] result without that reference cannot be compared by
+#' supplying another fit with similar moments.
 #'
 #' @examples
-#' fit_K <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-#' fit_dual <- DPprior_dual_soft(
-#'   fit_K,
-#'   target = list(
-#'     metric = "wsb_tail", relation = "target",
-#'     threshold = 0.5, value = 0.3
-#'   ),
-#'   lambda = 0.5
-#' )
-#' plot_dual_comparison(fit_dual)
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.30)
+#' dual <- DPprior_dual_soft(count, target = goal, lambda = 0.5)
+#' board <- plot_dual_comparison(dual, fit_K_only = count, show = FALSE)
+#' class(board)
 #'
-#' @seealso \code{\link{DPprior_dual_hard}},
-#'   \code{\link{DPprior_dual_soft}}, and \code{\link{plot.DPprior_fit}}
+#' @seealso [plot.DPprior_fit()]
 #'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_dual_comparison <- function(fit_dual,
@@ -2077,6 +2318,7 @@ plot_dual_comparison <- function(fit_dual,
     ggplot2::labs(
       x = expression(alpha), y = "Density",
       title = "Alpha Prior Comparison",
+      caption = .dpprior_plot_state(current$core),
       subtitle = sprintf("K-only: Gamma(%.3f, %.3f)  |  Dual: Gamma(%.3f, %.3f)",
                          a_K, b_K, a_dual, b_dual)
     )
@@ -2112,7 +2354,7 @@ plot_dual_comparison <- function(fit_dual,
         ]]
       ),
       caption = sprintf(
-        "K-only PMF: %s | Dual PMF: %s",
+        "K-only PMF: %s\nDual PMF: %s",
         .dpprior_K_provenance_text(summ_K),
         .dpprior_K_provenance_text(summ_dual)
       )
@@ -2183,7 +2425,28 @@ plot_dual_comparison <- function(fit_dual,
 }
 
 
-#' Dual comparison summary table
+#' Tabulate a count fit and its adjustment for a weight target
+#'
+#' Use `ggplot2` to compare the original and adjusted priors. The
+#' Gamma parameters, achieved count moments and fit status come from
+#' the two fits. The separate `K PMF verified` row reports checks on
+#' the count probabilities computed for the plot.
+#'
+#' @param dual The comparison prepared by `.dpprior_visualization_dual_view()`
+#'   from a hard or soft fit and its recorded count fit.
+#' @param summ_K Plotting summary for the original count fit, from
+#'   `.dpprior_compute_summary()`.
+#' @param summ_dual Corresponding summary for the adjusted prior. Each
+#'   summary supplies the concentration mean, mean size-biased weight
+#'   and upper tail probabilities at 0.5 and 0.9.
+#' @param base_size Base font size in points for the theme. Default 11.
+#'
+#' @return A `ggplot` table with columns `Metric`, `K_only` and `Dual`.
+#'   For a hard constraint it gives the bound, achieved statistic,
+#'   residual, satisfaction and feasibility. For a soft fit it gives
+#'   the target, achieved statistic, `lambda`, both losses, total loss
+#'   and whether the fit is at the endpoint.
+#'
 #' @keywords internal
 .dpprior_dual_comparison_table <- function(dual, summ_K, summ_dual,
                                            base_size = 11) {
@@ -2196,8 +2459,8 @@ plot_dual_comparison <- function(fit_dual,
   baseline_K <- baseline[["achieved", exact = TRUE]][["K", exact = TRUE]]
   current_K <- current[["achieved", exact = TRUE]][["K", exact = TRUE]]
   metrics <- c(
-    "Gamma(a, b)", "E[alpha]", "Canonical achieved E[K]",
-    "Canonical achieved Var(K)", "K PMF provenance", "E[W_SB]",
+    "Gamma(a, b)", "E[alpha]", "Achieved E[K]",
+    "Achieved Var(K)", "K PMF verified", "E[W_SB]",
     "P(W_SB > 0.5)", "P(W_SB > 0.9)", "Status", "Verified"
   )
   K_only <- c(
@@ -2208,7 +2471,7 @@ plot_dual_comparison <- function(fit_dual,
     sprintf("%.3f", summ_K$alpha$mean),
     sprintf("%.2f", baseline_K[["mean", exact = TRUE]]),
     sprintf("%.2f", baseline_K[["variance", exact = TRUE]]),
-    .dpprior_K_provenance_text(summ_K),
+    if (isTRUE(summ_K$K$verified)) "yes" else "no",
     sprintf("%.3f", summ_K$w1$mean),
     sprintf("%.1f%%", 100 * summ_K$w1$p_gt_50),
     sprintf("%.1f%%", 100 * summ_K$w1$p_gt_90),
@@ -2225,7 +2488,7 @@ plot_dual_comparison <- function(fit_dual,
     sprintf("%.3f", summ_dual$alpha$mean),
     sprintf("%.2f", current_K[["mean", exact = TRUE]]),
     sprintf("%.2f", current_K[["variance", exact = TRUE]]),
-    .dpprior_K_provenance_text(summ_dual),
+    if (isTRUE(summ_dual$K$verified)) "yes" else "no",
     sprintf("%.3f", summ_dual$w1$mean),
     sprintf("%.1f%%", 100 * summ_dual$w1$p_gt_50),
     sprintf("%.1f%%", 100 * summ_dual$w1$p_gt_90),
@@ -2234,6 +2497,13 @@ plot_dual_comparison <- function(fit_dual,
       "verified", exact = TRUE
     ]])) "yes" else "no"
   )
+  metrics <- c(metrics, "Scope", "Complete", "Usable")
+  state_cells <- function(core) {
+    c(core[["scope"]], if (isTRUE(core[["complete"]])) "yes" else "no",
+      if (isTRUE(core[["usable"]])) "yes" else "no")
+  }
+  K_only <- c(K_only, state_cells(baseline$core))
+  Dual <- c(Dual, state_cells(current$core))
   target_text <- .dpprior_visualization_weight_target_text(
     dual[["target_weight", exact = TRUE]]
   )
@@ -2302,36 +2572,60 @@ plot_dual_comparison <- function(fit_dual,
 }
 
 
-#' Plot Trade-off Curve
+#' Plot a fitted quantity against the weight on the cluster count loss
 #'
-#' Visualizes the Pareto trade-off between K_J fit and weight constraint
-#' across different lambda values.
+#' Each point corresponds to a requested value of \eqn{\lambda}{lambda}.
+#' Moving to the right gives more weight to matching the count moments.
+#' At \eqn{\lambda=1}{lambda=1} the fit uses only the count target.
 #'
-#' @param tradeoff_data Data frame from compute_tradeoff_curve().
-#' @param metric Which metric to plot on y-axis: \code{"w1_prob_gt_50"}
-#'   (default), \code{"E_w1"}, \code{"K_loss"}, \code{"mu_K"}, or
-#'   \code{"var_K"}. The two legacy column names refer specifically to
-#'   \eqn{W_{SB}}, the first size-biased DP weight.
-#' @param target_value Optional target value to mark with horizontal line.
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param title Optional title.
-#' @param show If TRUE, print the plot.
+#' @param tradeoff_data The complete `dpprior_tradeoff_curve` returned
+#'   by [compute_tradeoff_curve()]. Keep the original rows and the
+#'   saved fits and conditions attached to the object.
+#' @param metric Quantity on the vertical axis. The default
+#'   `"w1_prob_gt_50"` gives the probability that the first size-biased
+#'   weight exceeds 0.5. Use `"E_w1"` for its mean, `"K_loss"` for the
+#'   scaled loss in the count moments, or `"mu_K"` and `"var_K"` for
+#'   the fitted mean and variance of the count.
+#' @param target_value Optional horizontal reference line in the units
+#'   of `metric`. Adding the line does not change any fit.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param title Optional plot title.
+#' @param show If `TRUE` (the default), draw the plot.
 #'
-#' @return A ggplot object or invisible(NULL).
+#' @details
+#' A cross marks a finite value for which the fit is incomplete,
+#' unverified or unusable. Inspect `status` and the scope of that fit
+#' before interpreting the value. A missing value leaves a gap. Lines
+#' join consecutive points only when both values are available and
+#' both fits are complete, verified and usable. The function stops
+#' if the requested quantity is unavailable for every fit.
+#'
+#' In ggplot2, diamonds highlight the smallest requested \eqn{\lambda}{lambda},
+#' 0.5 and 1 when they belong to the grid and pass these checks. They
+#' do not indicate a preferred fit. The weight probability always uses
+#' a threshold of 0.5. If the target used another threshold, check
+#' `achieved_weight` in `tradeoff_data` before adding a reference line.
+#'
+#' @return With ggplot2, a `ggplot` object. Set `show = FALSE` to
+#'   modify it before printing. Base graphics return `NULL` invisibly
+#'   and draw nothing if `show = FALSE`.
 #'
 #' @examples
-#' curve <- compute_tradeoff_curve(
-#'   J = 50,
-#'   K_target = list(mu_K = 5, var_K = 8),
-#'   w1_target = list(prob = list(threshold = 0.5, value = 0.25)),
-#'   lambda_seq = seq(0.1, 1, by = 0.1)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.30)
+#' path <- compute_tradeoff_curve(
+#'   J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
+#'   lambda_seq = c(0.25, 0.5, 0.75, 1)
 #' )
-#' plot_tradeoff_curve(curve, target_value = 0.25)
+#' path[c("lambda", "status", "verified", "usable", "mu_K", "achieved_weight")]
+#' p <- plot_tradeoff_curve(path, target_value = 0.30, base_size = 10)
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+#' @seealso [DPprior_dual_soft()], [plot.DPprior_fit()]
 #'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_tradeoff_curve <- function(tradeoff_data,
@@ -2347,6 +2641,11 @@ plot_tradeoff_curve <- function(tradeoff_data,
   curve <- .dpprior_visualization_curve_view(tradeoff_data, metric)
   plot_data <- curve[["data", exact = TRUE]]
   line_data <- curve[["line_data", exact = TRUE]]
+  restricted <- plot_data$available & !plot_data$approved
+  caption <- if (any(restricted)) {
+    paste0("Crosses mark unapproved points (",
+           paste(unique(plot_data$scope[restricted]), collapse = ", "), ").")
+  }
 
   # Labels
   metric_labels <- list(
@@ -2364,10 +2663,12 @@ plot_tradeoff_curve <- function(tradeoff_data,
     }
     graphics::plot(plot_data[["lambda", exact = TRUE]],
                    plot_data[["value", exact = TRUE]],
-                   type = "p", pch = 19, col = "steelblue4",
+                   type = "p", pch = ifelse(restricted, 4, 19),
+                   col = ifelse(restricted, "firebrick3", "steelblue4"),
                    xlab = "lambda (weight on K anchor)",
                    ylab = y_label,
                    main = if (is.null(title)) "Trade-off Curve" else title)
+    if (!is.null(caption)) graphics::mtext(caption, side = 1L, line = 3.65, cex = 0.65)
     for (segment in unique(line_data[["segment", exact = TRUE]])) {
       selected <- line_data[["segment", exact = TRUE]] == segment
       if (sum(selected) > 1L) {
@@ -2388,19 +2689,25 @@ plot_tradeoff_curve <- function(tradeoff_data,
   .dpprior_require_ggplot2()
   colors <- DPprior_colors()
 
+  segment <- line_data[["segment"]]
+  connect <- duplicated(segment) | duplicated(segment, fromLast = TRUE)
   p <- ggplot2::ggplot(
     plot_data, ggplot2::aes(x = lambda, y = value)
   ) +
     ggplot2::geom_line(
-      data = line_data, ggplot2::aes(group = segment),
+      data = line_data[connect, , drop = FALSE], ggplot2::aes(group = segment),
       color = colors$primary, linewidth = 1
     ) +
-    ggplot2::geom_point(color = colors$primary, size = 3) +
+    ggplot2::geom_point(data = plot_data[plot_data$available & !restricted, , drop = FALSE],
+                        color = colors$primary, size = 3) +
+    ggplot2::geom_point(data = plot_data[restricted, , drop = FALSE],
+                        color = colors$warning, size = 3, shape = 4) +
     theme_DPprior(base_size = base_size) +
     ggplot2::labs(
       x = "lambda (weight on K anchor)",
       y = y_label,
       title = if (is.null(title)) "Dual-Anchor Trade-off Curve" else title,
+      caption = caption,
       subtitle = sprintf(
         paste0(
           "0 < lambda < 1: soft trade-off | lambda=1: K-only | ",
@@ -2424,7 +2731,7 @@ plot_tradeoff_curve <- function(tradeoff_data,
     min(plot_data[["lambda", exact = TRUE]], na.rm = TRUE), 0.5, 1
   ))
   key_data <- plot_data[
-    plot_data[["available", exact = TRUE]] &
+    plot_data[["available", exact = TRUE]] & !restricted &
       plot_data[["lambda", exact = TRUE]] %in% key_lambdas,
     , drop = FALSE
   ]
@@ -2437,23 +2744,52 @@ plot_tradeoff_curve <- function(tradeoff_data,
 }
 
 
-#' Plot Trade-off Multi-Panel
+#' Compare weight probabilities and count moments across fits
 #'
-#' Creates a multi-panel view of the trade-off curve showing multiple metrics.
+#' The four panels share a horizontal axis, the weight \eqn{\lambda}{lambda}
+#' on the cluster count loss. Read the probability that the first
+#' size-biased weight exceeds 0.5 and its mean in the top row. Read
+#' the fitted mean and variance of the count in the bottom row.
 #'
-#' @param tradeoff_data Data frame from compute_tradeoff_curve().
-#' @param w1_target_prob Optional target probability for
-#'   \eqn{P(W_{SB} > 0.5)}.
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param title Optional title.
-#' @param show If TRUE, draw the plot.
+#' @param tradeoff_data The complete `dpprior_tradeoff_curve` returned
+#'   by [compute_tradeoff_curve()]. Keep the original rows and the
+#'   saved fits and conditions attached to the object.
+#' @param w1_target_prob Optional reference probability for the first
+#'   panel, marked by a dashed line. The threshold stays at 0.5.
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param title Optional overall title for the ggplot2 display.
+#'   Base graphics ignore this argument.
+#' @param show If `TRUE` (the default), draw the four panels. Use a wide
+#'   graphics window to leave room for the labels.
 #'
-#' @return A gtable grob or list of ggplot objects.
+#' @return With ggplot2, a `gtable` object. To draw a saved dashboard
+#'   named `board`, use `grid::grid.draw(board)`. If gtable or grid
+#'   is unavailable, the function returns a list of plots invisibly
+#'   and shows them separately when `show = TRUE`. Base graphics return
+#'   `NULL` invisibly and draw nothing if `show = FALSE`.
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+#' @details
+#' The same checks apply as in [plot_tradeoff_curve()]. A cross marks
+#' a value from a fit that did not pass all checks. Missing values
+#' leave gaps. To inspect the loss in matching the two count moments,
+#' plot `metric = "K_loss"` with [plot_tradeoff_curve()].
 #'
-#' @family visualization
+#' @examples
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.30)
+#' path <- compute_tradeoff_curve(
+#'   J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
+#'   lambda_seq = c(0.25, 0.5, 0.75, 1)
+#' )
+#' board <- plot_tradeoff_dashboard(path, w1_target_prob = 0.30, show = FALSE)
+#' class(board)
+#'
+#' @seealso [plot.DPprior_fit()]
+#'
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_tradeoff_dashboard <- function(tradeoff_data,
@@ -2472,7 +2808,7 @@ plot_tradeoff_dashboard <- function(tradeoff_data,
     }
     op <- graphics::par(no.readonly = TRUE)
     on.exit(graphics::par(op), add = TRUE)
-    graphics::par(mfrow = c(2, 2), mar = c(4, 4, 2, 1))
+    graphics::par(mfrow = c(2, 2), mar = c(5, 4, 2, 1), mgp = c(2, 0.6, 0))
 
     plot_tradeoff_curve(tradeoff_data, "w1_prob_gt_50", w1_target_prob,
                         "base", show = show)
@@ -2527,33 +2863,59 @@ plot_tradeoff_dashboard <- function(tradeoff_data,
 }
 
 
-#' Plot Canonical Dual Comparison Dashboard
+#' Inspect a weight constraint or trade-off alongside the count fit
 #'
-#' Creates the canonical four-panel comparison view: alpha, \eqn{K_J}, and
-#' \eqn{W_{SB}} distributions plus a mode-specific evidence table. Hard fits
-#' show constraint evidence; soft fits show the recorded fixed-scale trade-off.
-#' Retained legacy fits raise a typed comparison-lineage unavailable condition.
+#' Draw the comparison in [plot_dual_comparison()] using the original
+#' count fit recorded in the result. For a hard constraint, check
+#' whether the fitted prior satisfies the bound. For a soft target,
+#' compare the losses for the count and the weight at the chosen
+#' \eqn{\lambda}{lambda}.
 #'
-#' @param fit_dual A canonical hard or soft dual fit from
-#'   \code{DPprior_dual_hard()} or \code{DPprior_dual_soft()}.
-#' @param tradeoff_data Optional canonical \code{dpprior_tradeoff_curve}. When
-#'   supplied, its retained evidence is validated before the fit comparison is
-#'   drawn; it is not substituted for the fit's authoritative trade-off record.
-#' @param engine "ggplot2" (default) or "base".
-#' @param base_size Base font size.
-#' @param title Optional title.
-#' @param show If TRUE, draw the plot.
+#' @param fit_dual A result from [DPprior_dual_hard()] or
+#'   [DPprior_dual_soft()] that retains fitted parameters and the
+#'   original count fit for comparison.
+#' @param tradeoff_data Optional result of [compute_tradeoff_curve()].
+#'   If supplied, the function checks the object before drawing. The
+#'   panels still describe `fit_dual`. To display the whole series,
+#'   use [plot_tradeoff_dashboard()].
+#' @param engine Use `"ggplot2"` (the default) or `"base"`. If ggplot2
+#'   is unavailable the function uses base graphics.
+#' @param base_size Base font size in points for ggplot2.
+#' @param title Optional overall title.
+#' @param show If `TRUE` (the default), draw the four panels. Use a wide
+#'   graphics window to leave room for the labels.
 #'
-#' @return A gtable grob, a list of plots when gtable assembly is unavailable,
-#'   or invisible(NULL) for the base engine.
+#' @return With ggplot2, a `gtable` object. To draw a saved dashboard
+#'   named `board`, use `grid::grid.draw(board)`. If gtable or grid
+#'   is unavailable, the function returns a list of plots invisibly
+#'   and shows them separately when `show = TRUE`. Base graphics return
+#'   `NULL` invisibly and draw nothing if `show = FALSE`.
+#'
+#' @details
+#' In the ggplot2 display the table reports the constraint residual
+#' and feasibility for a hard fit, or the count loss, weight loss
+#' and total loss for a soft fit. The blue curves represent the original
+#' fit and the orange curves the adjusted fit. See [plot_dual_comparison()]
+#' for the base graphics layout and required comparison information.
+#'
+#' @examples
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.30)
+#' soft <- DPprior_dual_soft(count, target = goal, lambda = 0.5)
+#' board <- plot_dual_dashboard(soft, show = FALSE)
+#' class(board)
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+#' @seealso [plot.DPprior_fit()]
 #'
-#' @family visualization
+#' @concept visualization
+#' @family plots
 #'
 #' @export
 plot_dual_dashboard <- function(fit_dual,
@@ -2577,7 +2939,26 @@ plot_dual_dashboard <- function(fit_dual,
 }
 
 
-#' Base R dual comparison fallback
+#' Draw the comparison of two priors with base graphics
+#'
+#' Draw four panels on the current device. The first two compare
+#' densities of the concentration and the first size-biased weight.
+#' The others summarize the hard constraint or soft losses and the
+#' changes in weight and count summaries. This path works without
+#' `ggplot2` or `gtable`.
+#'
+#' @param dual The comparison prepared by `.dpprior_visualization_dual_view()`
+#'   from a hard or soft fit and its recorded count fit.
+#' @param title A single title. Use `NULL` or an empty string to omit it.
+#'
+#' @return `NULL`. The function restores the previous graphics settings.
+#'
+#' @details
+#' Reductions in the mean size-biased weight and its upper tail
+#' probability at 0.5 are percentages of the original values. A
+#' negative reduction indicates an increase. The displayed count
+#' moments are recomputed from each prior's Gamma parameters.
+#'
 #' @keywords internal
 .dpprior_base_dual_comparison <- function(dual, title) {
   baseline <- dual[["baseline", exact = TRUE]]
@@ -2655,14 +3036,14 @@ plot_dual_dashboard <- function(fit_dual,
   lines <- c(
     mode_lines,
     "",
-    "K-only:",
+    paste("K-only", baseline$core$scope),
     sprintf("  Gamma(%.3f, %.3f)", a_K, b_K),
-    sprintf("  K PMF %s", .dpprior_K_provenance_text(summ_K)),
+    sprintf("  K PMF %s (%s)", summ_K$K$status, summ_K$K$pmf_method),
     sprintf("  P(W_SB>0.5) = %.1f%%", 100 * summ_K$w1$p_gt_50),
     "",
-    "Dual-anchor:",
+    paste("Dual-anchor", current$core$scope),
     sprintf("  Gamma(%.3f, %.3f)", a_dual, b_dual),
-    sprintf("  K PMF %s", .dpprior_K_provenance_text(summ_dual)),
+    sprintf("  K PMF %s (%s)", summ_dual$K$status, summ_dual$K$pmf_method),
     sprintf("  P(W_SB>0.5) = %.1f%%", 100 * summ_dual$w1$p_gt_50)
   )
   y_pos <- seq(0.9, 0.1, length.out = length(lines))
@@ -2677,6 +3058,8 @@ plot_dual_dashboard <- function(fit_dual,
   red_mean <- (summ_K$w1$mean - summ_dual$w1$mean) / summ_K$w1$mean
 
   lines2 <- c(
+    strsplit(.dpprior_plot_state(current$core), "\n", fixed = TRUE)[[1L]],
+    "",
     sprintf("P(W_SB>0.5) reduction: %.1f%%", 100 * red_p50),
     sprintf("E[W_SB] reduction: %.1f%%", 100 * red_mean),
     "",
@@ -2698,6 +3081,14 @@ plot_dual_dashboard <- function(fit_dual,
 # Base R Fallbacks
 # =============================================================================
 
+.dpprior_base_state_caption <- function(context) {
+  lines <- strsplit(context, "\n", fixed = TRUE)[[1L]]
+  for (i in seq_len(min(2L, length(lines)))) {
+    graphics::mtext(lines[[i]], side = 1L, line = 3.25 + (i - 1L) * 0.8,
+                    adj = 0, cex = 0.62)
+  }
+}
+
 .dpprior_base_plot_alpha <- function(df, alpha_mean, ci, alpha_cv, a, b,
                                      context = NULL) {
   graphics::plot(df$x, df$density, type = "l", lwd = 2,
@@ -2711,30 +3102,27 @@ plot_dual_dashboard <- function(fit_dual,
                           alpha_mean, alpha_cv, ci[1], ci[2], a, b),
                   side = 3, line = 0.2, adj = 0, cex = 0.8)
   if (!is.null(context)) {
-    graphics::mtext(context, side = 1, line = 3.1, adj = 0, cex = 0.65)
+    .dpprior_base_state_caption(context)
   }
 }
 
 .dpprior_base_plot_K <- function(
     df, target_mu, achieved_mu, K_mean, K_var, K_mode, a, b,
     status, verified, method, context = NULL) {
-  graphics::barplot(height = df$pmf, names.arg = df$k, border = NA,
-                    col = "steelblue3", xlab = "k", ylab = "PMF",
-                    main = expression(paste("(B) Prior PMF of ", K[J])))
-  mids <- seq_along(df$k)
+  mids <- graphics::barplot(height = df$pmf, names.arg = df$k, border = NA,
+                            col = "steelblue3", xlab = "k", ylab = "PMF")
+  graphics::title(main = expression(paste("(B) Prior PMF of ", K[J])), line = 2.1)
   cdf_scaled <- df$cdf * max(df$pmf)
   graphics::lines(mids, cdf_scaled, lwd = 2, col = "grey30")
   graphics::mtext(sprintf("E[K]=%.2f, Var=%.2f, Mode=%d, Gamma(%.4f, %.3f)",
                           K_mean, K_var, K_mode, a, b),
                   side = 3, line = 0.2, adj = 0, cex = 0.8)
   graphics::mtext(
-    paste(c(
-      if (is.null(context)) character() else context,
-      sprintf("PMF status: %s; verified: %s; method: %s",
-              status, if (isTRUE(verified)) "yes" else "no", method)
-    ), collapse = "; "),
-    side = 1, line = 3.1, adj = 0, cex = 0.65
+    sprintf("PMF status: %s, verified: %s, method: %s",
+            status, if (isTRUE(verified)) "yes" else "no", method),
+    side = 3, line = 0.95, adj = 0, cex = 0.58
   )
+  if (!is.null(context)) .dpprior_base_state_caption(context)
 }
 
 .dpprior_base_plot_w1 <- function(df, thresholds, mean_w, median_w,
@@ -2759,7 +3147,7 @@ plot_dual_dashboard <- function(fit_dual,
   ),
                   side = 3, line = 0.2, adj = 0, cex = 0.8)
   if (!is.null(context)) {
-    graphics::mtext(context, side = 1, line = 3.1, adj = 0, cex = 0.65)
+    .dpprior_base_state_caption(context)
   }
 }
 
@@ -2772,10 +3160,7 @@ plot_dual_dashboard <- function(fit_dual,
   lines <- c(
     sprintf("J = %d", summ$J),
     sprintf("Mode = %s", summ$mode),
-    sprintf(
-      "Status = %s; verified = %s", summ$status,
-      if (isTRUE(summ$verified)) "yes" else "no"
-    ),
+    strsplit(.dpprior_plot_state(summ), "\n", fixed = TRUE)[[1L]],
     sprintf("Gamma(a=%.4f, b=%.3f)", summ$a, summ$b),
     sprintf("E[alpha] = %.3f, CV = %.2f", summ$alpha$mean, summ$alpha$cv),
     sprintf("E[K] = %.2f, Var(K) = %.2f", summ$achieved$mu_K, summ$achieved$var_K),
@@ -2800,9 +3185,19 @@ plot_dual_dashboard <- function(fit_dual,
 # Module Verification
 # =============================================================================
 
-#' Verify Visualization Module
+#' Check plotting calls with display turned off
 #'
-#' @param verbose Logical; if TRUE, print progress messages. Default is TRUE.
+#' Fit a count prior for 20 units and a soft adjustment at `lambda = 1`.
+#' Check that the three individual plots and two dashboards return
+#' `NULL` with base graphics and `show = FALSE`. When `ggplot2` is
+#' available, also check the classes of the three individual plots.
+#'
+#' @param verbose If `TRUE` (the default), print progress and the
+#'   outcome, including the error message if a check fails.
+#'
+#' @return A single logical value. It is `TRUE` if all attempted calls
+#'   pass and `FALSE` if an error occurs. The check does not assess
+#'   the appearance of the plots.
 #'
 #' @keywords internal
 verify_visualization <- function(verbose = TRUE) {

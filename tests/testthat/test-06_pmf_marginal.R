@@ -398,7 +398,7 @@ test_that("verify_pmf_marginal_all returns TRUE", {
 
 
 # -----------------------------------------------------------------------------
-# 14. Phase 4 marginal distribution contract
+# 14. Checks of the marginal distribution
 # -----------------------------------------------------------------------------
 
 test_that("marginal PMF matches adaptive integration cell by cell", {
@@ -406,7 +406,10 @@ test_that("marginal PMF matches adaptive integration cell by cell", {
   a <- 0.5
   b <- 0.5
   logS <- compute_log_stirling(J)
-  observed <- pmf_K_marginal(J, a, b, logS, M = 320L)
+  expect_warning(
+    observed <- pmf_K_marginal(J, a, b, logS, M = 320L),
+    class = "dpprior_marginal_convergence_warning"
+  )
 
   reference <- c(0, vapply(seq_len(J), function(k) {
     stats::integrate(
@@ -481,9 +484,18 @@ test_that("higher-order PMF verification distinguishes convergence", {
   expect_true(converged_metadata$verification$passed)
   expect_identical(converged_metadata$verification$M_verification, 160L)
 
-  approximate <- pmf_K_marginal(
-    50, 0.5, 0.2, logS_50, M = 80L, M_verify = 160L,
-    abs_tol = 1e-12, rel_tol = 1e-10
+  # Exercise the original GL disagreement path when independent accuracy
+  # cannot be established. A failed request must preserve the chosen order.
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(...) list(ok = FALSE, reason = "unresolved"),
+    .package = "DPprior"
+  )
+  expect_warning(
+    approximate <- pmf_K_marginal(
+      50, 0.5, 0.2, logS_50, M = 80L, M_verify = 160L,
+      abs_tol = 1e-12, rel_tol = 1e-10
+    ),
+    class = "dpprior_marginal_convergence_warning"
   )
   approximate_metadata <- attr(approximate, "marginal_metadata", exact = TRUE)
   selected <- pmf_K_marginal(
@@ -549,9 +561,12 @@ test_that("PMF convergence rejects a mutually agreeing malicious mixture", {
     .package = "DPprior"
   )
 
-  checked <- pmf_K_marginal(
-    20, 2, 1, compute_log_stirling(20),
-    M = 80L, M_verify = 160L
+  expect_warning(
+    checked <- pmf_K_marginal(
+      20, 2, 1, compute_log_stirling(20),
+      M = 80L, M_verify = 160L
+    ),
+    class = "dpprior_marginal_convergence_warning"
   )
   metadata <- attr(checked, "marginal_metadata", exact = TRUE)
 
@@ -630,6 +645,12 @@ test_that("marginal quantiles preserve probability names", {
 
 
 test_that("marginal quantiles expose disagreement and retain selected order", {
+  # Exercise the original GL disagreement path when independent accuracy
+  # cannot be established. A failed request must preserve the chosen order.
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(...) list(ok = FALSE, reason = "unresolved"),
+    .package = "DPprior"
+  )
   probability <- 0.41052028739476654
   selected <- quantile_K_marginal(
     probability, 50, 0.5, 0.2, logS_50, M = 80L
@@ -637,9 +658,12 @@ test_that("marginal quantiles expose disagreement and retain selected order", {
   higher_order <- quantile_K_marginal(
     probability, 50, 0.5, 0.2, logS_50, M = 160L
   )
-  checked <- quantile_K_marginal(
-    probability, 50, 0.5, 0.2, logS_50,
-    M = 80L, M_verify = 160L, abs_tol = 1e-12, rel_tol = 1e-10
+  expect_warning(
+    checked <- quantile_K_marginal(
+      probability, 50, 0.5, 0.2, logS_50,
+      M = 80L, M_verify = 160L, abs_tol = 1e-12, rel_tol = 1e-10
+    ),
+    class = "dpprior_marginal_convergence_warning"
   )
   metadata <- attr(checked, "marginal_metadata", exact = TRUE)
 
@@ -650,7 +674,7 @@ test_that("marginal quantiles expose disagreement and retain selected order", {
 })
 
 
-test_that("midpoint auditor catches an unstable discrete quantile", {
+test_that("midpoint auditor follows the independently selected distribution", {
   J <- 20L
   logS <- compute_log_stirling(J)
   selected_cdf <- cdf_K_marginal(J, 0.1, 0.5, logS, M = 80L)
@@ -663,37 +687,53 @@ test_that("midpoint auditor catches an unstable discrete quantile", {
   verification <- quantile_K_marginal(
     probability, J, 0.1, 0.5, logS, M = 160L
   )
-  checked_pmf <- pmf_K_marginal(
-    J, 0.1, 0.5, logS, M = 80L, M_verify = 160L
-  )
-  checked <- quantile_K_marginal(
-    probability, J, 0.1, 0.5, logS,
-    M = 80L, M_verify = 160L
-  )
-  metadata <- attr(checked, "marginal_metadata", exact = TRUE)
-
   expect_equal(probability, 0.81527353170979544, tolerance = 1e-15)
   expect_identical(as.vector(selected), 2L)
   expect_identical(as.vector(verification), 1L)
-  expect_identical(
-    attr(checked_pmf, "marginal_metadata", exact = TRUE)$status,
-    "converged"
-  )
-  expect_identical(as.vector(checked), as.vector(selected))
-  expect_identical(metadata$status, "approximate")
-  expect_identical(metadata$reason, "discrete_quantile_disagreement")
-  expect_false(metadata$discrete_verification$quantile$passed)
-  expect_identical(
-    metadata$discrete_verification$quantile$verification, 1L
-  )
 
-  expect_error(
-    quantile_K_marginal(
-      probability, J, 0.1, 0.5, logS,
-      M = 80L, M_verify = 160L, strict = TRUE
-    ),
-    class = "dpprior_marginal_convergence_error"
+  # The GL midpoint is outside the uncertainty interval of the replacement
+  # distribution. The two independently integrated CDFs resolve it to 1.
+  cdf <- cdf_K_marginal(
+    J, 0.1, 0.5, logS, M = 80L, M_verify = 160L, strict = TRUE
   )
+  meta <- attr(cdf, "marginal_metadata", exact = TRUE)
+  second <- attr(cdf, ".marginal_verification_cdf", exact = TRUE)
+  ref <- attr(cdf, ".marginal_reference", exact = TRUE)
+  expect_identical(meta$status, "converged")
+  expect_identical(meta$engine, "log-gamma-legendre")
+  expect_identical(meta$verification_rule$engine, "chebyshev")
+  expect_true(meta$verification$attempts$fallback$passed)
+  expect_gt(ref$error, 0)
+  expect_gt(ref$pmf[[2L]] - ref$error, probability)
+  quantile_at <- function(p, strict) quantile_K_marginal(
+    p, J, 0.1, 0.5, logS, M = 80L, M_verify = 160L, strict = strict
+  )
+  stable <- quantile_at(
+    c(probability, ref$pmf[[2L]] + c(-8, 8) * ref$error), TRUE
+  )
+  expect_identical(as.vector(stable), c(1L, 1L, 2L))
+  expect_true(attr(stable, "marginal_metadata")$discrete_verification$quantile$passed)
+
+  # Inspect the new midpoint, then both sides of the actual uncertainty
+  # interval. Matching integer decisions inside it remain uncertified.
+  middle <- (cdf[[2L]] + second[[2L]]) / 2
+  near <- c(middle, ref$pmf[[2L]] + c(-.5, .5) * ref$error)
+  for (p in near) {
+    expect_warning(checked <- quantile_at(p, FALSE),
+                   class = "dpprior_marginal_convergence_warning")
+    metadata <- attr(checked, "marginal_metadata", exact = TRUE)
+    audit <- metadata$discrete_verification$quantile
+    expect_identical(as.vector(checked), if (cdf[[2L]] >= p) 1L else 2L)
+    expect_identical(audit$selected, as.vector(checked))
+    expect_identical(audit$verification, if (second[[2L]] >= p) 1L else 2L)
+    if (p != middle) expect_identical(audit$selected, audit$verification)
+    expect_identical(metadata$status, "approximate")
+    expect_identical(metadata$reason, "discrete_quantile_disagreement")
+    expect_false(metadata$verification$passed)
+    expect_false(audit$passed)
+    expect_false(audit$reference_resolved)
+    expect_error(quantile_at(p, TRUE), class = "dpprior_marginal_convergence_error")
+  }
 })
 
 
@@ -706,11 +746,20 @@ test_that("summary audits quantiles median and mode without substitution", {
   expect_true(stable$metadata$discrete_verification$median$passed)
   expect_true(stable$metadata$discrete_verification$mode$passed)
 
-  # With a deliberately loose distribution tolerance, the continuous PMF
-  # contract passes but the median still changes from 2 to 1.
-  median_case <- summary_K_marginal(
-    10, 0.1, 0.02, compute_log_stirling(10),
-    M = 20L, M_verify = 60L, abs_tol = 0.5
+  # Exercise the original GL disagreement path when independent accuracy
+  # cannot be established. A failed request must preserve the chosen order.
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(...) list(ok = FALSE, reason = "unresolved"),
+    .package = "DPprior"
+  )
+  # Loose discrepancy tolerances cannot suppress the separate median
+  # check. The selected median is 2 and the verification-order median is 1.
+  expect_warning(
+    median_case <- summary_K_marginal(
+      10, 0.1, 0.02, compute_log_stirling(10),
+      M = 20L, M_verify = 60L, abs_tol = 0.5
+    ),
+    class = "dpprior_marginal_convergence_warning"
   )
   expect_identical(median_case$median, 2L)
   expect_identical(median_case$metadata$status, "approximate")
@@ -720,9 +769,12 @@ test_that("summary audits quantiles median and mode without substitution", {
   )
 
   # A separate grid cell changes only the mode among the primary summaries.
-  mode_case <- mode_K_marginal(
-    100, 1, 0.1, logS_100,
-    M = 80L, M_verify = 160L, abs_tol = 0.01
+  expect_warning(
+    mode_case <- mode_K_marginal(
+      100, 1, 0.1, logS_100,
+      M = 80L, M_verify = 160L, abs_tol = 0.01
+    ),
+    class = "dpprior_marginal_convergence_warning"
   )
   mode_metadata <- attr(mode_case, "marginal_metadata", exact = TRUE)
   expect_identical(as.vector(mode_case), 11L)

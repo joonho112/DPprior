@@ -1,23 +1,24 @@
 % Please edit documentation in R/17_s3_methods.R
 \name{verify_s3_methods}
 \alias{verify_s3_methods}
-\title{Verify S3 Methods Module}
+\title{Check the methods for a count fit}
 \usage{
 verify_s3_methods(verbose = TRUE)
 }
 \arguments{
-\item{verbose}{Logical; if TRUE, print detailed test output.}
+\item{verbose}{If \code{TRUE}, print the outcome of each check.}
 }
 \value{
-Invisibly returns TRUE if all tests pass.
+An invisible logical value, \code{TRUE} if all six checks pass.
 }
 \description{
-Runs comprehensive verification tests for the S3 methods module.
+Fit a mean of 4 and variance of 8 for 20 units. Check the result format,
+printed output, summary, conversion to a data frame, fit type and
+preparation of a base R plot of the prior for the concentration parameter.
 }
 \examples{
 \dontrun{
-verify_s3_methods()
-
+DPprior:::verify_s3_methods()
 }
 }
 \keyword{internal}

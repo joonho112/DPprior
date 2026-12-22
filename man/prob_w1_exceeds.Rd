@@ -1,50 +1,50 @@
 % Please edit documentation in R/08_weights_w1.R
 \name{prob_w1_exceeds}
 \alias{prob_w1_exceeds}
-\title{Tail Probability of the First Size-Biased DP Weight}
+\title{Probability that a randomly chosen unit belongs to a large component}
 \usage{
 prob_w1_exceeds(t, a, b)
 }
 \arguments{
-\item{t}{Numeric vector of thresholds. Values outside the unit interval are
-allowed but are mapped to the boundary values (1 for \eqn{t \le 0}, 0 for
-\eqn{t \ge 1}).}
+\item{t}{Numeric vector of thresholds. The probability is one for
+thresholds at or below zero and zero for thresholds at or above one.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha}
-(a > 0).}
-
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha}
-(b > 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter.}
 }
 \value{
-Numeric vector of survival probabilities.
+A numeric vector of probabilities, one for each threshold.
+Missing thresholds give missing probabilities.
 }
 \description{
-Computes P(W_SB > t | a, b) = 1 - F(t), the probability that a randomly
-selected unit belongs to a population cluster whose DP mass exceeds t.
+Draw a unit from the population. What is the probability that its
+component accounts for more than a fraction \code{t} of the population?
+Larger components are more likely to be selected. The first weight
+in the stick-breaking construction has this size-biased distribution.
 }
 \details{
-The survival function has the closed form:
-\deqn{P(w_1 > t | a, b) = \left(\frac{b}{b - \log(1-t)}\right)^a}
-
-This is a mass-weighted cluster-size probability. It is not
-\eqn{P(W_{max}>t)}, the probability that the largest population weight
-exceeds \eqn{t}. Use \code{\link{prob_wmax_exceeds}} for that estimand.
+At fixed concentration \eqn{\alpha}{alpha}, the probability for a threshold
+between zero and one is \eqn{(1-t)^\alpha}{(1-t)^alpha}. Averaging over the Gamma
+prior gives
+\deqn{\Pr(W_{\mathrm{SB}}>t) =
+  \left(\frac{b}{b-\log(1-t)}\right)^a.}{Pr(W_SB > t) = (b/(b-log(1-t)))^a.}
+For the probability that \emph{any} component is that large, see
+\code{\link[=prob_wmax_exceeds]{prob_wmax_exceeds()}}. Neither probability concerns the size of
+the largest observed cluster in a sample.
 }
 \examples{
-# Probability that a random unit's population cluster has mass above 0.5
-prob_w1_exceeds(0.5, a = 1.6, b = 1.22)  # ~0.487 (Lee et al. DP-inform)
-prob_w1_exceeds(0.5, a = 2, b = 1)       # ~0.349
+t <- c(0.25, 0.50, 0.75)
+data.frame(threshold = t, probability = prob_w1_exceeds(t, a = 2, b = 1))
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{cdf_w1}}, \code{\link{summary_w1}}
-
-Other weights_w1:
+Other functions for component weights:
 \code{\link[=cdf_w1]{cdf_w1()}},
 \code{\link[=density_w1]{density_w1()}},
 \code{\link[=mean_w1]{mean_w1()}},
@@ -55,4 +55,5 @@ Other weights_w1:
 \code{\link[=var_w1]{var_w1()}},
 \code{\link[=wmax_tail_bounds]{wmax_tail_bounds()}}
 }
+\concept{functions for component weights}
 \concept{weights_w1}

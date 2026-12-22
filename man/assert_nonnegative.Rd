@@ -1,19 +1,20 @@
 % Please edit documentation in R/00_constants.R
 \name{assert_nonnegative}
 \alias{assert_nonnegative}
-\title{Assert Non-negative Values}
+\title{Check for nonnegative values}
 \usage{
 assert_nonnegative(x, name = "x")
 }
 \arguments{
-\item{x}{Numeric vector to validate.}
+\item{x}{Nonempty numeric vector of finite values at least zero.}
 
-\item{name}{Character string naming the parameter (for error messages).}
+\item{name}{Argument name to use in an error message.}
 }
 \value{
-Invisible \code{TRUE} if validation passes.
+\code{TRUE} invisibly when the input meets these conditions.
+Otherwise the function stops with an error.
 }
 \description{
-Validates that all elements of a numeric vector are non-negative and finite.
+Check for nonnegative values
 }
 \keyword{internal}

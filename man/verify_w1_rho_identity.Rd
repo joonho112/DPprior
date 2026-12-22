@@ -1,31 +1,35 @@
 % Please edit documentation in R/09_weights_rho.R
 \name{verify_w1_rho_identity}
 \alias{verify_w1_rho_identity}
-\title{Verify the Identity E(w1) = E(rho)}
+\title{Check the mean identity for a size-biased weight and the pair probability}
 \usage{
 verify_w1_rho_identity(a, b, tol = 1e-10, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of the Gamma prior on alpha (a > 0).}
+\item{a}{Positive, finite shape of the Gamma prior on concentration.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on alpha (b > 0).}
+\item{b}{Positive, finite rate of the Gamma prior.}
 
-\item{tol}{Numeric; absolute tolerance. Default is 1e-10.}
+\item{tol}{Absolute tolerance for the means. The default is \code{1e-10}.}
 
-\item{M}{Integer; number of quadrature nodes. Default is 80.}
+\item{M}{Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+The default is 80.}
 }
 \value{
-Logical; TRUE if the identity holds within tolerance.
+One logical value. It is \code{TRUE} when the values returned by
+\code{\link[=mean_w1]{mean_w1()}} and \code{\link[=mean_rho]{mean_rho()}} differ by less than \code{tol}. Both use
+the same numerical calculation for the mean.
 }
 \description{
-Checks the mean identity \code{E(w1 | a, b) = E(rho | a, b)}, which follows from
-\code{E(rho | alpha) = E(w1 | alpha) = 1/(1+alpha)}.
+The weight of a random unit's component and the probability
+\eqn{\rho}{rho} that two independent draws share a cluster both have
+conditional mean \eqn{1/(1+\alpha)}{1/(1+alpha)}. Averaging over the same Gamma
+prior preserves this equality.
 }
 \examples{
 \dontrun{
-verify_w1_rho_identity(2, 1)
-verify_w1_rho_identity(1.6, 1.22)
+DPprior:::verify_w1_rho_identity(2, 1)
+DPprior:::verify_w1_rho_identity(1.6, 1.22)
 }
-
 }
 \keyword{internal}

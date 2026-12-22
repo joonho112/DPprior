@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{quantile_K_marginal}
 \alias{quantile_K_marginal}
-\title{Quantile of Marginal K Distribution}
+\title{Quantiles of the cluster count under a Gamma prior}
 \usage{
 quantile_K_marginal(
   p,
@@ -17,65 +17,54 @@ quantile_K_marginal(
 )
 }
 \arguments{
-\item{p}{Numeric; probability level(s) in \eqn{[0, 1]}. Can be scalar or vector.}
+\item{p}{One or more probabilities between zero and one, inclusive.}
 
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{logS}{Log Stirling numbers from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional independent order satisfying the package
-verification rule (at least \code{max(2*M, M+40)}).}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative selected-versus-verification tolerances.}
-
-\item{strict}{Logical; require successful higher-order verification.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-Integer vector of quantiles (same length as \code{p}).
-Each element is the smallest \eqn{k} such that \eqn{P(K_J \leq k) \geq p}.
-The vector carries the CDF's \code{"marginal_metadata"} attribute so an
-approximate, unverified, or discrepant quadrature result is not silent.
+An integer vector of the same length as \code{p}. The
+\code{"marginal_metadata"} attribute includes \code{status} and the results
+of the discrete comparisons. The check does not substitute the
+second quantile for the first.
 }
 \description{
-Computes the \eqn{p}-th quantile of the marginal distribution of \eqn{K_J}.
+Find the smallest cluster count whose cumulative prior probability
+reaches \code{p}. At the endpoints the function returns 1 for \code{p = 0} and
+\code{J} for \code{p = 1}.
 }
 \details{
-This is the standard quantile definition for discrete distributions:
-\eqn{Q(p) = \min\{k : F(k) \geq p\}}.
-The lower endpoint follows the mathematical support: \eqn{Q(0)=1}, while
-\eqn{Q(1)=J}. The structural \eqn{k=0} vector entry is never returned.
-
-The function is vectorized over \code{p}, allowing efficient computation
-of multiple quantiles in a single call.
-When \code{M_verify} is supplied, the selected- and verification-order
-integer quantiles are also compared exactly. A changed quantile downgrades
-metadata to \code{"approximate"}; \code{strict = TRUE} raises a typed
-convergence error. The selected-order quantile is always retained.
+A small error in a probability can change an integer quantile. With
+\code{M_verify}, the two quantiles must agree and the independent integration
+check must distinguish the requested probability from a jump that
+could change the answer. For an unresolved quantile the result is
+marked \code{"approximate"}, or an error is raised if \code{strict = TRUE}.
 }
 \examples{
 logS <- compute_log_stirling(50)
-
-# Single quantile (median)
-quantile_K_marginal(0.5, 50, 1.5, 0.5, logS)
-
-# Multiple quantiles at once
-quantile_K_marginal(c(0.1, 0.25, 0.5, 0.75, 0.9), 50, 1.5, 0.5, logS)
-
-# Interquartile range
-qs <- quantile_K_marginal(c(0.25, 0.75), 50, 1.5, 0.5, logS)
-diff(qs)
+q <- quantile_K_marginal(c(0, 0.25, 0.5, 0.75, 1), 50, 1.5, 0.5, logS,
+                         M_verify = 160, strict = TRUE)
+as.integer(q)
+q[4] - q[2]  # Interquartile range in clusters
 
 }
 \seealso{
-\code{\link{cdf_K_marginal}}, \code{\link{pmf_K_marginal}}
-
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=K_moments]{K_moments()}},
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=exact_K_moments]{exact_K_moments()}},
@@ -83,4 +72,5 @@ Other marginal_K:
 \code{\link[=pmf_K_marginal]{pmf_K_marginal()}},
 \code{\link[=summary_K_marginal]{summary_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

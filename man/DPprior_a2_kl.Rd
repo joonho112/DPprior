@@ -1,7 +1,7 @@
 % Please edit documentation in R/12_a2_kl.R
 \name{DPprior_a2_kl}
 \alias{DPprior_a2_kl}
-\title{A2-KL: KL Divergence Minimization for Prior Calibration}
+\title{Fit a Gamma prior to a distribution of cluster counts by KL divergence}
 \usage{
 DPprior_a2_kl(
   J,
@@ -15,155 +15,161 @@ DPprior_a2_kl(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (number of observations). Must be >= 2.}
+\item{J}{Number of units, an integer from 3 to 500. With two units
+the count has only one free probability, so the two Gamma
+parameters cannot be identified.}
 
-\item{target}{Either:
+\item{target}{For \code{"pmf"}, a vector of probabilities as in
+\code{\link[=kl_divergence_K]{kl_divergence_K()}}. Divide relative weights by their sum first.
+For \code{"chisq"}, a list with exactly two named elements, \code{mu_K}
+and \code{var_K}, giving the requested mean and variance.}
+
+\item{method}{Use \code{"pmf"} (the default) for a specified distribution
+or \code{"chisq"} to construct one with \code{\link[=discretize_chisq]{discretize_chisq()}}.}
+
+\item{max_iter}{Positive integer giving the iteration limit for
+L-BFGS-B. The default is 100.}
+
+\item{tol}{Positive optimizer tolerance, at most \code{1e-6} (the default).}
+
+\item{M}{Number of quadrature nodes, from 10 to 256. The default is 80.}
+
+\item{verbose}{If \code{TRUE}, print the target, starting values and
+optimization results.}
+
+\item{...}{Optional named controls. The tolerances below can be
+tightened. Their defaults are also their upper limits.
 \itemize{
-\item Numeric vector of length J or J+1: target PMF for k = 1, ..., J,
-or for k = 0, ..., J with the k = 0 entry zero and dropped
-(used when \code{method = "pmf"}).
-\item Named list with \code{mu_K} and \code{var_K}: construct from moments
-using a discretized scaled chi-square (used when \code{method = "chisq"}).
-}}
-
-\item{method}{Character; \code{"pmf"} or \code{"chisq"}. Default: \code{"pmf"}.}
-
-\item{max_iter}{Integer; maximum optimization iterations. Default: 100.}
-
-\item{tol}{Numeric; convergence tolerance for optimization. Default: 1e-6.}
-
-\item{M}{Integer; number of quadrature nodes. Default: 80.}
-
-\item{verbose}{Logical; if TRUE, print optimization progress. Default: FALSE.}
-
-\item{...}{Optional tuning parameters:
-\itemize{
-\item \code{log_bounds}: numeric length-2 vector giving lower/upper bounds
-on \code{log(a)} and \code{log(b)} (default \code{c(-15, 15)}).
-\item \code{M_verify}: compliant higher quadrature order (by default
-\code{max(2*M, M+40)} when supported).
-\item \code{kl_tol}, \code{l1_tol}, \code{mean_scaled_tol}, and
-\code{var_scaled_tol}: independent adequacy tolerances.
-\item \code{pmf_abs_tol}, \code{pmf_rel_tol}: higher-order PMF
-verification tolerances.
-\item \code{boundary_tol}: log-parameter bound proximity tolerance.
-\item \code{fallback_max_iter}: iteration budget for the predeclared
-bounded \code{nlminb} fallback.
+\item \code{log_bounds} gives the lower and upper limits on both log shape
+and log rate. Supply two increasing finite values. The default
+is \code{c(-15, 15)}. A log parameter within \code{boundary_tol} of a limit
+counts as being on the boundary (default \code{1e-6}).
+\item \code{M_verify} sets the second quadrature order. It must be at least
+\code{max(2 * M, M + 40)} (the default) and at most 512.
+\item \code{pmf_abs_tol} and \code{pmf_rel_tol} set the absolute and relative
+tolerances for numerical integration (defaults \code{1e-10} and \code{1e-8}).
+Both can be zero.
+\item \code{kl_tol}, \code{l1_tol}, \code{mean_scaled_tol} and \code{var_scaled_tol} set
+the largest acceptable discrepancies from the target. Their
+defaults are 0.015, 0.11, 0.01 and 0.065, respectively.
+\item \code{fallback_max_iter} limits the iterations of \code{nlminb}. The
+default is \code{max(100, max_iter)}. Iteration limits are positive
+integers. All tolerances except the two for integration must
+be positive.
 }}
 }
 \value{
-A canonical \code{dpprior.result/1} \code{DPprior_fit} object. The
-authoritative fields are:
-\describe{
-\item{\code{parameters}}{Selected Gamma shape \code{a}, rate \code{b},
-and the \code{log_ab} parameterization.}
-\item{\code{J}}{Integer; sample size}
-\item{\code{target$K}}{Canonical requested, normalized, and used target.
-A strict PMF remains authoritative. For \code{method = "chisq"}, the
-requested moments remain authoritative and the conditioned chi-square
-PMF is recorded only as \code{A2_KL_objective} derivation evidence.}
-\item{\code{achieved}, \code{residuals}}{Selected-order induced PMF,
-moments, and distinct KL, L1, mean, and variance residuals.}
-\item{\code{computation}}{Closed controls, quadrature orders, trace,
-typed initializer/optimizer attempts, fresh candidate evaluations,
-fallback, candidate selection, and termination evidence.}
-\item{\code{verification}}{A fixed-parameter verifier snapshot at the
-required independent order, four distribution-adequacy gates, and a
-separate PMF order-stability check.}
-\item{\code{method}}{Character; \code{"A2-KL"}.}
-\item{\code{status}}{One of \code{converged}, \code{boundary},
-\code{approximate}, \code{infeasible}, or \code{failed}.}
-\item{\code{usable}, \code{verified}}{Logical adequacy flags.}
-\item{\code{provenance}}{Method, backend, approximation, projection,
-and migration records.}
-\item{\code{compatibility}}{A quarantined non-authoritative Phase 8
-view. Top-level \code{a}, \code{b}, \code{fit}, \code{diagnostics},
-\code{attempts}, and \code{trace} are registered migration aliases.}
+A \code{DPprior_fit} object. For a result named \code{fit}, inspect
+\code{as.data.frame(fit)}. Look for scope \code{"verified"} with \code{complete},
+\code{verified} and \code{usable} all true. Even then, convergence does not
+establish a local or global minimum. If the divergence changes
+little over a wide range of parameters, inspect the fitted
+probabilities. Compare the log shape and log rate with the limits
+in \code{computation$used$controls$log_bounds}.
+
+A fit with status \code{"boundary"} has scope \code{"boundary_review"}.
+To see which limit the
+fit reached, look for \code{boundary_reason} in \code{computation$termination}.
+Reconsider
+the bounds before refitting. An \code{"approximate"} result can help
+diagnose a poor fit. Neither result supplies a verified prior.
+An infeasible request or failure to obtain a finite candidate
+can raise an error.
+\itemize{
+\item \code{parameters$a} and \code{parameters$b} give the shape and rate.
+\code{target$K$implied} gives the target moments. With \code{"chisq"} it
+retains the original request. The example retrieves the discrete
+distribution used for the comparison.
+\item \code{achieved$K} gives the fitted mean, variance and probabilities
+(\code{pmf}, starting at count 1).
+\item \code{residuals$distribution} gives KL,
+L1 and the fitted mean and variance minus their discrete targets.
+\item \code{computation} records the controls, attempts, trace and stopping
+reason. \code{verification$verifier_snapshot} holds the separate check
+at the same parameter values. The reported fit uses the selected
+calculation. Read \code{parameters$a} and \code{parameters$b} directly
+in new code. The older \code{a} and \code{b} names are retained for
+compatibility.
 }
 }
 \description{
-Calibrates Gamma hyperprior parameters \eqn{(a, b)} by minimizing the
-Kullback-Leibler divergence between a target distribution and the induced
-marginal PMF of the number of clusters \eqn{K_J}.
+Specify the probabilities of occupying 1 through \code{J} clusters among
+\code{J} units. A2-KL searches for a Gamma prior on the concentration
+parameter that comes close to these probabilities. If the aim is
+to match just the mean and variance, use \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}}.
 }
 \details{
-The A2-KL algorithm finds \eqn{(a^*, b^*)} by solving:
-\deqn{(a^*, b^*) = \arg\min_{a,b} D_{KL}(p^*(K_J) \| p_{a,b}(K_J))}
+Write \eqn{p^*(k)} for the target probability of \eqn{k} occupied
+clusters and \eqn{p_{a,b}(k)}{p_(a,b)(k)} for the corresponding probability under
+a Gamma prior with shape \eqn{a} and rate \eqn{b}. Following Dorazio
+(2009), the quantity to minimize is the divergence from the target
+to the fitted distribution,
+\deqn{D_{\mathrm{KL}}(p^* \parallel p_{a,b}) =
+      \sum_{k:p^*(k)>0} p^*(k)\log\frac{p^*(k)}{p_{a,b}(k)}.}{D_KL(p* || p_(a,b)) = sum(k with p*(k) > 0) p*(k) * log(p*(k)/p_(a,b)(k)).}
+The target probabilities weight the log ratios. Zero probabilities
+are handled as in \code{\link[=kl_divergence_pmf]{kl_divergence_pmf()}}. Lee (in press, online
+supplement) discusses this criterion alongside moment matching.
 
-\strong{Algorithm:}
-\enumerate{
-\item Validate a normalized custom PMF, or explicitly construct and
-support-condition a chi-square target PMF
-\item Initialize \eqn{(a_0, b_0)} from A2-MN (exact moment matching)
-\item Optimize KL divergence using L-BFGS-B in log-space with bounds
-\item If the primary optimizer fails, try a recorded bounded
-\code{nlminb} fallback for the same exact objective
-\item Independently reconstruct target and induced PMFs at a compliant
-higher quadrature order and assess KL, L1, and scaled moment errors
-\item Classify status from verification and adequacy, not optimizer exit
-}
+With \code{"pmf"}, a distribution can serve as a target even when no
+Gamma prior reproduces its moments exactly. With \code{"chisq"}, the
+function first checks whether the requested moments are feasible
+for a finite Gamma prior. It then uses the probabilities of the
+discretized variable for the comparison. Its moments can differ
+from the requested values. In the example, a mean of 5 and variance
+of 8 give a discrete target with mean 5.015 and variance 8.031.
 
-\strong{Stability features:}
-\itemize{
-\item Log-parameterization ensures positivity of (a, b)
-\item Explicit bounds prevent numerical overflow/underflow
-\item Exact zero-support KL semantics without epsilon smoothing
-\item Explicit fallback attempts; initialization is never labelled success
-\item A2-MN initialization provides good starting point
-}
+The search starts from A2-MN when possible, then tries \code{\link[=DPprior_a1]{DPprior_a1()}}
+or a simple estimate from the moments if needed. It uses L-BFGS-B
+on the log scale. If the search fails or increases the divergence
+beyond numerical tolerance, \code{nlminb} can try the same objective and
+bounds. Retaining the starting values alone cannot establish
+convergence.
 
-\strong{When to use A2-KL vs A2-MN:}
-\itemize{
-\item \strong{A2-MN}: Target moments only (exact moment matching)
-\item \strong{A2-KL}: Full target distribution shape (multi-modal,
-skewed, expert-elicited)
-}
-
-The canonical \code{achieved} and \code{residuals} fields always contain the
-selected-\code{M} computation. Higher-order PMF values are retained in the
-independent \code{verification$verifier_snapshot}; they determine status but
-never replace the selected-order result. The default adequacy limits are KL
-0.015, L1 0.11, scaled mean 0.01, and scaled variance 0.065. The PMF order
-stability tolerance is a separate numerical check and is never substituted
-for any of those four scientific adequacy gates.
+The function checks numerical integration separately from agreement
+with the target. At both orders it checks the KL divergence, the sum
+of absolute probability differences (L1) and two scaled errors. For
+a discrete target with variance \eqn{v}, it divides the absolute
+errors in the mean and variance by \eqn{\max(1,\sqrt{v})}{max(1,sqrt(v))} and
+\eqn{\max(1,v)}{max(1,v)}, respectively.
 }
 \examples{
-# Example 1: Target from moments (method = "chisq")
-fit <- DPprior_a2_kl(J = 50, target = list(mu_K = 5, var_K = 8),
-                     method = "chisq")
-print(fit)
+# Compare two ways of using the same judgments about 50 sites.
+fit <- DPprior_a2_kl(50, list(mu_K = 5, var_K = 8), method = "chisq")
+as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+mn <- DPprior_a2_newton(50, mu_K = 5, var_K = 8)
+info <- fit$target$K$derivation$request_to_normalized$evidence
+p <- info$A2_KL_objective$pmf
+m <- sum((1:50) * p)
+moments <- function(x) unlist(x$achieved$K[c("mean", "variance")])
+rbind(requested = c(mean = 5, variance = 8),
+      discrete = c(m, sum(((1:50) - m)^2 * p)),
+      A2_KL = moments(fit), A2_MN = moments(mn))
+fit$residuals$distribution
+rbind(A2_KL = unlist(fit$parameters[c("a", "b")]),
+      A2_MN = unlist(mn$parameters[c("a", "b")]))
 
-# Example 2: Custom target PMF (method = "pmf")
-target_pmf <- dbinom(1:50, size = 50, prob = 0.1)
-target_pmf <- target_pmf / sum(target_pmf)
-fit2 <- DPprior_a2_kl(J = 50, target = target_pmf, method = "pmf")
-
-# Example 3: Compare A2-KL vs A2-MN
-a2_mn <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
-a2_kl <- DPprior_a2_kl(J = 50, target = list(mu_K = 5, var_K = 8),
-                       method = "chisq")
-cat(sprintf(
-  "A2-MN: a=\%.4f, b=\%.4f\n",
-  a2_mn$parameters$a, a2_mn$parameters$b
-))
-cat(sprintf(
-  "A2-KL: a=\%.4f, b=\%.4f, KL=\%.4e\n",
-  a2_kl$parameters$a, a2_kl$parameters$b,
-  a2_kl$residuals$distribution$kl
-))
+# A binomial target conditional on at least one occupied cluster.
+w <- stats::dbinom(1:50, size = 50, prob = 0.1)
+custom <- DPprior_a2_kl(50, w / sum(w))
+as.data.frame(custom)[c("status", "scope", "complete", "verified", "usable")]
+c(target = sum(w[1:3]) / sum(w), fitted = sum(custom$achieved$K$pmf[1:3]))
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Dorazio, R. M. (2009). On selecting a prior for the precision parameter
+of Dirichlet process mixture models. \emph{Journal of Statistical
+Planning and Inference}, 139(9), 3384--3390.
+\doi{10.1016/j.jspi.2009.03.009}
+
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{DPprior_a2_newton}} for exact moment matching,
-\code{\link{DPprior_a1}} for closed-form initialization,
-\code{\link{kl_divergence_K}} for KL divergence computation,
-\code{\link{discretize_chisq}} for chi-square discretization
+\code{\link[=kl_divergence_K]{kl_divergence_K()}}, \code{\link[=discretize_chisq]{discretize_chisq()}}
 
-Other elicitation:
+Other elicitation functions:
 \code{\link[=DPprior_a1]{DPprior_a1()}},
 \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}},
 \code{\link[=DPprior_dual]{DPprior_dual()}},
@@ -173,3 +179,4 @@ Other elicitation:
 \code{\link[=DPprior_target_K]{DPprior_target_K()}}
 }
 \concept{elicitation}
+\concept{elicitation functions}

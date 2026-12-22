@@ -1,46 +1,38 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{cdf_K_given_alpha}
 \alias{cdf_K_given_alpha}
-\title{CDF of K Given Alpha}
+\title{Cumulative probabilities of the cluster count at a fixed concentration}
 \usage{
 cdf_K_given_alpha(J, alpha, logS)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive Dirichlet process concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix returned by \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J}
+or a larger number of units.}
 }
 \value{
-Numeric vector of length \eqn{J+1} containing
-\eqn{P(K_J \leq k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J}.
+A nondecreasing numeric vector of length \code{J + 1}. Element
+\code{k + 1} gives \eqn{P(K_J\leq k\mid\alpha)}{P(K_J <= k | alpha)}. The first element is
+zero and the last is one.
 }
 \description{
-Computes the cumulative distribution function \eqn{P(K_J \leq k \mid \alpha)}
-for \eqn{k = 0, 1, \ldots, J}.
-}
-\details{
-The CDF satisfies:
-\itemize{
-\item \eqn{F(0) = 0} (since \eqn{P(K_J = 0) = 0})
-\item \eqn{F(J) = 1}
-\item \eqn{F(k)} is non-decreasing in \eqn{k}
-}
+Compute the probability of at most \eqn{k} occupied clusters under a
+Dirichlet process prior for each count from zero through \code{J}.
 }
 \examples{
 logS <- compute_log_stirling(50)
-cdf <- cdf_K_given_alpha(50, 2.0, logS)
-
-# Verify CDF ends at 1
-cdf[51]  # Should be 1
-
-# P(K <= 5)
-cdf[6]
+cdf <- cdf_K_given_alpha(50, 2, logS)
+mass <- pmf_K_given_alpha(50, 2, logS)
+# Two ways to find the probability of at most five clusters.
+cdf[5 + 1]
+sum(mass[1:6])
 
 }
 \seealso{
-Other conditional_K:
+Other conditional counts:
 \code{\link[=cv_K_given_alpha]{cv_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
 \code{\link[=log_pmf_K_given_alpha]{log_pmf_K_given_alpha()}},
@@ -51,4 +43,5 @@ Other conditional_K:
 \code{\link[=quantile_K_given_alpha]{quantile_K_given_alpha()}},
 \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

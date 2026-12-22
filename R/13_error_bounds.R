@@ -126,42 +126,37 @@
   )
 }
 
-#' Poissonization Error Bound (Raw Sum of Squared Probabilities)
+#' Sum of squared probabilities of starting a new cluster
 #'
-#' Computes the raw sum of squared Bernoulli probabilities:
-#' \deqn{\sum_{i=2}^{J} p_i^2 = \alpha^2 [\psi_1(\alpha+1) - \psi_1(\alpha+J)]}
-#' where \eqn{p_i = \alpha / (\alpha + i - 1)}.
+#' Given \eqn{\alpha}{alpha}, the first unit starts a cluster. The remaining units
+#' start new clusters independently with probabilities
+#' \eqn{p_i = \alpha/(\alpha+i-1)}{p_i = alpha/(alpha+i-1)}. Thus the mean of \eqn{S_J = K_J - 1}
+#' exceeds its variance by \eqn{\sum_{i=2}^J p_i^2}{sum(i=2,...,J) p_i^2}.
 #'
-#' This quantity represents the "underdispersion gap" between the conditional
-#' variance of \eqn{K_J | \alpha} and a Poisson with the same mean.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive finite concentration parameters.
 #'
-#' @param J Integer; sample size (number of observations).
-#' @param alpha Numeric; concentration parameter (can be vectorized).
-#'
-#' @return Numeric vector; sum of squared probabilities for each alpha value.
+#' @return One sum per value of `alpha`. The sum is zero for `J = 1` and
+#'   can exceed one for larger samples.
 #'
 #' @details
-#' From the Poisson-binomial representation, \eqn{S_J = K_J - 1 = \sum_{i=2}^{J} I_i}
-#' where \eqn{I_i \sim \text{Bernoulli}(p_i)}.
+#' With \eqn{\psi_1}{psi_1} denoting the trigamma function,
+#' \deqn{\sum_{i=2}^J p_i^2 =
+#'   \alpha^2 \{\psi_1(\alpha+1) - \psi_1(\alpha+J)\}.}{sum(i=2,...,J) p_i^2 = alpha^2 * [psi_1(alpha+1) - psi_1(alpha+J)].}
+#' The function sums the squares directly. For large \eqn{\alpha}{alpha}, the two
+#' trigamma values can be nearly equal.
 #'
-#' This sum equals:
-#' \deqn{\sum_{i=2}^{J} p_i^2 = \alpha^2 [\psi_1(\alpha+1) - \psi_1(\alpha+J)]}
-#' using the identity for sums of squared reciprocals.
-#'
-#' @seealso \code{\link{compute_poissonization_bound}} for the full Chen-Stein bound
+#' @seealso [compute_poissonization_bound()]
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @examples
 #' \dontrun{
-#' # Compute raw sum for J=50, alpha=1
-#' compute_sum_p_squared(J = 50, alpha = 1)
-#'
-#' # Vectorized over alpha
-#' compute_sum_p_squared(J = 50, alpha = c(0.5, 1, 2))
-#'
+#' DPprior:::compute_sum_p_squared(J = 50, alpha = c(0.5, 1, 2))
 #' }
 #' @keywords internal
 compute_sum_p_squared <- function(J, alpha) {
@@ -182,40 +177,32 @@ compute_sum_p_squared <- function(J, alpha) {
 }
 
 
-#' Poissonization Error Bound (Chen-Stein / Le Cam Bound)
+#' Bound the error of a Poisson approximation with the same mean
 #'
-#' Computes an upper bound on the conditional total variation distance
-#' between the shifted cluster count \eqn{S_J = K_J - 1} and a Poisson law
-#' with the same mean (Poissonization error).
+#' At fixed \eqn{\alpha}{alpha}, approximate the number of clusters after the first,
+#' \eqn{S_J = K_J - 1}, by a Poisson variable with mean
+#' \eqn{\lambda = E(S_J \mid \alpha)}{lambda = E(S_J | alpha)}. The Chen-Stein bound limits the
+#' total variation distance between these distributions.
 #'
-#' @param J Integer; sample size (number of observations).
-#' @param alpha Numeric; concentration parameter (can be vectorized).
-#' @param raw Logical; if TRUE, return just sum(p_i^2) without the prefactor.
-#'   Default is FALSE.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive finite concentration parameters.
+#' @param raw If `TRUE`, return the sum of squared probabilities alone.
 #'
-#' @return Numeric vector; upper bound on
-#'   \eqn{d_{TV}(S_J | \alpha, \text{Poisson}(\lambda_J(\alpha)))}.
+#' @return One upper bound per value of `alpha`, capped at one unless
+#'   `raw = TRUE`. Both versions give zero for `J = 1`.
 #'
 #' @details
-#' Under the CRP representation,
-#' \eqn{S_J = \sum_{i=2}^J I_i} where \eqn{I_i \sim \text{Bernoulli}(p_i)} and
-#' \eqn{p_i = \alpha / (\alpha + i - 1)}.
+#' The independent indicators of new clusters have probabilities
+#' \eqn{p_i = \alpha/(\alpha+i-1)}{p_i = alpha/(alpha+i-1)} for \eqn{i = 2,\ldots,J}{i = 2,...,J}. Then
+#' \eqn{\lambda = \sum_{i=2}^J p_i}{lambda = sum(i=2,...,J) p_i} and
+#' \deqn{d_{\mathrm{TV}}(\mathcal{L}(S_J \mid \alpha),
+#'   \mathrm{Poisson}(\lambda)) \le
+#'   \frac{1-e^{-\lambda}}{\lambda} \sum_{i=2}^J p_i^2.}{d_TV(Law(S_J | alpha), Poisson(lambda)) <= (1-exp(-lambda))/lambda * sum(i=2,...,J) p_i^2.}
+#' The multiplier tends to one as \eqn{\lambda}{lambda} tends to zero. For positive
+#' \eqn{\lambda}{lambda} it is at most \eqn{\min(1,1/\lambda)}{min(1,1/lambda)}, the multiplier in
+#' equation (D.5) of Lee's online supplement.
 #'
-#' A standard Chen-Stein/Le Cam bound gives:
-#' \deqn{d_{TV}(S_J, \text{Poisson}(\lambda)) \le
-#'       \frac{1 - e^{-\lambda}}{\lambda} \sum_{i=2}^J p_i^2}
-#' where \eqn{\lambda = \sum_{i=2}^J p_i = E[S_J | \alpha]}.
-#'
-#' The prefactor \eqn{(1 - e^{-\lambda})/\lambda} is always in (0, 1] and
-#' approaches 1 as \eqn{\lambda \to 0}. This provides a tighter bound than
-#' simply using \eqn{\sum p_i^2} alone.
-#' It is also no larger than the submitted manuscript Appendix D bound
-#' \eqn{\min(1,1/\lambda)\sum p_i^2} (Equation D10), so this implementation is
-#' a strengthened Chen--Stein crosswalk rather than a different estimand.
-#'
-#' The returned value is capped at 1 (since total variation is always between 0 and 1).
-#'
-#' @seealso \code{\link{compute_sum_p_squared}}, \code{\link{compute_linearization_bound}}
+#' @seealso [compute_sum_p_squared()], [compute_linearization_bound()]
 #'
 #' @references
 #' Le Cam, L. (1960). An approximation theorem for the Poisson binomial
@@ -224,20 +211,16 @@ compute_sum_p_squared <- function(J, alpha) {
 #' Chen, L. H. Y. (1975). Poisson approximation for dependent trials.
 #' \emph{The Annals of Probability}, 3(3), 534-545.
 #'
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @examples
 #' \dontrun{
-#' # Full Chen-Stein bound
-#' compute_poissonization_bound(J = 50, alpha = 1)
-#'
-#' # Raw bound (sum of p_i^2)
-#' compute_poissonization_bound(J = 50, alpha = 1, raw = TRUE)
-#'
-#' # Vectorized
-#' compute_poissonization_bound(J = 50, alpha = c(0.5, 1, 2, 5))
-#'
+#' alpha <- c(0.5, 1, 2, 5)
+#' cbind(alpha, bound = DPprior:::compute_poissonization_bound(50, alpha),
+#'       raw = DPprior:::compute_poissonization_bound(50, alpha, raw = TRUE))
 #' }
 #' @keywords internal
 compute_poissonization_bound <- function(J, alpha, raw = FALSE) {
@@ -274,24 +257,25 @@ compute_poissonization_bound <- function(J, alpha, raw = FALSE) {
 # Mean-Linearization Error Bound
 # =============================================================================
 
-#' Poisson-Poisson KL Divergence
+#' Kullback-Leibler divergence from one Poisson law to another
 #'
-#' Computes the Kullback-Leibler divergence between two Poisson distributions:
-#' \deqn{KL(\text{Poisson}(\lambda) || \text{Poisson}(\lambda')) =
-#'       \lambda \log(\lambda/\lambda') + \lambda' - \lambda}
+#' For positive finite means, the divergence from the first distribution
+#' to the second is
+#' \deqn{D(\mathrm{Poisson}(\lambda) \,\Vert\, \mathrm{Poisson}(\lambda')) =
+#'   \lambda \log(\lambda/\lambda') + \lambda' - \lambda.}{D(Pois(lambda) || Pois(lambda')) = lambda * log(lambda/lambda') + lambda' - lambda.}
 #'
-#' @param lambda Numeric; mean of first Poisson distribution.
-#' @param lambda_prime Numeric; mean of second Poisson distribution.
+#' @param lambda One or more nonnegative finite means for the first law.
+#' @param lambda_prime Nonnegative means for the second law. `Inf` denotes
+#'   the limit as the second mean increases without bound.
 #'
-#' @return Numeric; KL divergence (non-negative, possibly Inf).
+#' @return A numeric vector of divergences in nats. Supply vectors of the
+#'   same length or a single value for either argument.
 #'
 #' @details
-#' Special cases:
-#' \itemize{
-#'   \item If both \eqn{\lambda = 0} and \eqn{\lambda' = 0}: KL = 0
-#'   \item If \eqn{\lambda = 0} and \eqn{\lambda' > 0}: KL = \eqn{\lambda'}
-#'   \item If \eqn{\lambda > 0} and \eqn{\lambda' = 0}: KL = Inf
-#' }
+#' If the first mean is zero, the divergence equals the second mean. It
+#' is infinite if the first mean is positive and the second zero, or
+#' if the second mean is infinite. A series expansion avoids subtracting
+#' nearly equal terms when the means are close.
 #'
 #' @keywords internal
 poisson_kl_divergence <- function(lambda, lambda_prime) {
@@ -387,46 +371,44 @@ poisson_kl_divergence <- function(lambda, lambda_prime) {
 }
 
 
-#' Mean-Linearization Error Bound
+#' Bound the error from changing the Poisson mean
 #'
-#' Computes an upper bound on the TV distance between two Poisson distributions,
-#' \eqn{\text{Poisson}(\lambda_J(\alpha))} and \eqn{\text{Poisson}(\alpha c_J)},
-#' using the Poisson-Poisson KL divergence together with Pinsker's inequality.
+#' A1 replaces the conditional mean \eqn{\lambda = E(K_J - 1 \mid \alpha)}{lambda = E(K_J - 1 | alpha)}
+#' by \eqn{\lambda' = \alpha c_J}{lambda' = alpha c_J}. This step compares two Poisson laws.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; concentration parameter (vectorized).
-#' @param cJ Numeric; scaling constant (default: log(J)).
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive finite concentration parameters.
+#' @param cJ A finite nonnegative multiplier, by default `log(J)`.
 #'
-#' @return Numeric; upper bound via Pinsker's inequality.
+#' @return One upper bound on total variation distance per value of `alpha`.
 #'
 #' @details
-#' Let \eqn{\lambda = \lambda_J(\alpha)} (exact shifted mean) and
-#' \eqn{\lambda' = \alpha c_J} (A1 approximate mean).
+#' Let \eqn{P} and \eqn{Q} be the Poisson laws with means \eqn{\lambda}{lambda}
+#' and \eqn{\lambda'}{lambda'}, respectively. For positive finite means,
+#' \eqn{D(P \,\Vert\, Q) = \lambda \log(\lambda/\lambda')+\lambda'-\lambda}{D(P || Q) = lambda * log(lambda/lambda') + lambda' - lambda}.
+#' By Pinsker's inequality (Lee, online supplement, equation D.8),
+#' \deqn{d_{\mathrm{TV}}(P,Q) \le \min\{1,\sqrt{D(P \,\Vert\, Q)/2}\}.}{d_TV(P,Q) <= min(1, sqrt(D(P || Q)/2)).}
+#' Equal means give a bound of zero. The bound is one if a positive mean
+#' is replaced by zero or if the replacement mean overflows.
 #'
-#' The KL divergence is:
-#' \deqn{KL(\text{Poisson}(\lambda) || \text{Poisson}(\lambda')) =
-#'       \lambda \log(\lambda/\lambda') + \lambda' - \lambda}
+#' With one unit, the count beyond the first is always zero. The default
+#' multiplier is also zero, giving a bound of zero. For a positive `cJ`,
+#' the divergence equals the replacement mean. The bound is the square
+#' root of half that mean, capped at one.
 #'
-#' By Pinsker's inequality:
-#' \deqn{d_{TV}(\text{Poisson}(\lambda), \text{Poisson}(\lambda')) \le \sqrt{KL/2}}
-#'
-#' Numerical safeguards handle edge cases where \eqn{\lambda} or \eqn{c_J} is zero.
-#'
-#' @seealso \code{\link{compute_poissonization_bound}}, \code{\link{compute_total_tv_bound}}
+#' @seealso [poisson_kl_divergence()], [compute_poissonization_bound()],
+#'   [compute_total_tv_bound()]
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @examples
 #' \dontrun{
-#' # Linearization bound for J=50, alpha=1
-#' compute_linearization_bound(J = 50, alpha = 1)
-#'
-#' # Effect of J on linearization bound (should decrease)
 #' sapply(c(25, 50, 100, 200), function(J)
-#'   compute_linearization_bound(J, alpha = 2))
-#'
+#'   DPprior:::compute_linearization_bound(J, alpha = 2))
 #' }
 #' @keywords internal
 compute_linearization_bound <- function(J, alpha, cJ = log(J)) {
@@ -466,41 +448,34 @@ compute_linearization_bound <- function(J, alpha, cJ = log(J)) {
 # Total TV Bound (Conditional)
 # =============================================================================
 
-#' Total TV Error Bound (Conditional)
+#' Bound the A1 error at a fixed concentration
 #'
-#' Computes the combined conditional TV bound using the triangle inequality:
-#' \deqn{d_{TV}(\mathcal{L}(S_J | \alpha),
-#'              \text{Poisson}(\alpha c_J))
-#'       \le B_{\text{Pois}} + B_{\text{lin}}}
+#' A1 approximates the conditional distribution of \eqn{S_J = K_J - 1}
+#' by a Poisson law with mean \eqn{\alpha c_J}{alpha c_J}.
 #'
-#' The result is capped at 1 since TV distance is bounded by 1.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive finite concentration parameters.
+#' @param cJ A finite nonnegative multiplier, by default `log(J)`.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; concentration parameter (vectorized).
-#' @param cJ Numeric; scaling constant (default: log(J)).
-#'
-#' @return Numeric; upper bound on total TV error (capped at 1).
+#' @return One upper bound on total variation distance per value of `alpha`.
 #'
 #' @details
-#' In the submitted manuscript this is Appendix D, Corollary
-#' \code{cor:combined-conditional} (Equations D14--D16). The total conditional
-#' TV error decomposes as:
-#' \enumerate{
-#'   \item Poissonization error: \eqn{S_J | \alpha} vs \eqn{\text{Poisson}(\lambda_J(\alpha))}
-#'   \item Linearization error: \eqn{\text{Poisson}(\lambda_J(\alpha))} vs \eqn{\text{Poisson}(\alpha c_J)}
-#' }
+#' First approximate \eqn{S_J} by a Poisson variable with the same
+#' conditional mean. Then change that mean to \eqn{\alpha c_J}{alpha c_J}.
+#' If \eqn{B_{\mathrm{Pois}}}{B_Pois} and \eqn{B_{\mathrm{lin}}}{B_lin} bound the two
+#' distances, the triangle inequality gives
+#' \deqn{d_{\mathrm{TV}}(\mathcal{L}(S_J \mid \alpha),
+#'   \mathrm{Poisson}(\alpha c_J)) \le
+#'   \min\{1,B_{\mathrm{Pois}}+B_{\mathrm{lin}}\}.}{d_TV(Law(S_J | alpha), Poisson(alpha * c_J)) <= min(1,B_Pois+B_lin).}
+#' Evaluating the bound at the prior mean of \eqn{\alpha}{alpha} still gives a
+#' conditional bound. Use [expected_tv_bound()] to average over the prior.
 #'
-#' @seealso \code{\link{compute_poissonization_bound}}, \code{\link{compute_linearization_bound}},
-#'   \code{\link{expected_tv_bound}}
+#' @seealso [compute_poissonization_bound()], [compute_linearization_bound()],
+#'   [expected_tv_bound()]
 #'
 #' @examples
 #' \dontrun{
-#' # Total bound at alpha = E[alpha] under Gamma(2, 1)
-#' compute_total_tv_bound(J = 50, alpha = 2)
-#'
-#' # Vectorized
-#' compute_total_tv_bound(J = 50, alpha = c(0.5, 1, 2, 5))
-#'
+#' DPprior:::compute_total_tv_bound(J = 50, alpha = c(0.5, 1, 2, 5))
 #' }
 #' @keywords internal
 compute_total_tv_bound <- function(J, alpha, cJ = log(J)) {
@@ -538,55 +513,47 @@ compute_total_tv_bound <- function(J, alpha, cJ = log(J)) {
 # A1 Moment Error
 # =============================================================================
 
-#' A1 Approximation Moment Errors
+#' Measure the errors in the A1 mean and variance
 #'
-#' Computes the discrepancy between the A1 (shifted NegBin) approximation
-#' and exact marginal moments of \eqn{K_J}.
+#' For a given Gamma prior, compare the moments of the A1 approximation
+#' with the moments of the cluster count at the specified sample size.
 #'
-#' @param J Integer; sample size.
-#' @param a,b Numeric; Gamma hyperparameters (shape, rate).
-#' @param cJ Numeric; scaling constant (default: log(J)).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent quadrature order for the exact moments.
-#'   It must satisfy the package-wide verification-order contract.
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require verified exact-moment quadrature.
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{exact_mean, exact_var}{Exact moments via Gauss-Laguerre quadrature}
-#'     \item{a1_mean, a1_var}{A1 (shifted NegBin) approximation moments}
-#'     \item{error_mean_abs, error_var_abs}{Absolute errors}
-#'     \item{error_mean_rel, error_var_rel}{Relative errors (percentage)}
-#'   }
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior on the
+#'   concentration parameter.
+#' @param cJ Nonnegative scale in the approximate mean for one fewer
+#'   than the cluster count. The default is `log(J)`.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order for [exact_K_moments()].
+#'   Use at least `max(2 * M, M + 40)` and at most 512. Omitting it
+#'   leaves the numerical moments unchecked.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for comparing the numerical moments.
+#' @param strict If `TRUE`, require successful verification.
 #'
 #' @details
-#' The A1 approximation models \eqn{K_J \approx 1 + \text{NegBin}(a, p_J)} where
-#' \eqn{p_J = b / (b + c_J)}.
+#' Under A1, \eqn{K_J-1} has a negative binomial distribution with size
+#' \eqn{a} and probability \eqn{b/(b+c_J)}. Adding one gives a mean of
+#' \eqn{1 + a c_J/b} and leaves the variance at
+#' \eqn{a c_J(b+c_J)/b^2}. The comparison holds `a` and `b` fixed even
+#' when `J` changes.
 #'
-#' The NegBin(a, p) moments are:
-#' \itemize{
-#'   \item Mean: \eqn{a(1-p)/p}
-#'   \item Variance: \eqn{a(1-p)/p^2}
-#' }
-#'
-#' @seealso \code{\link{exact_K_moments}}, \code{\link{DPprior_error_bounds}}
+#' @return A list with the numerically integrated `exact_mean` and
+#'   `exact_var`, the corresponding `a1_mean` and `a1_var`, and absolute
+#'   errors `error_mean_abs` and `error_var_abs`. The fields ending in
+#'   `_rel` give absolute errors as percentages of the integrated moments.
+#'   If the variance is at most machine precision, its percentage error
+#'   is zero for a discrepancy within machine precision and `Inf`
+#'   otherwise. Check the `"a1_error_metadata"` attribute for the status
+#'   of the integration.
 #'
 #' @examples
-#' # Moment errors for J=50, Gamma(2, 1) prior
-#' errors <- a1_moment_error(J = 50, a = 2, b = 1)
-#' print(errors)
-#'
-#' # Compare A1 accuracy at different J values
 #' sapply(c(25, 50, 100, 200), function(J) {
-#'   err <- a1_moment_error(J, a = 2, b = 1)
-#'   c(mean_err = err$error_mean_rel, var_err = err$error_var_rel)
+#'   err <- a1_moment_error(J, a = 2, b = 1, M_verify = 160, strict = TRUE)
+#'   c(mean_pct = err$error_mean_rel, variance_pct = err$error_var_rel)
 #' })
 #'
-#' # Compare different scaling constants
-#' a1_moment_error(J = 50, a = 2, b = 1, cJ = log(50))
-#' a1_moment_error(J = 50, a = 2, b = 1, cJ = digamma(50) + 0.5772)
-#'
+#' @seealso [DPprior_error_bounds()], [DPprior_a1()]
 #' @export
 a1_moment_error <- function(
     J, a, b, cJ = log(J), M = .QUAD_NODES_DEFAULT,
@@ -714,11 +681,19 @@ a1_moment_error <- function(
     ))
   }
 
+  log_b <- log(b)
   log_integrand <- function(log_alpha) {
     alpha <- exp(log_alpha)
     log_measure <- stats::dgamma(
       alpha, shape = a, rate = b, log = TRUE
     ) + log_alpha
+    # dgamma can lose b * alpha even though the log-scale density is
+    # substantial. Evaluate alpha * f(alpha) directly on that part of the grid.
+    log_z <- log_alpha + log_b
+    tiny <- log_z < log(.Machine$double.xmin)
+    if (any(tiny)) {
+      log_measure[tiny] <- a * log_z[tiny] - exp(log_z[tiny]) - lgamma(a)
+    }
     values <- compute_total_tv_bound(J, alpha, cJ) * exp(log_measure)
     values[!is.finite(values) & log_measure == -Inf] <- 0
     values
@@ -755,10 +730,20 @@ a1_moment_error <- function(
     ))
   }
 
-  omitted_probability <- stats::pgamma(
-    lower_alpha, shape = a, rate = b
-  ) + stats::pgamma(
+  # With z = b * lower_alpha, exp(-z) <= exp(-t) <= 1 on [0,z].
+  # Thus z^a/Gamma(a+1) is an upper bound for the missing left mass,
+  # tight to relative precision here even when the product rounds to zero.
+  log_z <- log(lower_alpha) + log_b
+  left_mass <- if (log_z < log(.Machine$double.eps)) {
+    min(1, exp(a * log_z - lgamma(a + 1)))
+  } else {
+    stats::pgamma(lower_alpha, shape = a, rate = b)
+  }
+  right_mass <- stats::pgamma(
     upper_alpha, shape = a, rate = b, lower.tail = FALSE
+  )
+  omitted_probability <- .a1_clamp_tv_bound(
+    left_mass + right_mass, "omitted Gamma probability"
   )
   numerical_error_bound <- integral$abs.error + omitted_probability
   upper_bound <- .a1_clamp_tv_bound(
@@ -772,6 +757,8 @@ a1_moment_error <- function(
     numerical_error_bound = numerical_error_bound,
     integration_error = integral$abs.error,
     omitted_probability = omitted_probability,
+    omitted_lower_probability = left_mass,
+    omitted_upper_probability = right_mass,
     lower_alpha = lower_alpha,
     upper_alpha = upper_alpha,
     message = integral$message,
@@ -780,7 +767,8 @@ a1_moment_error <- function(
 }
 
 
-.a1_expected_tv_gl_audit <- function(J, a, b, cJ, controls) {
+.a1_expected_tv_gl_audit <- function(J, a, b, cJ, controls, adaptive,
+                                     adaptive_verified) {
   evaluate <- function(order, label) {
     tryCatch(
       {
@@ -850,15 +838,32 @@ a1_moment_error <- function(
   difference <- abs(selected - verification)
   tolerance <- controls$abs_tol + controls$rel_tol *
     max(abs(selected), abs(verification))
-  passed <- is.finite(difference) && difference <= tolerance
+  orders_agree <- is.finite(difference) && difference <= tolerance
+  # Both orders can miss the same part of the Gamma distribution. Compare
+  # both with the tighter adaptive integral. Include its error and omitted
+  # mass in the discrepancy rather than widening the acceptance tolerance.
+  reference <- adaptive$estimate
+  reference_error <- adaptive$numerical_error_bound
+  values <- c(selected, verification)
+  deviations <- abs(values - reference)
+  limits <- controls$abs_tol + controls$rel_tol *
+    pmax(abs(values), abs(reference))
+  reason <- if (!orders_agree) {
+    "higher_order_disagreement"
+  } else if (!isTRUE(adaptive_verified)) {
+    "adaptive_reference_unverified"
+  } else if (any(deviations > limits)) {
+    "adaptive_reference_disagreement"
+  } else if (!isTRUE(all(deviations + reference_error <= limits))) {
+    "adaptive_reference_uncertain"
+  } else {
+    "higher_order_agreement"
+  }
+  passed <- identical(reason, "higher_order_agreement")
   list(
     status = if (passed) "converged" else "approximate",
     verified = passed,
-    reason = if (passed) {
-      "higher_order_agreement"
-    } else {
-      "higher_order_disagreement"
-    },
+    reason = reason,
     method = "Gauss-Laguerre secondary audit",
     M_selected = controls$M,
     M_verification = controls$M_verify,
@@ -866,60 +871,73 @@ a1_moment_error <- function(
     verification = verification,
     absolute_difference = difference,
     tolerance = tolerance,
-    message = if (passed) {
-      "Selected and verification Gauss-Laguerre audit orders agree"
-    } else {
-      "Gauss-Laguerre audit orders disagree; the adaptive result is retained"
-    }
+    adaptive_estimate = reference,
+    adaptive_error_bound = reference_error,
+    adaptive_differences = deviations,
+    adaptive_tolerances = limits,
+    message = switch(reason,
+      higher_order_agreement = "Both audit orders agree with the adaptive integral",
+      higher_order_disagreement = "Gauss-Laguerre audit orders disagree",
+      adaptive_reference_unverified = "The adaptive integral failed verification",
+      adaptive_reference_disagreement = "The audit orders disagree with the adaptive integral",
+      adaptive_reference_uncertain = "Adaptive uncertainty prevents verification of the audit"
+    )
   )
 }
 
-#' Expected TV Bound Under Gamma Prior
+#' Average the conditional A1 bound over the Gamma prior
 #'
-#' Integrates the conditional TV bound over \eqn{\alpha \sim \text{Gamma}(a, b)}
-#' to obtain the marginal error bound.
+#' Mix the exact and approximate laws of \eqn{S_J = K_J - 1} over the same
+#' Gamma distribution for \eqn{\alpha}{alpha}. The average conditional bound then
+#' bounds the marginal total variation distance (Lee, online supplement,
+#' equation D.4).
 #'
-#' @param J Integer; sample size.
-#' @param a,b Numeric; Gamma hyperparameters.
-#' @param cJ Numeric; scaling constant (default: log(J)).
-#' @param M Integer; number of nodes for a secondary Gauss-Laguerre audit.
-#' @param M_verify Optional independent order at least
-#'   \code{max(2*M, M+40)} and no greater than 512 for the secondary audit.
-#' @param abs_tol,rel_tol Non-negative adaptive selected-versus-verification
-#'   tolerances. They are also used and reported for the Gauss-Laguerre audit.
-#' @param strict Logical; if \code{TRUE}, require successful agreement between
-#'   two independently controlled adaptive integrations and otherwise raise a
-#'   typed
-#'   \code{dpprior_tv_bound_convergence_error}.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive finite Gamma shape and rate, respectively.
+#' @param cJ A finite nonnegative multiplier, by default `log(J)`.
+#' @param M Gauss-Laguerre order for a separate check, from 1 to 512.
+#' @param M_verify Optional second order from `max(2*M, M+40)` to 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances for
+#'   comparing results. Both checks use these tolerances.
+#' @param strict If `TRUE`, supply `M_verify`. Disagreement between adaptive
+#'   integrals raises a `dpprior_tv_bound_convergence_error`.
 #'
-#' @return Numeric; \eqn{E[d_{TV} \text{ bound} | a, b]}. The scalar carries
-#'   a \code{"tv_bound_metadata"} attribute with status, numerical error and
-#'   omitted-tail allowances, discrepancies, a Gauss-Laguerre audit, and
-#'   theorem provenance. The returned conservative adaptive upper bound is
-#'   never silently replaced by either verification value.
+#' @return A numerical upper bound in `[0, 1]`. The `"tv_bound_metadata"`
+#'   attribute gives the two adaptive estimates, error and tail allowances,
+#'   their comparison, the source of the inequality and the separate
+#'   Gauss-Laguerre results in `quadrature_audit`.
 #'
 #' @details
-#' From the submitted manuscript Appendix D, Theorem
-#' \code{thm:marginal-tv} (Equation D17), the TV error between the exact prior
-#' predictive \eqn{p(S_J | a, b)} and the A1 Negative-Binomial proxy is bounded by:
-#' \deqn{d_{TV}(P^{\text{exact}}, Q^{A1}) \le E_{\alpha \sim \Gamma(a,b)}[B_{\text{Pois}} + B_{\text{lin}}]}
+#' Let \eqn{P} be the marginal law of the shifted count and \eqn{Q} the
+#' mixture of Poisson laws with means \eqn{\alpha c_J}{alpha c_J}. For positive
+#' \eqn{c_J}, \eqn{Q} is negative binomial. With \eqn{B(\alpha)}{B(alpha)} the
+#' conditional bound capped at one,
+#' \deqn{d_{\mathrm{TV}}(P,Q) \le E_{\alpha \sim \mathrm{Gamma}(a,b)}[B(\alpha)].}{d_TV(P,Q) <= E[B(alpha)] for alpha drawn from Gamma(a,b).}
 #'
-#' This follows from the mixture contraction property of TV distance. The
-#' expectation is evaluated on log-alpha by adaptive quadrature over central
-#' Gamma quantiles. The returned value adds both the integrator's reported
-#' absolute error and the full omitted Gamma-tail probability to the numerical
-#' estimate. A tighter independently controlled integration determines the
-#' convergence status. Fixed-order Gauss-Laguerre values are retained in the
-#' metadata as a reproducibility audit because their convergence can be
-#' non-monotone for this capped, non-smooth integrand.
+#' Adaptive integration on the log concentration scale covers a central
+#' interval of the Gamma prior. The function adds the estimated absolute
+#' integration error and an allowance for all omitted probability, then
+#' caps the result at one. The lower tail can be substantial if the lower
+#' quantile rounds to zero. The two tail allowances are reported separately.
 #'
-#' @seealso \code{\link{compute_total_tv_bound}}, \code{\link{integrate_gamma}}
+#' A second integration uses tighter tolerances. The status is `"converged"`
+#' if the two bounds differ by at most `abs_tol` plus `rel_tol` times the
+#' larger bound. Otherwise the status is `"approximate"`. The first bound
+#' is returned in either case when `strict = FALSE`.
+#'
+#' The Gauss-Laguerre check requires both orders to agree with each other
+#' and with the verified, tighter integral, allowing for its uncertainty
+#' within the same tolerance. This check does not determine the status of
+#' the adaptive result.
+#'
+#' @seealso [compute_total_tv_bound()], [integrate_gamma()]
 #'
 #' @examples
 #' \dontrun{
-#' # Marginal TV bound for J=100, Gamma(1, 1)
-#' expected_tv_bound(J = 100, a = 1, b = 1)
-#'
+#' # The two adaptive integrations can disagree for this prior.
+#' z <- DPprior:::expected_tv_bound(J = 100, a = 1, b = 1)
+#' as.numeric(z)
+#' attr(z, "tv_bound_metadata")$status
 #' }
 #' @keywords internal
 expected_tv_bound <- function(
@@ -964,7 +982,7 @@ expected_tv_bound <- function(
     "adaptive_integration_disagreement"
   }
   quadrature_audit <- .a1_expected_tv_gl_audit(
-    J, a, b, cJ, controls
+    J, a, b, cJ, controls, verification_adaptive, passed
   )
 
   status <- if (isTRUE(passed)) "converged" else "approximate"
@@ -978,7 +996,7 @@ expected_tv_bound <- function(
       "adaptive log-alpha integration of capped conditional TV bound",
       "with numerical-error and omitted-tail allowance"
     ),
-    theorem = "submitted manuscript Appendix D, Theorem marginal-tv (D17)",
+    theorem = "Lee (in press), online supplement, equation (D.4), common Gamma mixing",
     M_selected = controls$M,
     M_verification = if (is.null(controls$M_verify)) {
       NA_integer_
@@ -1028,49 +1046,49 @@ expected_tv_bound <- function(
 # Threshold J Finder
 # =============================================================================
 
-#' Find Threshold J for A1 Adequacy
+#' Find the first sample size tested that meets both A1 error targets
 #'
-#' Determines the minimum sample size J for which the A1 approximation
-#' achieves target accuracy in moment matching.
+#' Hold the Gamma prior fixed and compare the A1 mean and variance of
+#' \eqn{K_J} with the corresponding integrated moments. The search uses
+#' \eqn{c_J = \log J}{c_J = log J} at each sample size.
 #'
-#' @param a,b Numeric; Gamma hyperparameters.
-#' @param target_error Numeric; target relative error for mean (default: 5%).
-#' @param target_var_error Numeric; target relative error for variance
-#'   (default: 2 * target_error).
-#' @param J_min,J_max Integer; search range for J.
-#' @param step Integer; step size for search.
-#' @param M Selected quadrature order for every exact-moment evaluation.
-#' @param M_verify Optional independent verification order.
-#' @param abs_tol,rel_tol Non-negative quadrature comparison tolerances.
-#' @param strict Logical; require every scanned exact-moment result to be
-#'   verified.
+#' @param a,b Positive finite Gamma shape and rate, respectively.
+#' @param target_error Positive relative error limit for the mean, expressed
+#'   as a fraction. The default `0.05` allows errors below five percent.
+#' @param target_var_error Positive relative error limit for the variance,
+#'   also a fraction. `NULL` sets it to twice `target_error`.
+#' @param J_min,J_max First sample size and upper limit, integers satisfying
+#'   \eqn{1 \le J_{\min} \le J_{\max} \le 500}{1 <= J_min <= J_max <= 500}.
+#' @param step Positive integer increment in sample size.
+#' @param M Gauss-Laguerre order for the integrated moments, from 1 to 512.
+#' @param M_verify Optional second order from `max(2*M, M+40)` to 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances for
+#'   comparing quadrature results.
+#' @param strict If `TRUE`, supply `M_verify`. The function stops if the
+#'   integrated moments fail verification at any sample size examined.
 #'
-#' @return Integer; minimum scanned J achieving target accuracy, or NA if not
-#'   found. A \code{"threshold_metadata"} attribute records every scan point
-#'   and whether the conclusion is verified or provisional.
+#' @return The first integer tested that meets both targets, or `NA_integer_`
+#'   if none does. The `"threshold_metadata"` attribute records the results
+#'   in `scan`. The conclusion is provisional unless the integrated moments
+#'   passed verification at every sample size examined.
 #'
 #' @details
-#' Searches over J values to find the smallest J where:
-#' \itemize{
-#'   \item Mean relative error < target_error
-#'   \item Variance relative error < target_var_error
-#' }
+#' The search examines `seq(J_min, J_max, by = step)` in order. It divides
+#' the percentage errors from [a1_moment_error()] by 100 and stops when both
+#' fractions are strictly below their limits. The stored errors remain in
+#' percent. The result makes no claim about skipped or larger sample sizes.
+#' If no size examined meets both targets, consider refining the fit with A2.
 #'
-#' Note: For many parameter combinations, especially with high \eqn{E[\alpha]},
-#' the A1 approximation may never achieve low errors within practical J ranges.
-#' In such cases, A2 refinement is recommended.
-#'
-#' @seealso \code{\link{a1_moment_error}}, \code{\link{DPprior_error_bounds}}
+#' @seealso [a1_moment_error()], [DPprior_error_bounds()]
 #'
 #' @examples
 #' \dontrun{
-#' # Find threshold for 5% mean error
-#' find_a1_threshold_J(a = 1, b = 2)
-#'
-#' # For higher E[alpha], threshold may not exist
-#' find_a1_threshold_J(a = 2, b = 1)  # Likely returns NA
+#' # Both searches are provisional without a second quadrature order.
+#' x <- DPprior:::find_a1_threshold_J(a = 1, b = 2)
+#' as.integer(x)
+#' attr(x, "threshold_metadata")$status
+#' as.integer(DPprior:::find_a1_threshold_J(a = 2, b = 1))
 #' }
-#'
 #' @keywords internal
 find_a1_threshold_J <- function(a, b, target_error = 0.05,
                                 target_var_error = NULL,
@@ -1178,71 +1196,79 @@ find_a1_threshold_J <- function(a, b, target_error = 0.05,
 # Main User-Facing Function
 # =============================================================================
 
-#' Compute A1 Approximation Error Bounds
+#' Assess the A1 approximation at a given sample size
 #'
-#' Comprehensive error analysis for the A1 large-J approximation.
-#' Implements the error quantification framework from Lee (2026, Section 3.3).
+#' Compare the mean and variance under A1 with the corresponding
+#' finite-sample moments. A separate upper bound limits how much the
+#' probability of any event involving the count can differ under the
+#' two distributions.
 #'
-#' @param J Integer; sample size.
-#' @param a,b Numeric; Gamma hyperparameters (shape, rate).
-#' @param cJ Numeric; scaling constant (default: log(J)).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent quadrature order. When omitted and an
-#'   admissible order exists, the package-wide minimum
-#'   \code{max(2*M, M+40)} is used automatically.
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful numerical verification of the
-#'   current exact moments, every adequacy-threshold scan point, and the
-#'   marginal TV bound.
-#'
-#' @return An S3 object of class "DPprior_error_bounds" with components:
-#'   \describe{
-#'     \item{J, a, b, cJ}{Input parameters}
-#'     \item{moment_errors}{List of moment error metrics from \code{a1_moment_error}}
-#'     \item{tv_bounds}{List with conditional and marginal TV bounds}
-#'     \item{recommendation}{"A1_sufficient" or "A2_recommended"}
-#'     \item{threshold_J}{First scan-grid J meeting the A1 adequacy criteria
-#'       (or NA), with verified/provisional status in \code{verification}}
-#'     \item{status, verified, usable}{Numerical verification state for this
-#'       error-analysis computation. These fields do not assert that A1 itself
-#'       is accurate; that is described by the reported errors and bounds.}
-#'     \item{verification, provenance}{Numerical checks, including threshold
-#'       scan provenance, and the theorem crosswalk.}
-#'   }
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior on the
+#'   concentration parameter.
+#' @param cJ Nonnegative scale in the approximate mean for one fewer
+#'   than the cluster count. The default is `log(J)`.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Second quadrature order. When available the default
+#'   is `max(2 * M, M + 40)`, also the minimum allowed. The maximum
+#'   is 512. For `M > 256` no such order is available.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for the numerical comparisons.
+#' @param strict If `TRUE`, require the moments, all points examined
+#'   in the search over sample sizes, and the marginal bound to pass
+#'   their numerical checks.
 #'
 #' @details
-#' The recommendation is based on:
-#' \itemize{
-#'   \item A1 sufficient if: mean relative error < 5\% AND variance relative error < 10\%
-#'   \item A2 recommended otherwise
-#' }
+#' The recommendation uses the two percentage errors from
+#' [a1_moment_error()]. The result is `"A1_sufficient"` if the mean
+#' error is below 5 percent and the variance error is below 10 percent.
+#' Otherwise it is `"A2_recommended"`. These cutoffs describe accuracy
+#' in the two moments. They do not constrain other features of the
+#' distribution or turn starting values into a verified fit.
 #'
-#' This function provides:
-#' \enumerate{
-#'   \item Moment errors: Exact vs A1 approximation for mean and variance
-#'   \item TV bounds: Conditional bounds at multiple alpha values, plus marginal bound
-#'   \item Recommendation: Whether to use A1 or refine with A2
-#'   \item Threshold: Minimum J for A1 adequacy with current prior
-#' }
+#' At a fixed concentration, two approximations contribute to the
+#' total variation bound. First, a Poisson variable replaces the number
+#' of clusters beyond the first. Second, its mean is replaced by
+#' \eqn{\alpha c_J}{alpha c_J}. See [compute_error_landscape()] for the two terms.
+#' Averaging the bound over the same Gamma prior bounds the marginal
+#' distance (Lee, in press, online supplement, equation D.4).
 #'
-#' @seealso \code{\link{a1_moment_error}}, \code{\link{compute_total_tv_bound}},
-#'   \code{\link{DPprior_a1}}, \code{\link{DPprior_a2_newton}}
+#' The marginal bound allows for the entire Gamma probability outside
+#' the integration range. This can matter for small shape parameters.
+#' To find this probability, look for `omitted_probability` in
+#' `verification$marginal_tv$adaptive_selected`.
+#' A Gauss-Laguerre calculation checks the adaptive integral. The latter
+#' supplies the reported bound.
+#'
+#' @return A `DPprior_error_bounds` object with the inputs `J`, `a`, `b`
+#'   and `cJ`, the `moment_errors`, the conditional and marginal
+#'   `tv_bounds`, and the `recommendation`.
+#'
+#'   The separate search for `threshold_J` uses `log(J)` at each of
+#'   10, 20, ..., 500, even when the call specifies a different `cJ`.
+#'   It stops at the first point meeting both cutoffs and returns `NA`
+#'   if none qualifies. This search leaves intermediate sizes unexamined.
+#'   See `verification$adequacy_threshold$scan` for the rows checked.
+#'
+#'   The fields `status`, `verified` and `usable` refer to the numerical
+#'   error analysis. A verified calculation can show a large error in
+#'   A1. The `verification` list gives the checks for each calculation,
+#'   and `provenance$theorem_crosswalk` identifies the bounds used.
+#'
+#' @seealso [DPprior_a1()], [DPprior_a2_newton()].
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @family diagnostics
-#'
 #' @examples
-#' # Check A1 adequacy for J=50, typical prior
-#' bounds <- DPprior_error_bounds(J = 50, a = 1.6, b = 1.2)
-#' print(bounds)
-#'
-#' # For larger J, A1 becomes more adequate
-#' bounds_200 <- DPprior_error_bounds(J = 200, a = 1.6, b = 1.2)
-#' print(bounds_200)
-#'
+#' bounds <- DPprior_error_bounds(50, a = 1.6, b = 1.2, strict = TRUE)
+#' bounds[c("verified", "recommendation", "threshold_J")]
+#' bounds$moment_errors[c("error_mean_rel", "error_var_rel")]
+#' as.numeric(bounds$tv_bounds$marginal)
 #' @export
 DPprior_error_bounds <- function(
     J, a, b, cJ = log(J), M = .QUAD_NODES_DEFAULT,
@@ -1370,11 +1396,11 @@ DPprior_error_bounds <- function(
       cJ = cJ,
       theorem_crosswalk = list(
         poissonization = paste(
-          "Appendix D D10-D11; implementation uses the stronger",
+          "Online supplement (D.5). The implementation uses the stronger",
           "(1-exp(-lambda))/lambda Chen-Stein prefactor"
         ),
-        linearization = "Appendix D D14-D16 (Poisson KL plus Pinsker)",
-        mixing = "Appendix D D17 (TV contraction under common Gamma mixing)",
+        linearization = "Online supplement (D.8) (Poisson KL plus Pinsker)",
+        mixing = "Online supplement (D.4) (TV contraction under common Gamma mixing)",
         mixing_is_not_an_additional_approximation = TRUE
       )
     )
@@ -1389,15 +1415,23 @@ DPprior_error_bounds <- function(
 # S3 Print Method
 # =============================================================================
 
-#' Print Method for DPprior_error_bounds Objects
+#' Print the A1 moment errors and bounds
 #'
-#' Displays a formatted summary of the A1 approximation error analysis.
+#' Display the moment errors as percentages, the total variation bounds
+#' and the result of the search over sample sizes. The conditional row
+#' uses the tabulated concentration closest to the prior mean, when
+#' available. Use [summary.DPprior_error_bounds()] to see the actual
+#' concentrations.
 #'
-#' @param x An object of class "DPprior_error_bounds".
-#' @param ... Additional arguments (ignored).
+#' @param x A result from [DPprior_error_bounds()].
+#' @param ... Ignored.
 #'
-#' @return Invisibly returns the input object.
+#' @return The original object `x`, invisibly. Use its stored values
+#'   for calculations that need more digits.
 #'
+#' @examples
+#' x <- DPprior_error_bounds(50, 1.6, 1.2)
+#' print(x)
 #' @export
 print.DPprior_error_bounds <- function(x, ...) {
   cat("DPprior A1 Approximation Error Analysis\n")
@@ -1411,8 +1445,12 @@ print.DPprior_error_bounds <- function(x, ...) {
   if (!is.null(gl_audit)) {
     cat(sprintf("GL audit:    %s", toupper(gl_audit$status)))
     if (is.finite(gl_audit$absolute_difference)) {
-      cat(sprintf(" (absolute difference %.3g)",
+      cat(sprintf(" (between orders %.3g)",
                   gl_audit$absolute_difference))
+    }
+    if (!is.null(gl_audit$adaptive_differences)) {
+      cat(sprintf(" (max difference from adaptive %.3g)",
+                  max(gl_audit$adaptive_differences)))
     }
     cat("\n")
   }
@@ -1440,6 +1478,10 @@ print.DPprior_error_bounds <- function(x, ...) {
   cat("\nTV Bounds:\n")
   cat(strrep("-", 45), "\n")
   cat(sprintf("  Marginal E[d_TV] <= %.4f\n", x$tv_bounds$marginal))
+  allowance <- marginal_metadata$adaptive_selected$omitted_probability
+  if (!is.null(allowance)) {
+    cat(sprintf("  Omitted Gamma probability allowance: %.4g\n", allowance))
+  }
   cat(sprintf("  At E[alpha] = %.2f:\n", x$a / x$b))
 
   # Find row closest to E[alpha]
@@ -1475,15 +1517,21 @@ print.DPprior_error_bounds <- function(x, ...) {
 # Summary Method
 # =============================================================================
 
-#' Summary Method for DPprior_error_bounds Objects
+#' Inspect the conditional A1 bounds at several concentrations
 #'
-#' Provides a detailed summary including conditional bounds at multiple alpha values.
+#' Print the moment comparison followed by the conditional bounds.
+#' Use the table to see how the two sources of approximation error
+#' vary with the concentration. The total column is an upper bound.
 #'
-#' @param object An object of class "DPprior_error_bounds".
-#' @param ... Additional arguments (ignored).
+#' @param object A result from [DPprior_error_bounds()].
+#' @param ... Ignored.
 #'
-#' @return Invisibly returns the input object.
+#' @return The original object, invisibly. For the unrounded table use
+#'   `object$tv_bounds$conditional`.
 #'
+#' @examples
+#' x <- DPprior_error_bounds(50, 1.6, 1.2)
+#' summary(x)
 #' @export
 summary.DPprior_error_bounds <- function(object, ...) {
   print(object)
@@ -1509,31 +1557,40 @@ summary.DPprior_error_bounds <- function(object, ...) {
 # Utility Function: Error Landscape
 # =============================================================================
 
-#' Compute A1 Error Landscape
+#' Tabulate upper bounds on A1 error for a grid of designs
 #'
-#' Computes error metrics over a grid of (J, alpha) values for visualization.
+#' At each sample size and fixed concentration, bound the total
+#' variation distance between the cluster count distribution and its
+#' shifted Poisson approximation.
 #'
-#' @param J_seq Numeric vector; sequence of J values.
-#' @param alpha_seq Numeric vector; sequence of alpha values.
-#' @param cJ_fun Function; scaling constant function (default: log).
-#'
-#' @return A data frame with columns: J, alpha, lambda_exact, lambda_approx,
-#'   pois_raw, pois_bound, lin_bound, total_tv.
+#' @param J_seq Integer sample sizes from 1 to 500.
+#' @param alpha_seq Positive values of the concentration parameter.
+#' @param cJ_fun Function of one sample size returning a finite
+#'   nonnegative scale. The default is the natural logarithm.
 #'
 #' @details
-#' This function is useful for creating error landscape visualizations
-#' as shown in Lee (2026, Section 3.3).
+#' Let \eqn{\lambda}{lambda} denote the mean count beyond the first cluster.
+#' For the first bound, the implementation multiplies the sum of the
+#' squared new-cluster probabilities after the first unit by
+#' \eqn{(1-\exp(-\lambda))/\lambda}{(1-exp(-lambda))/lambda}, with limiting value one for the
+#' multiplier at zero. This gives a tighter bound than the multiplier
+#' in Lee (in press, online supplement, equation D.5). The second bound
+#' uses the divergence between the two Poisson distributions and
+#' Pinsker's inequality (equation D.8 for the default scale).
+#'
+#' @return A data frame with one row per combination of `J` and `alpha`.
+#'   The columns `lambda_exact` and `lambda_approx` give the conditional
+#'   mean of \eqn{K_J-1} and its approximation \eqn{\alpha c_J}{alpha c_J}.
+#'   `pois_raw` is the sum of squares above. The columns `pois_bound`
+#'   and `lin_bound` bound the two errors, and `total_tv` is their sum
+#'   capped at one. None of these columns measures the actual distance.
 #'
 #' @examples
-#' # Create error landscape
-#' landscape <- compute_error_landscape(
-#'   J_seq = c(25, 50, 100),
-#'   alpha_seq = c(0.5, 1, 2, 5)
-#' )
-#' print(landscape)
+#' grid <- compute_error_landscape(c(25, 50, 100), c(0.5, 1, 2, 5))
+#' grid[grid$alpha == 1, c("J", "pois_bound", "lin_bound", "total_tv")]
 #'
+#' @seealso [DPprior_error_bounds()] for the marginal bound and reference.
 #' @family diagnostics
-#'
 #' @export
 compute_error_landscape <- function(J_seq, alpha_seq, cJ_fun = log) {
   results <- expand.grid(J = J_seq, alpha = alpha_seq)

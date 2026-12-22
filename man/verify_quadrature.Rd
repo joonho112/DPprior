@@ -1,44 +1,36 @@
 % Please edit documentation in R/02_quadrature.R
 \name{verify_quadrature}
 \alias{verify_quadrature}
-\title{Verify Quadrature Accuracy Against Known Gamma Moments}
+\title{Check a quadrature rule against known Gamma moments}
 \usage{
 verify_quadrature(a, b, M, tol = 1e-10, verbose = TRUE)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of Gamma distribution.}
+\item{a}{Positive, finite Gamma shape.}
 
-\item{b}{Numeric; rate parameter of Gamma distribution.}
+\item{b}{Positive, finite Gamma rate.}
 
-\item{M}{Integer; number of quadrature nodes.}
+\item{M}{Number of quadrature nodes, an integer from 1 to 512.}
 
-\item{tol}{Numeric; tolerance for verification (default: 1e-10).}
+\item{tol}{Absolute tolerance for each comparison (default \code{1e-10}).}
 
-\item{verbose}{Logical; if \code{TRUE}, print detailed results.}
+\item{verbose}{If \code{TRUE}, print the values and absolute errors.}
 }
 \value{
-Logical; \code{TRUE} if all moments match within tolerance.
+A single logical value, returned invisibly. All three
+absolute errors must be strictly less than \code{tol} for \code{TRUE}.
 }
 \description{
-Validates quadrature implementation by comparing computed expectations
-against known closed-form Gamma distribution moments.
-}
-\details{
-For \eqn{\alpha \sim \text{Gamma}(a, b)}:
-\itemize{
-\item \eqn{E[\alpha] = a/b}
-\item \eqn{E[\alpha^2] = a(a+1)/b^2}
-\item \eqn{Var(\alpha) = a/b^2}
-}
+Compare the numerical mean, second moment, and variance with
+\eqn{a/b}, \eqn{a(a+1)/b^2}, and \eqn{a/b^2}, respectively.
+The numerical variance is the second moment minus the squared
+mean. Agreement for these moments alone says little about the
+accuracy for a different integrand.
 }
 \examples{
 \dontrun{
-# Should return TRUE
-verify_quadrature(2.5, 1.5, M = 80)
-
-# More challenging case
-verify_quadrature(0.5, 2.0, M = 100, verbose = TRUE)
-
+DPprior:::verify_quadrature(2.5, 1.5, M = 80)
+DPprior:::verify_quadrature(0.5, 2, M = 100, verbose = TRUE)
 }
 }
 \keyword{internal}

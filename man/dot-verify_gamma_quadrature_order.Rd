@@ -1,7 +1,7 @@
 % Please edit documentation in R/02_quadrature.R
 \name{.verify_gamma_quadrature_order}
 \alias{.verify_gamma_quadrature_order}
-\title{Independently Verify a Gamma Quadrature Integral at Higher Order}
+\title{Check a Gamma expectation at a higher quadrature order}
 \usage{
 .verify_gamma_quadrature_order(
   f,
@@ -14,27 +14,32 @@
 )
 }
 \arguments{
-\item{f}{Function to integrate.}
+\item{f}{Function of one node returning one finite number.}
 
-\item{a, b}{Gamma shape and rate.}
+\item{a, b}{Positive, finite Gamma shape and rate.}
 
-\item{M}{Selected quadrature order.}
+\item{M}{Initial order (default 80). Integers from 1 to 512 are
+accepted as orders, but checking requires \code{M <= 256}.}
 
-\item{M_verify}{Independent verification order. The minimum admissible order
-is \code{max(2*M, M+40)}. When \code{NULL}, that minimum is used. Because
-the supported ceiling is 512 nodes, verification is unavailable when
-\code{M > 256}; the function then raises a typed verification error even
-if an explicit \code{M_verify} is supplied.}
+\item{M_verify}{Second order, at least \code{max(2 * M, M + 40)} and
+at most 512. The default \code{NULL} uses the minimum. For \code{M > 256}, the error
+\code{dpprior_quadrature_verification_error} occurs even with an explicit order.}
 
-\item{abs_tol, rel_tol}{Non-negative finite tolerances.}
+\item{abs_tol, rel_tol}{Nonnegative finite absolute and relative
+tolerances, by default \code{1e-12} and \code{1e-10}.}
 }
 \value{
-A list containing selected and verification estimates, absolute
-difference, tolerance, pass flag, and versioned metadata.
+A list with estimates \code{selected} and \code{verification}, their
+\code{abs_difference}, and the \code{tolerance}, calculated as
+\code{abs_tol + rel_tol * max(abs(selected), abs(verification))}.
+When both estimates and their difference are finite and the
+difference is at most the tolerance, \code{passed} is true and \code{status}
+is \code{"converged"}. A nonfinite estimate gives \code{"failed"}. Other
+discrepancies give \code{"approximate"}. The \code{metadata} list records
+both orders, the required minimum, and details of both rules.
 }
 \description{
-Internal helper that evaluates the same contracted integrand at selected
-and higher node counts, records both computation metadata objects, and
-applies a combined absolute/relative tolerance to their difference.
+Compare two Gauss-Laguerre approximations to the same expectation.
+This checks sensitivity to the order within one quadrature method.
 }
 \keyword{internal}

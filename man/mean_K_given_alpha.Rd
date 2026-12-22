@@ -1,53 +1,49 @@
 % Please edit documentation in R/03_moments_conditional.R
 \name{mean_K_given_alpha}
 \alias{mean_K_given_alpha}
-\title{Conditional Mean of K_J Given Alpha}
+\title{Expected number of occupied clusters at a fixed concentration}
 \usage{
 mean_K_given_alpha(J, alpha)
 }
 \arguments{
-\item{J}{Sample size (integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Concentration parameter (positive numeric, vectorized).}
+\item{alpha}{One or more finite, positive concentration parameters.}
 }
 \value{
-Numeric vector of conditional means (same length as \code{alpha}).
+A numeric vector of conditional means, one for each value
+of \code{alpha} in the order supplied.
 }
 \description{
-Computes \eqn{\mathbb{E}[K_J \mid \alpha]} under a Dirichlet process prior.
+Under a Dirichlet process prior, how many clusters do we expect
+among \code{J} units if the concentration parameter is fixed at \code{alpha}?
 }
 \details{
-The classical digamma closed form is:
-\deqn{\mu_J(\alpha) = \alpha\{\psi(\alpha+J)-\psi(\alpha)\}}
-where \eqn{\psi(\cdot)} is the digamma function.
+The first unit starts a cluster. Given \eqn{\alpha}{alpha}, unit \eqn{i}
+starts a new cluster with probability \eqn{\alpha/(\alpha+i-1)}{alpha/(alpha+i-1)}.
+Summing these probabilities gives the mean of the count \eqn{K_J},
+\deqn{\mu_J(\alpha) = \sum_{i=1}^{J}\frac{\alpha}{\alpha+i-1}
+= \alpha\{\psi(\alpha+J)-\psi(\alpha)\},}{mu_J(alpha) = sum(i=1,...,J) alpha/(alpha+i-1) = alpha * [psi(alpha+J)-psi(alpha)],}
+where \eqn{\psi}{psi} is the digamma function.
 
-This is equivalent to the direct summation:
-\deqn{\mu_J(\alpha) = \sum_{i=1}^{J} \frac{\alpha}{\alpha + i - 1}}
+The mean approaches one as \eqn{\alpha}{alpha} approaches zero from above
+and \eqn{J} as \eqn{\alpha}{alpha} increases without bound. When \code{J = 1}
+the mean is always one.
 
-\strong{Limiting behavior:}
-\itemize{
-\item \eqn{\alpha \to 0^+}: \eqn{\mu_J(\alpha) \to 1}
-\item \eqn{\alpha \to \infty}: \eqn{\mu_J(\alpha) \to J}
-}
-
-The implementation evaluates the equivalent finite sum. For small
-\code{alpha} it adds the small increments to 1; for large \code{alpha} it
-subtracts the small deficits from \code{J}. This avoids special-function
-cancellation and a discontinuous small-alpha guard.
+The function evaluates the sum directly. For \code{alpha <= J} it adds
+the remaining probabilities to one. For larger values it subtracts
+their complements from \code{J}. This avoids subtracting nearly equal
+digamma values and does not require a cutoff near zero.
 }
 \examples{
-mean_K_given_alpha(50, 2.0)
-mean_K_given_alpha(50, c(0.5, 1, 2, 5))
-
-# Limiting behavior
-mean_K_given_alpha(50, 1e-10)  # Returns a value just above 1
-mean_K_given_alpha(50, 1e6)    # Returns ~50
+# How does the expected number of clusters change for the same 50 sites?
+alpha <- c(0.5, 1, 2, 5)
+data.frame(alpha, mean = mean_K_given_alpha(50, alpha))
+mean_K_given_alpha(50, c(1e-10, 1e6))
 
 }
 \seealso{
-\code{\link{var_K_given_alpha}}, \code{\link{moments_K_given_alpha}}
-
-Other conditional_K:
+Other conditional counts:
 \code{\link[=cdf_K_given_alpha]{cdf_K_given_alpha()}},
 \code{\link[=cv_K_given_alpha]{cv_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
@@ -58,4 +54,5 @@ Other conditional_K:
 \code{\link[=quantile_K_given_alpha]{quantile_K_given_alpha()}},
 \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

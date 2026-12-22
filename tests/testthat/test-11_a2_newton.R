@@ -5,7 +5,9 @@
 .a2_expect_valid_result <- function(fit, status = NULL) {
   expect_s3_class(fit, "DPprior_fit")
   expect_s3_class(fit, "dpprior_result")
-  expect_identical(fit$schema, list(name = "dpprior.result", version = 1L))
+  version <- if (identical(fit[["integration"]]$quantity, "first_mass") ||
+                !is.null(fit[["boundary_review"]])) 2L else 1L
+  expect_identical(fit$schema, list(name = "dpprior.result", version = version))
   expect_identical(fit$object_type, "fit")
   expect_identical(fit$mode, "a2_moment")
   if (!is.null(status)) expect_identical(fit$status, status)
@@ -48,26 +50,34 @@
 }
 
 
-test_that("A2-MN emits a valid canonical result with exact baseline identity", {
+# Compare each component, then rebuild residuals from this run. Scaling
+# by a small tolerance magnifies harmless rounding of the fitted moments.
+.a2_check_baseline <- function(fit, ab, moments, target, converged = TRUE) {
+  k <- c(fit$achieved$K$mean, fit$achieved$K$variance)
+  actual <- c(fit$a, fit$b, k)
+  expect_length(actual, 4L)
+  expect_lte(max(abs(actual - c(ab, moments))), 1e-10)
+  delta <- k - target
+  expect_identical(fit$fit$residual, sqrt(sum(delta^2)))
+  if (converged) {
+    tolerance <- 1e-8 + 1e-8 * target
+    expect_identical(fit$fit$scaled_residual, max(abs(delta / tolerance)))
+    expect_lte(fit$fit$scaled_residual, 1)
+    check <- exact_K_moments(50L, fit$a, fit$b, M = 160L, M_verify = 320L,
+                             strict = TRUE)
+    expect_lte(max(abs((c(check$mean, check$var) - target) / tolerance)), 1)
+  }
+}
+
+test_that("A2-MN emits a valid canonical result matching the baseline", {
   fit <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
 
   .a2_expect_valid_result(fit, "converged")
   expect_true(fit$usable)
   expect_true(fit$verified)
   expect_identical(fit$method, "A2-MN")
-  expect_identical(
-    sprintf("%.17g", c(
-      a = fit$a, b = fit$b, mean = fit$achieved$K$mean,
-      variance = fit$achieved$K$variance,
-      residual = fit$fit$residual,
-      scaled = fit$fit$scaled_residual
-    )),
-    c(
-      "2.0360925614372438", "1.6050540689499431",
-      "5.0000000000011573", "8.0000000000018794",
-      "2.2071305212604966e-12", "2.0882061512060722e-05"
-    )
-  )
+  .a2_check_baseline(fit, c(2.0360925614372438, 1.6050540689499431),
+                     c(5.0000000000011582, 8.0000000000018812), c(5, 8))
   expect_identical(fit$achieved$K$M, 80L)
   expect_identical(fit$fit$mu_K, fit$achieved$K$mean)
   expect_identical(fit$fit$var_K, fit$achieved$K$variance)
@@ -128,7 +138,7 @@ test_that("adequacy and stability are separate componentwise truth controls", {
     scale_formula = "max(abs(target),1)"
   ))
   expect_identical(fit$tolerances$K_stability, list(
-    absolute = 1e-10, relative = 1e-8, scale_floor = 1
+    absolute = 1e-10, relative = 1e-8, scale_floor = 0
   ))
   expect_true(fit$verification$components$residual_adequacy$passed)
   expect_true(fit$verification$components$order_stability$passed)
@@ -298,14 +308,14 @@ test_that("typical and high-dispersion scenarios retain valid verification", {
 
 
 test_that("A1 projection is initialization-only and target identity is fixed", {
-  fit <- DPprior_a2_newton(50, 5, 3)
+  fit <- DPprior_a2_newton(50, 5, 3.5)
   initialization <- fit$compatibility$views$legacy_v2$initialization
 
   .a2_expect_valid_result(fit)
   expect_identical(fit$target$K$request$mu_K, 5)
-  expect_identical(fit$target$K$request$var_K, 3)
-  expect_identical(fit$target$K$normalized$var_K, 3)
-  expect_identical(fit$target$K$used$var_K, 3)
+  expect_identical(fit$target$K$request$var_K, 3.5)
+  expect_identical(fit$target$K$normalized$var_K, 3.5)
+  expect_identical(fit$target$K$used$var_K, 3.5)
   expect_identical(initialization$method, "A1")
   expect_identical(
     initialization$projection_policy, "nearest_for_start_only"
@@ -314,9 +324,9 @@ test_that("A1 projection is initialization-only and target identity is fixed", {
   expect_identical(initialization$target_projection$policy, "nearest")
   expect_true(initialization$target_projection$applied)
   expect_identical(
-    initialization$target_projection$original_target$var_K, 3
+    initialization$target_projection$original_target$var_K, 3.5
   )
-  expect_gt(initialization$target_projection$projected_target$var_K, 3)
+  expect_gt(initialization$target_projection$projected_target$var_K, 3.5)
 })
 
 
@@ -325,7 +335,13 @@ test_that("A1 failure uses deterministic grid without changing A2 target", {
     DPprior_a1(10, 9.5, 4, projection = "nearest"),
     class = "dpprior_a1_projection_impossible"
   )
-  fit <- DPprior_a2_newton(10, 9.5, 4)
+  fit <- DPprior_a2_newton(10, 9.5, 4, use_fallback = FALSE)
+  limited <- tryCatch(DPprior_a2_newton(10, 9.5, 4), error = identity)
+  expect_s3_class(limited, "dpprior_numerical_limit_error")
+  expect_identical(limited$reason, "profile_parameter_boundary")
+  expect_identical(limited$domain$status, "interior")
+  expect_false(fit$usable)
+  expect_false(fit$verified)
   initialization <- fit$compatibility$views$legacy_v2$initialization
 
   .a2_expect_valid_result(fit)
@@ -346,7 +362,7 @@ test_that("A1 failure uses deterministic grid without changing A2 target", {
 })
 
 
-test_that("fallback is explicit and retains exact baseline numerical identity", {
+test_that("fallback is explicit and matches the numerical baseline", {
   fit <- DPprior_a2_newton(
     50, 3, 10, max_iter = 2, use_fallback = TRUE
   )
@@ -354,16 +370,8 @@ test_that("fallback is explicit and retains exact baseline numerical identity", 
 
   .a2_expect_valid_result(fit, "converged")
   expect_identical(fit$method, "A2-MN+NM")
-  expect_identical(
-    sprintf("%.17g", c(
-      a = fit$a, b = fit$b, mean = fit$achieved$K$mean,
-      variance = fit$achieved$K$variance
-    )),
-    c(
-      "0.2934715158344367", "0.43384348527125577",
-      "2.9999999946841776", "10.000000014665607"
-    )
-  )
+  .a2_check_baseline(fit, c(0.2934715158344367, 0.43384348527125577),
+                     c(2.9999999946841789, 10.000000014665618), c(3, 10))
   expect_identical(fit$provenance$selected_method, "A2-MN+NM")
   expect_true(fit$provenance$is_fallback)
   expect_length(attempts, 2L)
@@ -439,16 +447,9 @@ test_that("nonconvergence retains a finite but unusable diagnostic candidate", {
   .a2_expect_valid_result(fit, "approximate")
   expect_false(fit$usable)
   expect_false(fit$verified)
-  expect_identical(
-    sprintf("%.17g", c(
-      a = fit$a, b = fit$b, mean = fit$achieved$K$mean,
-      variance = fit$achieved$K$variance
-    )),
-    c(
-      "1.1786481619925739", "0.91196785529358704",
-      "4.9090450247150317", "10.854546576808852"
-    )
-  )
+  .a2_check_baseline(fit, c(1.1786481619925739, 0.91196785529358704),
+                     c(4.9090450247150343, 10.854546576808865), c(5, 8),
+                     converged = FALSE)
   expect_true(fit$verification$performed)
   expect_false(fit$verification$passed)
   expect_identical(fit$computation$termination$code, "approximate")
@@ -464,7 +465,7 @@ test_that("nonconvergence retains a finite but unusable diagnostic candidate", {
 })
 
 
-test_that("boundary status is usable only with full fresh verification", {
+test_that("verified search boundaries retain restricted evidence", {
   parameters <- c(a = exp(-15), b = 1)
   target <- exact_K_moments(50, parameters[["a"]], parameters[["b"]], M = 80)
   fit <- DPprior_a2_newton(
@@ -474,8 +475,10 @@ test_that("boundary status is usable only with full fresh verification", {
   )
 
   .a2_expect_valid_result(fit, "boundary")
-  expect_true(fit$usable)
-  expect_true(fit$verified)
+  expect_false(fit$usable)
+  expect_false(fit$verified)
+  expect_true(fit$boundary_review$calculation$usable)
+  expect_true(fit$boundary_review$calculation$verified)
   expect_identical(fit$a, parameters[["a"]])
   expect_identical(fit$b, parameters[["b"]])
   expect_identical(fit$computation$termination$code, "boundary")
@@ -731,6 +734,10 @@ test_that("verification helper and S3 print consume the canonical result", {
 test_that("A2 consumers ignore forged non-authoritative legacy views", {
   producer <- DPprior_a2_newton
   forge_legacy_view <- function(fit) {
+    if (identical(fit$method, "A2-MN+profile")) {
+      expect_false("legacy_v2" %in% names(fit$compatibility$views))
+      return(fit)
+    }
     forged <- fit
     legacy <- forged$compatibility$views$legacy_v2
     legacy$source_status <- "failed"

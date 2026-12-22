@@ -1,7 +1,7 @@
 % Please edit documentation in R/14_diagnostics.R
 \name{compute_coclustering_diagnostics}
 \alias{compute_coclustering_diagnostics}
-\title{Co-Clustering Diagnostics (rho)}
+\title{Check the prior moments of the probability of sharing a component}
 \usage{
 compute_coclustering_diagnostics(
   a,
@@ -13,18 +13,24 @@ compute_coclustering_diagnostics(
 )
 }
 \arguments{
-\item{a, b}{Numeric Gamma hyperparameters.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{M}{Selected quadrature order.}
+\item{M}{Number of quadrature nodes, by default 80.}
 
-\item{M_verify}{Optional verification order.}
+\item{M_verify}{Optional second order. The default is
+\code{max(2 * M, M + 40)} when this is at most 512.}
 
-\item{abs_tol, rel_tol}{Comparison tolerances.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for the numerical checks.}
 }
 \value{
-Status-aware rho component without a qualitative category.
+A list with the prior \code{mean}, \code{var} and \code{sd} of this
+probability. An unchecked result has \code{status = "approximate"}
+and \code{usable = FALSE}. See \code{verification} for the comparisons.
 }
 \description{
-Co-Clustering Diagnostics (rho)
+Given the population weights, two independent units share a component
+with probability \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2}. Here the weights and the
+concentration are random.
 }
 \keyword{internal}

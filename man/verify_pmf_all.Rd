@@ -1,7 +1,7 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{verify_pmf_all}
 \alias{verify_pmf_all}
-\title{Run All PMF Verifications}
+\title{Check the conditional count distribution over a grid}
 \usage{
 verify_pmf_all(
   J_values = c(10, 50, 100),
@@ -10,22 +10,30 @@ verify_pmf_all(
 )
 }
 \arguments{
-\item{J_values}{Integer vector; sample sizes to test.}
+\item{J_values}{One or more integer design sizes from 1 to 500.
+The default checks 10, 50 and 100 units. A single Stirling table
+for the largest design serves all the comparisons.}
 
-\item{alpha_values}{Numeric vector; concentration parameters to test.}
+\item{alpha_values}{Finite, positive concentrations to check. The
+default checks 0.5, 1, 2 and 5.}
 
-\item{verbose}{Logical; if \code{TRUE}, print detailed results.}
+\item{verbose}{If \code{TRUE} (the default), print the results for each
+combination and the overall result.}
 }
 \value{
-Logical; \code{TRUE} if all verifications pass.
+A single logical value, invisibly. If every combination
+passes, the result is \code{TRUE}. An empty concentration vector runs
+no comparisons and also gives \code{TRUE}.
 }
 \description{
-Runs comprehensive verification tests for the conditional PMF module.
+For each combination of design size and concentration, check the
+sum of the probabilities, the probability of zero clusters, the
+first two moments and the cumulative probabilities. A failed check
+skips the remaining comparisons for that combination.
 }
 \examples{
 \dontrun{
-verify_pmf_all()
-
+DPprior:::verify_pmf_all()
 }
 }
 \keyword{internal}

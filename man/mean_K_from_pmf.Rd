@@ -1,32 +1,31 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{mean_K_from_pmf}
 \alias{mean_K_from_pmf}
-\title{Mean of K from PMF}
+\title{Conditional mean from the cluster count probabilities}
 \usage{
 mean_K_from_pmf(J, alpha, logS)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J} or a
+larger number of units.}
 }
 \value{
-Numeric; the conditional mean \eqn{E[K_J \mid \alpha]}.
+One conditional mean, \eqn{E(K_J\mid\alpha)}{E(K_J | alpha)}.
 }
 \description{
-Computes \eqn{E[K_J \mid \alpha]} by summing over the PMF.
-This is primarily for verification against the closed-form digamma formula.
+Weight each count by its conditional probability.
+The probabilities from \code{\link[=pmf_K_given_alpha]{pmf_K_given_alpha()}} correspond to counts
+\code{0:J}. The first probability is zero.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-
-# Should match mean_K_given_alpha(50, 2.0)
-mean_K_from_pmf(50, 2.0, logS)
-mean_K_given_alpha(50, 2.0)
-
+c(probabilities = DPprior:::mean_K_from_pmf(50, 2, logS),
+  finite_sum = mean_K_given_alpha(50, 2))
 }
 }
 \keyword{internal}

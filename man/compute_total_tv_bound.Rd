@@ -1,49 +1,42 @@
 % Please edit documentation in R/13_error_bounds.R
 \name{compute_total_tv_bound}
 \alias{compute_total_tv_bound}
-\title{Total TV Error Bound (Conditional)}
+\title{Bound the A1 error at a fixed concentration}
 \usage{
 compute_total_tv_bound(J, alpha, cJ = log(J))
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; concentration parameter (vectorized).}
+\item{alpha}{One or more positive finite concentration parameters.}
 
-\item{cJ}{Numeric; scaling constant (default: log(J)).}
+\item{cJ}{A finite nonnegative multiplier, by default \code{log(J)}.}
 }
 \value{
-Numeric; upper bound on total TV error (capped at 1).
+One upper bound on total variation distance per value of \code{alpha}.
 }
 \description{
-Computes the combined conditional TV bound using the triangle inequality:
-\deqn{d_{TV}(\mathcal{L}(S_J | \alpha),
-             \text{Poisson}(\alpha c_J))
-      \le B_{\text{Pois}} + B_{\text{lin}}}
+A1 approximates the conditional distribution of \eqn{S_J = K_J - 1}
+by a Poisson law with mean \eqn{\alpha c_J}{alpha c_J}.
 }
 \details{
-The result is capped at 1 since TV distance is bounded by 1.
-
-In the submitted manuscript this is Appendix D, Corollary
-\code{cor:combined-conditional} (Equations D14--D16). The total conditional
-TV error decomposes as:
-\enumerate{
-\item Poissonization error: \eqn{S_J | \alpha} vs \eqn{\text{Poisson}(\lambda_J(\alpha))}
-\item Linearization error: \eqn{\text{Poisson}(\lambda_J(\alpha))} vs \eqn{\text{Poisson}(\alpha c_J)}
-}
+First approximate \eqn{S_J} by a Poisson variable with the same
+conditional mean. Then change that mean to \eqn{\alpha c_J}{alpha c_J}.
+If \eqn{B_{\mathrm{Pois}}}{B_Pois} and \eqn{B_{\mathrm{lin}}}{B_lin} bound the two
+distances, the triangle inequality gives
+\deqn{d_{\mathrm{TV}}(\mathcal{L}(S_J \mid \alpha),
+  \mathrm{Poisson}(\alpha c_J)) \le
+  \min\{1,B_{\mathrm{Pois}}+B_{\mathrm{lin}}\}.}{d_TV(Law(S_J | alpha), Poisson(alpha * c_J)) <= min(1,B_Pois+B_lin).}
+Evaluating the bound at the prior mean of \eqn{\alpha}{alpha} still gives a
+conditional bound. Use \code{\link[=expected_tv_bound]{expected_tv_bound()}} to average over the prior.
 }
 \examples{
 \dontrun{
-# Total bound at alpha = E[alpha] under Gamma(2, 1)
-compute_total_tv_bound(J = 50, alpha = 2)
-
-# Vectorized
-compute_total_tv_bound(J = 50, alpha = c(0.5, 1, 2, 5))
-
+DPprior:::compute_total_tv_bound(J = 50, alpha = c(0.5, 1, 2, 5))
 }
 }
 \seealso{
-\code{\link{compute_poissonization_bound}}, \code{\link{compute_linearization_bound}},
-\code{\link{expected_tv_bound}}
+\code{\link[=compute_poissonization_bound]{compute_poissonization_bound()}}, \code{\link[=compute_linearization_bound]{compute_linearization_bound()}},
+\code{\link[=expected_tv_bound]{expected_tv_bound()}}
 }
 \keyword{internal}

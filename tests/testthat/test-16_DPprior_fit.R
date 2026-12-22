@@ -77,8 +77,12 @@ test_that("A1 wrapper preserves the native scientific result", {
     20L, 4, 8, method = "A1", check_diagnostics = FALSE
   )
   .fit16_expect_canonical(wrapped, "a1_proxy")
-  expect_identical(.fit16_scientific_core(wrapped),
-                   .fit16_scientific_core(direct))
+  expect_false(wrapped$usable)
+  expect_false(wrapped$verified)
+  expect_identical(wrapped$request_state$calibration, .dp_request_core(unclass(direct)))
+  expected <- .fit16_scientific_core(direct)
+  expected$usable <- expected$verified <- FALSE
+  expect_identical(.fit16_scientific_core(wrapped), expected)
   raw <- .fit16_raw(wrapped)
   expect_identical(raw[["computation", exact = TRUE]][[
     "resources", exact = TRUE
@@ -434,7 +438,7 @@ test_that("A2-MN nonconvergence is retained only on a typed condition", {
 })
 
 
-test_that("verified A2-MN boundary evidence remains publicly usable", {
+test_that("verified A2-MN boundary evidence is retained for review", {
   parameters <- c(a = exp(-15), b = 1)
   target <- exact_K_moments(
     50L, parameters[["a"]], parameters[["b"]], M = 80L
@@ -446,8 +450,10 @@ test_that("verified A2-MN boundary evidence remains publicly usable", {
   )
   backend_raw <- .fit16_raw(backend)
   expect_identical(backend_raw[["status", exact = TRUE]], "boundary")
-  expect_true(backend_raw[["usable", exact = TRUE]])
-  expect_true(backend_raw[["verified", exact = TRUE]])
+  expect_false(backend_raw$usable)
+  expect_false(backend_raw$verified)
+  expect_true(backend_raw$boundary_review$calculation$verified)
+  expect_true(backend_raw$boundary_review$calculation$usable)
   testthat::local_mocked_bindings(
     DPprior_a2_newton = function(...) backend,
     .package = "DPprior"
@@ -458,8 +464,12 @@ test_that("verified A2-MN boundary evidence remains publicly usable", {
     M = 80L, check_diagnostics = FALSE
   )
   .fit16_expect_canonical(wrapped, "a2_moment")
-  expect_identical(.fit16_scientific_core(wrapped),
-                   .fit16_scientific_core(backend))
+  expect_false(wrapped$usable)
+  expect_false(wrapped$verified)
+  expect_identical(wrapped$request_state$calibration, backend_raw$boundary_review$calculation)
+  expected <- .fit16_scientific_core(backend)
+  expected$usable <- expected$verified <- FALSE
+  expect_identical(.fit16_scientific_core(wrapped), expected)
 })
 
 
@@ -566,7 +576,24 @@ test_that("diagnostic truth mutations are rejected by the shared validator", {
 })
 
 
+test_that("small M can recover when two independent methods agree", {
+  fit <- expect_no_warning(DPprior_fit(20L, 4, 8, method = "A1", M = 20L,
+                                      check_diagnostics = TRUE))
+  .fit16_expect_canonical(fit, "a1_proxy")
+  expect_identical(.fit16_raw(fit)$diagnostics$K$status, "converged")
+})
+
+.fit16_pmf_budget <- function(env = parent.frame()) {
+  real <- .dp_integrate_gamma
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(J, a, b, what = "moments", engine = "legendre") {
+      if (what == "pmf") return(list(ok = FALSE, reason = "test PMF budget exhausted"))
+      real(J, a, b, what, engine)
+    }, .package = "DPprior", .env = env)
+}
+
 test_that("approximate diagnostics stop with the canonical fit attached", {
+  .fit16_pmf_budget()
   condition <- .fit16_condition(DPprior_fit(
     20L, 4, 8, method = "A1", M = 20L,
     check_diagnostics = TRUE
@@ -587,6 +614,7 @@ test_that("approximate diagnostics stop with the canonical fit attached", {
 
 
 test_that("diagnostic policy warning is emitted only after successful return", {
+  .fit16_pmf_budget()
   warnings <- list()
   condition <- tryCatch(
     withCallingHandlers(
@@ -895,7 +923,7 @@ test_that("S3 consumers read canonical wrapper output", {
     check_diagnostics = TRUE
   )
   printed <- capture.output(print(fit))
-  expect_true(any(grepl("dpprior.result/1", printed, fixed = TRUE)))
+  expect_true(any(grepl("dpprior.result/2", printed, fixed = TRUE)))
   summary_fit <- NULL
   capture.output(summary_fit <- summary(fit))
   expect_true(is.list(summary_fit) || is.data.frame(summary_fit))
@@ -908,4 +936,53 @@ test_that("S3 consumers read canonical wrapper output", {
 
 test_that("verify_DPprior_fit validates the canonical smoke route", {
   expect_true(verify_DPprior_fit(verbose = FALSE))
+})
+
+test_that("the same finite moments bind across storage modes without changing the request", {
+  cases <- list(list(mu_K=5, var_K=10), list(mu_K=5L, var_K=10),
+    list(mu_K=5, var_K=10L), list(mu_K=5L, var_K=10L),
+    list(mu_K=5, confidence="medium"), list(mu_K=5L, confidence="medium"))
+  ref <- DPprior_fit(50L, 5, 10)
+  for (args in cases) {
+    target <- do.call(DPprior_target_K, c(list(J = 50L), args))
+    for (fit in list(do.call(DPprior_fit, c(list(J = 50L), args)),
+                     DPprior_fit(50L, target_K = target))) {
+      expect_identical(fit$method, ref$method)
+      expect_identical(fit$status, ref$status)
+      expect_true(fit$usable && fit$verified)
+      expect_equal(fit$parameters, ref$parameters, tolerance = 1e-8)
+      expect_identical(fit$target$K$request, target$request)
+    }
+  }
+  expect_error(DPprior_fit(50, factor("5"), 10), class = "dpprior_error")
+  expect_error(DPprior_fit(51, target_K = target), class = "dpprior_target_integrity_error")
+  for (name in c("support","units","implied","pmf")) {
+    bad <- target
+    bad[[name]] <- switch(name, support = 2:51, units = "count",
+                          implied = list(mean=5,variance=10+1e-12), pmf=rep(.02,50))
+    expect_error(DPprior_fit(50, target_K = bad), class = "dpprior_error")
+  }
+  for (key in c("mean", "variance")) {
+    changed <- target
+    changed$implied[[key]] <- as.numeric(target$implied[[key]]) + 1e-12
+    expect_false(.dpprior_fit_target_equal_objective(changed,target))
+  }
+  expect_false(.dp_equal_moment_fields(list(mean = NA_real_), list(mean = NA_real_), "mean"))
+  expect_false(.dp_equal_moment_fields(list(mean = 5L), list(mean = factor("5")), "mean"))
+  expect_true(.dp_equal_moment_fields(list(mu_K=5L,var_K=10), list(mu_K=5,var_K=10L),
+                                      c("mu_K","var_K")))
+})
+
+test_that("ordinary scalar names do not become units or corrupt wrapper records", {
+  for (v in c(3.2225,16)) {
+    named <- DPprior_fit(50L, c(m=5), c(v=v))
+    plain <- DPprior_fit(50L, 5, v)
+    expect_identical(named$parameters, plain$parameters)
+    expect_identical(named$target$K, plain$target$K)
+  }
+  expect_error(DPprior_a2_newton(50,5,3.2225,a0=structure(1e5,label="start"),b0=1e5),
+               class="dpprior_type_error")
+  expect_error(DPprior_a2_newton(50,5,3.2225,tol_F=structure(1e-8,units="abs")),
+               class="dpprior_type_error")
+  expect_error(DPprior_fit(50,structure(5,units="other"),10), class="dpprior_type_error")
 })

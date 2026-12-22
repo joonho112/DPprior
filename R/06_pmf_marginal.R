@@ -59,13 +59,13 @@
 # Compute one fixed-order log mixture. This helper never substitutes another
 # distribution: malformed conditional rows, quadrature weights, or mixed mass
 # fail with a typed condition.
-.marginal_log_pmf_fixed <- function(J, a, b, logS, M) {
-  quad <- build_gamma_quadrature(a, b, M)
+.marginal_log_pmf_fixed <- function(J, a, b, logS, M,
+                                    quad = build_gamma_quadrature(a, b, M)) {
   alpha_nodes <- quad$alpha_nodes
   weights <- quad$weights_normalized
   if (length(alpha_nodes) != M || length(weights) != M ||
       any(!is.finite(alpha_nodes)) || any(alpha_nodes <= 0) ||
-      any(!is.finite(weights)) || any(weights < 0) || sum(weights) <= 0) {
+      any(!is.finite(weights)) || any(weights < 0) || abs(sum(weights) - 1) > .TOL_PMF_SUM) {
     .marginal_pmf_abort(
       "marginal PMF quadrature returned invalid nodes or weights",
       "quadrature", list(alpha_nodes = alpha_nodes, weights = weights),
@@ -75,6 +75,7 @@
   }
   log_weights <- suppressWarnings(log(weights))
 
+  conditional_max_error <- 0
   logpmf_matrix <- matrix(-Inf, nrow = M, ncol = J + 1L)
   for (m in seq_len(M)) {
     raw <- log_pmf_K_given_alpha(J, alpha_nodes[[m]], logS)
@@ -90,11 +91,12 @@
       )
     }
     conditional_log_mass <- logsumexp_vec(raw[-1L])
-    if (!is.finite(conditional_log_mass)) {
+    conditional_max_error <- max(conditional_max_error, abs(expm1(conditional_log_mass)))
+    if (!is.finite(conditional_log_mass) || conditional_max_error > .TOL_PMF_SUM) {
       .marginal_pmf_abort(
-        sprintf("conditional PMF has non-finite mass at quadrature node %d", m),
+        sprintf("conditional PMF has invalid total mass at quadrature node %d", m),
         "conditional_log_mass", conditional_log_mass,
-        "finite normalizing constant", "invalid_conditional_mass"
+        "probability sum within tolerance of one", "invalid_conditional_mass"
       )
     }
     logpmf_matrix[m, -1L] <- raw[-1L] - conditional_log_mass
@@ -114,14 +116,22 @@
   }
 
   mixed_log_mass <- logsumexp_vec(logp[-1L])
-  if (!is.finite(mixed_log_mass)) {
+  if (!is.finite(mixed_log_mass) || abs(expm1(mixed_log_mass)) > .TOL_PMF_SUM) {
     .marginal_pmf_abort(
-      "marginal PMF has non-finite total mass",
-      "log_mass", mixed_log_mass, "finite positive total mass",
+      "marginal PMF has invalid total mass",
+      "log_mass", mixed_log_mass, "probability sum within tolerance of one",
       "invalid_marginal_mass"
     )
   }
-  logp[-1L] <- logp[-1L] - mixed_log_mass
+  # The dominant probability may round to one even when its logarithm
+  # is representable. Normalize K=1 from the odds of its complement.
+  if (J > 1L && logp[2L] > -0.5) {
+    first <- -log1p(sum(exp(logp[-c(1L, 2L)] - logp[2L])))
+    logp[-1L] <- logp[-1L] - mixed_log_mass
+    logp[2L] <- first
+  } else {
+    logp[-1L] <- logp[-1L] - mixed_log_mass
+  }
   logp[[1L]] <- -Inf
   probability_sum <- sum(exp(logp[-1L]))
   if (!is.finite(probability_sum) || probability_sum <= 0) {
@@ -135,6 +145,7 @@
   list(
     logp = logp,
     log_normalization = mixed_log_mass,
+    conditional_max_error = conditional_max_error,
     probability_sum = probability_sum,
     underflow_zero_count = sum(exp(logp[-1L]) == 0),
     node_rule = .quadrature_metadata(quad)
@@ -207,10 +218,11 @@
 # of the convergence contract, rather than an assumption.
 .marginal_probability_moments <- function(probability, J) {
   k <- 0:J
-  mean <- .quadrature_weighted_sum(probability, k)
-  variance <- .quadrature_weighted_sum(
-    probability, (k - mean)^2
-  )
+  excess <- sum(probability * (k - 1))
+  deficit <- sum(probability * (J - k))
+  left <- excess <= deficit
+  mean <- if (left) 1 + excess else J - deficit
+  variance <- sum(probability * if (left) ((k - 1) - excess)^2 else ((J - k) - deficit)^2)
   list(mean = as.numeric(mean), var = as.numeric(variance))
 }
 
@@ -231,8 +243,7 @@
 
 
 .marginal_pmf_moment_audit <- function(
-    probability, direct, J, abs_tol, rel_tol) {
-  represented <- .marginal_probability_moments(probability, J)
+    represented, direct, abs_tol, rel_tol) {
   mean <- .marginal_scalar_agreement(
     represented$mean, direct$mean, abs_tol, rel_tol
   )
@@ -247,12 +258,174 @@
 }
 
 
+# Use the distribution actually returned on the linear scale. Computing
+# E[J-K] directly avoids subtracting two nearly equal numbers near J.
+.marginal_pmf_profile <- function(x, J, lower, controls) {
+  p <- exp(x$logp)
+  p <- p / sum(p)
+  m <- .marginal_probability_moments(p, J)
+  deficit <- sum((J - 0:J) * p)
+  x$limits <- .dp_check_count_limits(J, lower, x$logp[[2L]], m$mean, m$var, deficit)
+  x$log_bound <- lower
+  x$represented <- c(mean = m$mean, variance = m$var, P1 = p[[2L]])
+  x$pmf <- p
+  x$deficit_pmf <- deficit
+  if (is.null(x$value)) return(x) # Fixed order without a verification request.
+  direct <- list(mean = x$value[[1L]], var = x$value[[2L]])
+  x$audit <- .marginal_pmf_moment_audit(
+    m, direct, controls$abs_tol, controls$rel_tol
+  )
+  x$audit$P1 <- .marginal_scalar_agreement(
+    p[[2L]], x$value[[3L]], controls$abs_tol, controls$rel_tol
+  )
+  # When a valid positive mass is below the linear range, two printed
+  # zeros cannot establish agreement. Keep and check both log masses.
+  log_ok <- .dp_log_agree(x$logp[[2L]], x$log_p1,
+                          x$log_p1_error, controls$abs_tol, controls$rel_tol)
+  x$audit$passed <- x$audit$passed && x$audit$P1$passed && log_ok
+  x
+}
+
+
+.marginal_gl_pmf <- function(J, a, b, logS, M, controls, lower) {
+  # A failed GL construction can be retried by a different integrator.
+  # Malformed probabilities or weights are integrity errors and propagate.
+  quad <- tryCatch(build_gamma_quadrature(a, b, M),
+                   dpprior_numerical_domain_error = identity)
+  if (inherits(quad, "error")) {
+    return(list(ok = FALSE, reason = "quadrature_unavailable",
+                detail = conditionMessage(quad), M = M))
+  }
+  x <- .marginal_log_pmf_fixed(J, a, b, logS, M, quad)
+  x$ok <- TRUE
+  x$engine <- "gauss-laguerre-log-mixture"
+  x$reason <- "ok"
+  x$M <- M
+  if (!is.null(controls$M_verify)) {
+    direct <- .dp_gl_check(J, a, b, M, quad)
+    x$value <- direct$value
+    x$reason <- direct$reason
+    x$log_p1 <- direct$log_p1
+    x$log_p1_error <- 0
+    x$log_error <- numeric(J)
+    x$stress <- direct$stress
+    x$deficit <- direct$deficit
+    x$error <- numeric(3L)
+    x$tv_error <- 0
+  }
+  .marginal_pmf_profile(x, J, lower, controls)
+}
+
+
+.marginal_reference_pmf <- function(J, a, b, engine, controls, lower) {
+  x <- .dp_integrate_gamma(J, a, b, what = "pmf", engine = engine)
+  if (is.list(x) && identical(x[["ok"]], FALSE)) {
+    return(list(ok = FALSE, engine = engine, reason = "independent_reference_unavailable",
+                detail = x$reason))
+  }
+  # Use the same decomposition and resource checks as the direct moments.
+  # Require exact field names. A partially matched error is not evidence.
+  fields <- c("pmf", "log_pmf", "tv_error", "tv_grid_error",
+              "tv_normalization_error", "tv_rounding_error")
+  finite <- function(z, n = 1L) is.numeric(z) && length(z) == n && all(is.finite(z))
+  if (!.dp_count_reference_ok(x, engine, J, a, b) || !all(fields %in% names(x)) ||
+      !finite(x$pmf, J + 1L) || x$pmf[[1L]] != 0 || any(x$pmf < 0) ||
+      abs(sum(x$pmf) - 1) > .TOL_PMF_SUM ||
+      !is.numeric(x$log_pmf) || length(x$log_pmf) != J + 1L ||
+      !identical(x$log_pmf[[1L]], -Inf) ||
+      !finite(x$log_pmf[-1L], J) || !all(exp(x$log_pmf) == x$pmf) ||
+      !finite(x$tv_grid_error) || x$tv_grid_error < 0 ||
+      !finite(x$tv_normalization_error) ||
+      x$tv_normalization_error != abs(x$normalization - 1) ||
+      !finite(x$tv_rounding_error) || x$tv_rounding_error < 64 * .Machine$double.eps * J ||
+      !finite(x$tv_error) ||
+      x$tv_error < x$tv_grid_error + (x$omitted_mass + x$tail_correction_error) +
+        x$tv_normalization_error + x$tv_rounding_error) {
+    return(list(ok = FALSE, engine = engine, reason = "invalid_integration_evidence"))
+  }
+  x$node_rule <- x[c("engine", "nodes", "panels", "range")]
+  x$raw_moment_tail_bounds <- c(first = J, second = J^2) * x$omitted_mass
+  x$logp <- x$log_pmf
+  x$log_pmf <- NULL
+  x$log_normalization <- log(x$normalization)
+  x$probability_sum <- sum(x$pmf)
+  x$underflow_zero_count <- sum(x$pmf[-1L] == 0)
+  x$reason <- .dp_check_count_limits(J, lower, x$log_p1, x$value[[1L]],
+                                      x$value[[2L]], x$deficit)
+  .marginal_pmf_profile(x, J, lower, controls)
+}
+
+
+# Every comparison checks order stability of BOTH representations. For
+# comparisons to a separately integrated PMF, add error estimates and
+# enforce the absolute first-mass and total-variation limits as well.
+.marginal_compare_pmf <- function(x, y, controls, independent = FALSE) {
+  if (!x$ok || !y$ok) {
+    return(list(passed = FALSE, reason = if (!x$ok) x$reason else y$reason))
+  }
+  at <- controls$abs_tol
+  rt <- controls$rel_tol
+  delta <- x$pmf - y$pmf
+  l1 <- sum(abs(delta))
+  tv_error <- x$tv_error + y$tv_error
+  l1_ok <- .dp_verify_numeric(l1, 0, 2 * tv_error, at + rt, 0)
+  u <- x$error + y$error
+  direct_ok <- .dp_verify_numeric(x$value, y$value, u, at, rt)
+  represented_ok <- .dp_verify_numeric(x$represented, y$represented, u, at, rt)
+  first_ok <- .dp_verify_numeric(x$pmf[[2L]], y$pmf[[2L]], u[[3L]], 1e-8, 0)
+  if (x$pmf[[2L]] == 0 || y$pmf[[2L]] == 0) {
+    first_ok <- first_ok && x$pmf[[2L]] == 0 && y$pmf[[2L]] == 0 &&
+      .dp_verify_numeric(x$logp[[2L]], y$logp[[2L]], 0, at, rt)
+  }
+  log_u <- x$log_error + y$log_error
+  logs_ok <- .dp_log_agree(x$logp[-1L], y$logp[-1L], log_u, at, rt) &&
+    .dp_first_log_close(x$logp[[2L]], y$logp[[2L]])
+  variance_ok <- .dp_small_variance_ok(x$value[[2L]], y$value[[2L]]) &&
+    .dp_small_variance_ok(x$represented[[2L]], y$represented[[2L]])
+  tv_ok <- .dp_verify_numeric(l1 / 2, 0, tv_error, 1e-6, 0)
+  cdf_error <- max(abs(cumsum(delta)))
+  same_order_ok <- isTRUE(x$audit$passed) && isTRUE(y$audit$passed)
+  limits <- c(x$limits, y$limits, x$reason, y$reason)
+  reason <- if (!same_order_ok) {
+    if (l1_ok) "pmf_moment_disagreement" else "higher_order_and_pmf_moment_disagreement"
+  } else if (any(limits != "ok")) {
+    limits[limits != "ok"][[1L]]
+  } else if (!l1_ok || !direct_ok || !represented_ok) {
+    "higher_order_disagreement"
+  } else if (!logs_ok || !variance_ok) {
+    "log_mass_or_variance_disagreement"
+  } else if (independent && (!first_ok || !tv_ok ||
+                             !.dp_verify_numeric(cdf_error, 0, tv_error, 1e-6, 0))) {
+    "independent_pmf_disagreement"
+  } else "ok"
+  list(passed = reason == "ok", reason = reason,
+       direct_passed = direct_ok, represented_passed = represented_ok,
+       log_mass_passed = logs_ok, small_variance_passed = variance_ok,
+       max_log_difference = max(abs(x$logp[-1L] - y$logp[-1L])),
+       max_log_uncertainty = max(log_u),
+       l1_difference = l1, max_difference = max(abs(delta)), tolerance = at + rt,
+       l1_passed = l1_ok, tv = l1 / 2, tv_error = tv_error, tv_passed = tv_ok,
+       max_cdf_difference = cdf_error, P1_difference = abs(delta[[2L]]),
+       P1_passed = first_ok, uncertainty = u,
+       moment_consistency = list(passed = same_order_ok, selected = x$audit,
+                                 verification = y$audit))
+}
+
+
+# Do not duplicate entire distributions for each attempt in public metadata.
+.marginal_pmf_evidence <- function(x) {
+  if (!is.null(x$logp)) x$log_p1_pmf <- x$logp[[2L]]
+  x$logp <- x$pmf <- NULL
+  x
+}
+
+
 # Add a selected-versus-verification audit for an integer-valued functional.
 # The selected value remains the return value. A disagreement can only
 # downgrade provenance; it never causes verification-order substitution.
 .marginal_record_discrete_verification <- function(
     metadata, component, selected, verification,
-    probabilities = NULL) {
+    probabilities = NULL, reference = NULL) {
   performed <- !is.null(verification)
   selected_values <- unname(as.integer(selected))
   verification_values <- if (performed) {
@@ -266,6 +439,24 @@
     NA
   }
 
+  # An integer decision is not robust when the independent CDF error
+  # interval overlaps the requested probability. Endpoints are exact.
+  resolved <- NA
+  if (!is.null(reference)) {
+    p <- reference$pmf
+    u <- reference$error
+    if (is.null(probabilities)) {
+      k <- selected_values + 1L
+      resolved <- p[[k]] - max(p[-k]) > 2 * u
+    } else {
+      cdf <- .marginal_cdf_from_pmf(p)
+      k <- selected_values
+      resolved <- all(probabilities %in% c(0, 1) |
+                        ((k == 1L | cdf[k] + u < probabilities) &
+                         (k == length(p) - 1L | cdf[k + 1L] - u >= probabilities)))
+    }
+    passed <- isTRUE(passed) && resolved
+  }
   if (is.null(metadata$discrete_verification)) {
     metadata$discrete_verification <- list()
   }
@@ -278,7 +469,8 @@
       unname(probabilities)
     },
     selected = selected_values,
-    verification = verification_values
+    verification = verification_values,
+    reference_resolved = resolved
   )
 
   if (identical(passed, FALSE)) {
@@ -286,6 +478,7 @@
       metadata$reason <- paste0("discrete_", component, "_disagreement")
     }
     metadata$status <- "approximate"
+    metadata$verification$passed <- FALSE
   }
   metadata
 }
@@ -297,13 +490,15 @@
     function(record) identical(record$passed, FALSE),
     metadata$discrete_verification
   ))
-  if (isTRUE(strict) && length(failed)) {
-    .dpprior_abort_invalid(
+  if (length(failed) && startsWith(metadata$reason, "discrete_")) {
+    notify <- if (isTRUE(strict)) .dpprior_abort_invalid else .dpprior_warn
+    notify(
       sprintf(
-        "%s changed at the verification quadrature order (%s)",
+        "%s is not stable under independent verification (%s)",
         context, paste(failed, collapse = ", ")
       ),
-      "dpprior_marginal_convergence_error", "M_verify",
+      if (isTRUE(strict)) "dpprior_marginal_convergence_error" else
+        c("dpprior_marginal_convergence_warning", "dpprior_marginal_warning"), "M_verify",
       metadata$verification$M_verification,
       "stable selected and verification discrete summaries",
       paste0("discrete_", paste(failed, collapse = "_"), "_disagreement")
@@ -312,55 +507,50 @@
   invisible(metadata)
 }
 
-#' Log Marginal PMF of K_J under Gamma Hyperprior
+#' Log probabilities of the cluster count under a Gamma prior
 #'
-#' Computes \eqn{\log P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J}
-#' using log-space mixing for numerical stability.
+#' Combine conditional count distributions on the log scale to preserve
+#' small tail probabilities. See [pmf_K_marginal()] for probabilities on
+#' the original scale.
 #'
-#' @param J Integer; sample size (must be >= 1).
-#' @param a Numeric; shape parameter of Gamma prior (must be > 0).
-#' @param b Numeric; rate parameter of Gamma prior (must be > 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix from
-#'   \code{\link{compute_log_stirling}}.
-#' @param M Integer; number of quadrature nodes (default: \code{.QUAD_NODES_DEFAULT}).
-#' @param M_verify Optional independent quadrature order satisfying the
-#'   package verification rule (at least \code{max(2*M, M+40)}, within the
-#'   supported ceiling). When supplied, the selected PMF is compared with a
-#'   fresh higher-order PMF.
-#' @param abs_tol,rel_tol Non-negative absolute and relative tolerances for the
-#'   selected-versus-verification L1 discrepancy and the PMF-versus-direct-
-#'   moment checks at both quadrature orders.
-#' @param strict Logical; require successful higher-order verification when
-#'   \code{TRUE}; otherwise return the selected PMF with explicit approximation
-#'   metadata.
-#'
-#' @return Numeric vector of length \eqn{J+1} containing log-probabilities
-#'   for \eqn{k = 0, 1, \ldots, J}. Entry \code{[1]} corresponds to \eqn{k=0}
-#'   and is always \code{-Inf}.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for comparing distributions and moments.
+#' @param strict If `TRUE`, require a second order and successful verification.
 #'
 #' @details
-#' This routine normalizes \eqn{P(K_J = \cdot \mid \alpha_m)} at each quadrature
-#' node before mixing, and then mixes in log-space via \code{logsumexp_vec}:
-#' \deqn{\log p_k \approx \log\sum_m \exp\{\log w_m + \log p_{k\mid m}\}.}
+#' At each node \eqn{m}, first normalize the conditional probabilities
+#' \eqn{p_{k\mid m}}{p_(k|m)}. For quadrature weights \eqn{w_m}, sum on the log scale,
+#' \deqn{\log p_k \approx \log\sum_m
+#'   \exp\{\log w_m+\log p_{k\mid m}\}.}{log p_k is approximately log(sum over m of exp(log w_m + log p_(k|m))).}
+#' Verification compares the full distributions, the probability of
+#' one cluster and the moments computed directly and from the probabilities.
+#' It also checks both orders against an integral over log concentration.
+#' A replacement integral requires a separate check.
 #'
-#' The log-space computation is essential for numerical stability when:
-#' \itemize{
-#'   \item J is large (tail probabilities become very small)
-#'   \item Alpha values span a wide range (extreme quadrature nodes)
-#'   \item Parameters lead to concentrated distributions
-#' }
-#'
-#' A verified result must pass both the selected-versus-verification PMF L1
-#' budget and an independent cross-representation audit: at each order, the
-#' mean and variance represented by the PMF must agree with the direct
-#' marginal-moment quadrature. Thus two mutually agreeing but scientifically
-#' incorrect PMFs cannot be classified as converged.
-#'
+#' @return A numeric vector of length `J + 1`. Entry `k + 1` holds the
+#'   log probability of `k` clusters. The first entry is `-Inf`.
+#'   The `"marginal_metadata"` attribute records the method and checks,
+#'   including the original comparisons if a replacement was used.
 #' @keywords internal
 log_pmf_K_marginal <- function(
     J, a, b, logS, M = .QUAD_NODES_DEFAULT,
     M_verify = NULL, abs_tol = 1e-10, rel_tol = 1e-8,
     strict = FALSE) {
+  .dp_log_pmf_impl(J, a, b, logS, M, M_verify, abs_tol, rel_tol, strict)
+}
+
+# During validation of an unsuccessful historical attempt, recompute the
+# original two orders without replacing them with a now-available integral.
+# Public calculations always request the independent computation.
+.dp_log_pmf_impl <- function(J, a, b, logS, M, M_verify, abs_tol, rel_tol,
+                             strict, replay_unavailable = FALSE) {
   # Input validation
   assert_valid_J(J)
   a <- .dpprior_validate_scalar(
@@ -376,80 +566,92 @@ log_pmf_K_marginal <- function(
   controls <- .marginal_verification_controls(
     M, M_verify, abs_tol, rel_tol, strict
   )
-  selected <- .marginal_log_pmf_fixed(J, a, b, logS, controls$M)
-
-  selected_probability <- NULL
-  selected_moment_audit <- NULL
+  orders <- .dp_verify_orders(controls$M, controls$M_verify)
+  lower <- .dp_log_first_bound(J, a, b)
+  selected <- .marginal_gl_pmf(J, a, b, logS, controls$M, controls, lower)
   verification <- NULL
-  verification_probability <- NULL
-  verification_moment_audit <- NULL
-  l1_difference <- NA_real_
-  max_difference <- NA_real_
-  tolerance <- NA_real_
-  l1_passed <- NA
-  verification_passed <- NA
-  reason <- "fixed_order_unverified"
-  if (!is.null(controls$M_verify)) {
-    selected_probability <- exp(selected$logp)
-    selected_direct_moments <- .marginal_moments_fixed(
-      J, a, b, controls$M
+  reference <- NULL
+  performed <- orders$requested
+  orders$attempted <- orders$used
+  passed <- NA
+  reason <- if (!selected$ok) {
+    selected$reason
+  } else if (!orders$available) {
+    orders$reason
+  } else if (selected$limits != "ok") {
+    selected$limits
+  } else orders$reason
+  comparison <- list(l1_difference = NA_real_, max_difference = NA_real_,
+                     tolerance = NA_real_, l1_passed = NA,
+                     moment_consistency = list(passed = NA, selected = NULL,
+                                               verification = NULL))
+  attempts <- NULL
+  if (performed) {
+    verification <- .marginal_gl_pmf(J, a, b, logS, controls$M_verify, controls, lower)
+    if (identical(verification$reason, "quadrature_unavailable")) {
+      orders$used <- NA_integer_
+      orders$reason <- "quadrature_unavailable"
+    }
+    comparison <- .marginal_compare_pmf(selected, verification, controls)
+    # Switching algorithms must not conceal a corrupted Stirling table.
+    row <- J + 1L
+    table_ok <- identical(as.numeric(logS[row, 2:row]),
+                          as.numeric(compute_log_stirling(J)[row, 2:row]))
+    reference <- if (replay_unavailable) {
+      list(ok = FALSE, engine = "legendre", reason = "independent_reference_unavailable")
+    } else .marginal_reference_pmf(J, a, b, "legendre", controls, lower)
+    first <- .marginal_compare_pmf(selected, reference, controls, TRUE)
+    second <- .marginal_compare_pmf(verification, reference, controls, TRUE)
+    attempts <- list(
+      gauss_laguerre = list(selected = .marginal_pmf_evidence(selected),
+                            verification = .marginal_pmf_evidence(verification),
+                            table_passed = table_ok, comparison = comparison),
+      legendre = .marginal_pmf_evidence(reference),
+      selected_vs_legendre = first, verification_vs_legendre = second
     )
-    selected_moment_audit <- .marginal_pmf_moment_audit(
-      selected_probability, selected_direct_moments, J,
-      controls$abs_tol, controls$rel_tol
-    )
-    verification <- .marginal_log_pmf_fixed(
-      J, a, b, logS, controls$M_verify
-    )
-    verification_probability <- exp(verification$logp)
-    verification_direct_moments <- .marginal_moments_fixed(
-      J, a, b, controls$M_verify
-    )
-    verification_moment_audit <- .marginal_pmf_moment_audit(
-      verification_probability, verification_direct_moments, J,
-      controls$abs_tol, controls$rel_tol
-    )
-    l1_difference <- sum(abs(selected_probability - verification_probability))
-    max_difference <- max(abs(
-      selected_probability - verification_probability
-    ))
-    tolerance <- controls$abs_tol + controls$rel_tol
-    l1_passed <- is.finite(l1_difference) &&
-      is.finite(max_difference) && l1_difference <= tolerance
-    moment_audits_passed <- isTRUE(selected_moment_audit$passed) &&
-      isTRUE(verification_moment_audit$passed)
-    verification_passed <- isTRUE(l1_passed) && moment_audits_passed
-    reason <- if (verification_passed) {
-      "higher_order_agreement"
-    } else if (!isTRUE(l1_passed) && !moment_audits_passed) {
-      "higher_order_and_pmf_moment_disagreement"
-    } else if (!isTRUE(l1_passed)) {
-      "higher_order_disagreement"
-    } else {
-      "pmf_moment_disagreement"
+    passed <- table_ok && comparison$passed && first$passed && second$passed
+    reason <- if (!table_ok) "stirling_table_mismatch" else if (!comparison$passed) {
+      comparison$reason
+    } else if (!reference$ok) reference$reason else if (!passed) {
+      "independent_pmf_disagreement"
+    } else "higher_order_agreement"
+
+    attempts$original_reason <- reason
+    # If a PMF disagrees with the direct calculation at its own nodes,
+    # preserve the failure. A different integrator may repair quadrature
+    # bias or unavailable nodes, but may not mask malformed input.
+    coherent <- function(x) !x$ok || isTRUE(x$audit$passed)
+    if (!passed && table_ok && coherent(selected) && coherent(verification) &&
+        isTRUE(reference$ok)) {
+      alternative <- .marginal_reference_pmf(J, a, b, "chebyshev", controls, lower)
+      fallback <- .marginal_compare_pmf(reference, alternative, controls, TRUE)
+      attempts$chebyshev <- .marginal_pmf_evidence(alternative)
+      attempts$fallback <- fallback
+      if (fallback$passed) {
+        selected <- reference
+        verification <- alternative
+        reference <- alternative
+        comparison <- fallback
+        passed <- TRUE
+        reason <- "alternative_independently_verified"
+      }
     }
   }
-
-  status <- if (isTRUE(verification_passed)) "converged" else "approximate"
-  if (controls$strict && !isTRUE(verification_passed)) {
+  if (!selected$ok || (controls$strict && !isTRUE(passed))) {
     .dpprior_abort_invalid(
-      sprintf(
-        paste(
-          "marginal PMF did not meet the higher-order distribution contract",
-          "(L1 difference %.3g; tolerance %.3g; PMF/direct moments passed: %s)"
-        ),
-        l1_difference, tolerance,
-        isTRUE(selected_moment_audit$passed) &&
-          isTRUE(verification_moment_audit$passed)
-      ),
+      sprintf("marginal PMF could not establish distribution accuracy (%s)", reason),
       "dpprior_marginal_convergence_error", "M_verify",
-      controls$M_verify, "selected and higher-order PMF agreement", reason
+      attempts, "independent distribution and moment agreement", reason
     )
   }
-
+  status <- if (isTRUE(passed)) "converged" else "approximate"
+  comparison$reason <- NULL
+  comparison$passed <- NULL
   metadata <- list(
-    schema_version = 1L,
-    engine = "gauss-laguerre-log-mixture",
+    schema_version = 2L,
+    engine = if (identical(selected$engine, "legendre")) "log-gamma-legendre" else
+      selected$engine,
+    orders = orders,
     status = status,
     reason = reason,
     support = c(lower = 1L, upper = J),
@@ -457,53 +659,34 @@ log_pmf_K_marginal <- function(
     normalization = list(
       log_constant = selected$log_normalization,
       probability_sum = selected$probability_sum,
-      underflow_zero_count = selected$underflow_zero_count
+      underflow_zero_count = selected$underflow_zero_count,
+      conditional_max_error = selected$conditional_max_error,
+      log_p1 = selected$logp[[2L]], log_bound = lower, limits = selected$limits
     ),
     truncation = list(
-      truncated = FALSE,
-      requested_mass = 1,
-      achieved_mass = 1,
-      omitted_mass = 0
+      truncated = FALSE, requested_mass = 1, achieved_mass = 1, omitted_mass = 0
     ),
-    verification = list(
-      performed = !is.null(controls$M_verify),
-      passed = verification_passed,
+    verification = c(list(
+      performed = performed, passed = passed,
       M_selected = controls$M,
       M_verification_required = controls$M_verification_required,
       verification_available = controls$verification_available,
-      M_verification = if (is.null(controls$M_verify)) {
-        NA_integer_
-      } else {
-        controls$M_verify
-      },
-      l1_difference = l1_difference,
-      max_difference = max_difference,
-      tolerance = tolerance,
-      l1_passed = l1_passed,
-      moment_consistency = list(
-        passed = if (is.null(verification_moment_audit)) {
-          NA
-        } else {
-          isTRUE(selected_moment_audit$passed) &&
-            isTRUE(verification_moment_audit$passed)
-        },
-        selected = selected_moment_audit,
-        verification = verification_moment_audit
-      ),
+      M_verification = orders$used,
       absolute_tolerance = controls$abs_tol,
-      relative_tolerance = controls$rel_tol
-    ),
+      relative_tolerance = controls$rel_tol,
+      attempts = attempts
+    ), comparison),
     selected = selected$node_rule,
-    verification_rule = if (is.null(verification)) {
-      NULL
-    } else {
-      verification$node_rule
-    }
+    verification_rule = verification$node_rule
   )
   logp <- selected$logp
   attr(logp, "marginal_metadata") <- metadata
-  if (!is.null(verification)) {
+  if (!is.null(verification$logp)) {
     attr(logp, ".marginal_verification_logp") <- verification$logp
+  }
+  if (isTRUE(passed)) {
+    attr(logp, ".marginal_reference") <- list(pmf = reference$pmf,
+                                              error = reference$tv_error)
   }
   logp
 }
@@ -513,87 +696,62 @@ log_pmf_K_marginal <- function(
 # Core Exported Functions
 # =============================================================================
 
-#' Marginal PMF of K_J under Gamma Hyperprior
+#' Prior probabilities for the number of occupied clusters
 #'
-#' Computes \eqn{P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J} when
-#' \eqn{\alpha \sim \mathrm{Gamma}(a, b)} (shape-rate parameterization).
+#' Find the probability of each possible cluster count among `J` units,
+#' averaging over a Gamma prior for the concentration parameter.
+#' Use [pmf_K_given_alpha()] to hold the concentration fixed instead.
 #'
-#' @param J Integer; sample size (positive integer >= 1).
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix from
-#'   \code{\link{compute_log_stirling}}.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent quadrature order satisfying the
-#'   package verification rule (at least \code{max(2*M, M+40)}, within the
-#'   supported ceiling).
-#' @param abs_tol,rel_tol Non-negative absolute and relative tolerances for the
-#'   selected-versus-verification L1 discrepancy and PMF/direct-moment audits.
-#' @param strict Logical; require successful higher-order verification when
-#'   \code{TRUE}; otherwise return the selected PMF with explicit approximation
-#'   metadata.
-#'
-#' @return Numeric vector of length \eqn{J+1} containing
-#'   \eqn{P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J}.
-#'   Entry \code{[1]} corresponds to \eqn{k=0} and always equals 0.
-#'   The vector sums to 1 and carries a \code{"marginal_metadata"} attribute
-#'   describing support, normalization, quadrature, verification status, and
-#'   the absence of support truncation.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param logS Log Stirling numbers from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' Uses Gauss-Laguerre quadrature to numerically evaluate:
-#' \deqn{P(K_J = k \mid a, b) = \int_0^\infty P(K_J = k \mid \alpha) \cdot g_{a,b}(\alpha) d\alpha}
-#' \deqn{\approx \sum_{m=1}^M \tilde{w}_m \cdot P(K_J = k \mid \alpha_m)}
+#' Let \eqn{g_{a,b}}{g_(a,b)} be the Gamma density. The probability of \eqn{k}
+#' occupied clusters is
+#' \deqn{\Pr(K_J=k) = \int_0^\infty \Pr(K_J=k \mid \alpha)
+#'        g_{a,b}(\alpha)\,d\alpha.}{Pr(K_J=k) = integral(0,Inf) Pr(K_J=k | alpha) * g_(a,b)(alpha) d alpha.}
+#' The integrand uses the count distribution in Antoniak (1974, p. 1161).
+#' The numerical calculation combines conditional probabilities on the
+#' log scale using the nodes and weights of [build_gamma_quadrature()].
 #'
-#' where \eqn{P(K_J = k \mid \alpha)} is the Antoniak distribution from Module 04
-#' and \eqn{(\alpha_m, \tilde{w}_m)} are the transformed quadrature nodes and
-#' normalized weights from Module 02.
+#' Supplying `M_verify` requests checks on the distribution as well as
+#' its moments. The checks compare the two orders, including the sum of
+#' absolute probability differences, and use a separate integral over
+#' log concentration. A replacement integral must pass an independent
+#' check. See [exact_K_moments()] for the limits on these calculations.
 #'
-#' \strong{Implementation:} All mixing is performed in log-space for numerical
-#' stability. This is critical for large J or extreme parameter values.
-#' A \code{"converged"} result additionally requires higher-order PMF L1
-#' agreement and PMF-versus-direct-moment agreement at both quadrature orders.
-#'
-#' \strong{Key properties:}
-#' \itemize{
-#'   \item \eqn{P(K_J = 0) = 0} always (at least one cluster exists)
-#'   \item The PMF sums to 1
-#'   \item Moments from the PMF match \code{exact_K_moments()} within numerical tolerance
-#'   \item Mode is typically near \eqn{E[K_J]} but may differ
-#' }
+#' @return A numeric vector of length `J + 1` whose entries sum to one.
+#'   Entry `k + 1` gives the probability of `k` clusters. The first
+#'   entry is zero. All counts from 1 through `J` are included.
+#'   The `"marginal_metadata"` attribute reports the integration method,
+#'   normalization and checks. Look for `status = "converged"`.
+#'   Without successful verification, a returned result is marked
+#'   `"approximate"`. An unsuccessful check can also give a warning.
 #'
 #' @examples
-#' # Pre-compute Stirling numbers
 #' logS <- compute_log_stirling(50)
-#'
-#' # Compute marginal PMF for J=50, Gamma(1.5, 0.5) prior
-#' pmf <- pmf_K_marginal(50, 1.5, 0.5, logS)
-#'
-#' # Verify normalization
-#' sum(pmf)
-#'
-#' # Most likely number of clusters
-#' which.max(pmf) - 1
-#'
-#' # Compare mean with exact_K_moments
-#' k_vals <- 0:50
-#' mean_pmf <- sum(k_vals * pmf)
-#' exact <- exact_K_moments(50, 1.5, 0.5)
-#' abs(mean_pmf - exact$mean)
-#'
-#' @seealso \code{\link{log_pmf_K_marginal}} for log-scale computation,
-#'   \code{\link{pmf_K_given_alpha}} for conditional PMF,
-#'   \code{\link{exact_K_moments}} for marginal moments,
-#'   \code{\link{cdf_K_marginal}}, \code{\link{quantile_K_marginal}},
-#'   \code{\link{mode_K_marginal}}, \code{\link{summary_K_marginal}}
+#' p <- pmf_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+#' attr(p, "marginal_metadata")[c("status", "engine")]
+#' # Compare the mean computed from the probabilities with direct integration.
+#' m <- exact_K_moments(50, 1.5, 0.5, M_verify = 160, strict = TRUE)
+#' c(from_pmf = sum((0:50) * p), direct = m$mean)
 #'
 #' @references
-#' Antoniak, C. E. (1974). Mixtures of Dirichlet Processes with Applications
-#' to Bayesian Nonparametric Problems. \emph{The Annals of Statistics},
-#' 2(6), 1152-1174.
+#' Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+#' to Bayesian nonparametric problems. \emph{The Annals of Statistics},
+#' 2(6), 1152--1174. \doi{10.1214/aos/1176342871}
 #'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 pmf_K_marginal <- function(
     J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -603,13 +761,26 @@ pmf_K_marginal <- function(
   logp <- log_pmf_K_marginal(
     J, a, b, logS, M, M_verify, abs_tol, rel_tol, strict
   )
+  .dp_pmf_from_log(logp, J, M)
+}
+
+.dp_pmf_from_log <- function(logp, J, M) {
   metadata <- attr(logp, "marginal_metadata", exact = TRUE)
   verification_logp <- attr(
     logp, ".marginal_verification_logp", exact = TRUE
   )
 
-  # Convert to linear scale
-  pmf <- exp(logp)
+  if (!isTRUE(metadata$verification$passed) &&
+      !identical(metadata$reason, "fixed_order_unverified")) {
+    .dpprior_warn(
+      sprintf("marginal PMF is unverified (%s)", metadata$reason),
+      c("dpprior_marginal_convergence_warning", "dpprior_marginal_warning"), "M", M,
+      "verified probabilities before inference", metadata$reason
+    )
+  }
+  # Convert to linear scale without leaking the private log vectors.
+  pmf <- exp(as.numeric(logp))
+  attr(pmf, ".marginal_reference") <- attr(logp, ".marginal_reference", exact = TRUE)
 
   # Enforce P(K=0) = 0 exactly. Any invalid mixed mass is a typed failure;
   # normalization is never replaced by a synthetic distribution.
@@ -658,47 +829,36 @@ pmf_K_marginal <- function(
 }
 
 
-#' CDF of Marginal K Distribution
+#' Cumulative probabilities for the cluster count under a Gamma prior
 #'
-#' Computes the cumulative distribution function \eqn{P(K_J \leq k \mid a, b)}
-#' for \eqn{k = 0, 1, \ldots, J}.
+#' Find the prior probability that `J` units occupy at most \eqn{k}
+#' clusters for each \eqn{k} from 0 through `J`.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent order satisfying the package
-#'   verification rule (at least \code{max(2*M, M+40)}).
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful higher-order verification.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param logS Log Stirling numbers from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
-#' @return Numeric vector of length \eqn{J+1} containing
-#'   \eqn{P(K_J \leq k \mid a, b)} for \eqn{k = 0, 1, \ldots, J}.
-#'   The vector carries the PMF's \code{"marginal_metadata"} attribute.
-#'
-#' @details
-#' The CDF satisfies:
-#' \itemize{
-#'   \item \eqn{F(0) = 0} (since \eqn{P(K_J = 0) = 0})
-#'   \item \eqn{F(J) = 1}
-#'   \item \eqn{F(k)} is non-decreasing in \eqn{k}
-#' }
+#' @return A nondecreasing numeric vector of length `J + 1`, starting
+#'   at zero and ending at one. Entry `k + 1` gives
+#'   \eqn{\Pr(K_J \leq k)}{Pr(K_J <= k)}. The `"marginal_metadata"` attribute records
+#'   the checks described in [pmf_K_marginal()].
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
-#' cdf <- cdf_K_marginal(50, 1.5, 0.5, logS)
+#' F_K <- cdf_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+#' # Probability of at most 10 clusters, then of 4 through 10 clusters.
+#' c(at_most_10 = F_K[11], four_to_ten = F_K[11] - F_K[4])
 #'
-#' # Verify CDF ends at 1
-#' cdf[51]
-#'
-#' # P(K <= 10)
-#' cdf[11]
-#'
-#' @seealso \code{\link{pmf_K_marginal}}, \code{\link{quantile_K_marginal}}
-#'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 cdf_K_marginal <- function(
     J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -712,6 +872,7 @@ cdf_K_marginal <- function(
     pmf, ".marginal_verification_pmf", exact = TRUE
   )
   cdf <- .marginal_cdf_from_pmf(pmf)
+  attr(cdf, ".marginal_reference") <- attr(pmf, ".marginal_reference", exact = TRUE)
   attr(cdf, "marginal_metadata") <- metadata
   if (!is.null(verification_pmf)) {
     attr(cdf, ".marginal_verification_cdf") <-
@@ -721,56 +882,46 @@ cdf_K_marginal <- function(
 }
 
 
-#' Quantile of Marginal K Distribution
+#' Quantiles of the cluster count under a Gamma prior
 #'
-#' Computes the \eqn{p}-th quantile of the marginal distribution of \eqn{K_J}.
+#' Find the smallest cluster count whose cumulative prior probability
+#' reaches `p`. At the endpoints the function returns 1 for `p = 0` and
+#' `J` for `p = 1`.
 #'
-#' @param p Numeric; probability level(s) in \eqn{[0, 1]}. Can be scalar or vector.
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent order satisfying the package
-#'   verification rule (at least \code{max(2*M, M+40)}).
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful higher-order verification.
-#'
-#' @return Integer vector of quantiles (same length as \code{p}).
-#'   Each element is the smallest \eqn{k} such that \eqn{P(K_J \leq k) \geq p}.
-#'   The vector carries the CDF's \code{"marginal_metadata"} attribute so an
-#'   approximate, unverified, or discrepant quadrature result is not silent.
+#' @param p One or more probabilities between zero and one, inclusive.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param logS Log Stirling numbers from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' This is the standard quantile definition for discrete distributions:
-#' \eqn{Q(p) = \min\{k : F(k) \geq p\}}.
-#' The lower endpoint follows the mathematical support: \eqn{Q(0)=1}, while
-#' \eqn{Q(1)=J}. The structural \eqn{k=0} vector entry is never returned.
+#' A small error in a probability can change an integer quantile. With
+#' `M_verify`, the two quantiles must agree and the independent integration
+#' check must distinguish the requested probability from a jump that
+#' could change the answer. For an unresolved quantile the result is
+#' marked `"approximate"`, or an error is raised if `strict = TRUE`.
 #'
-#' The function is vectorized over \code{p}, allowing efficient computation
-#' of multiple quantiles in a single call.
-#' When \code{M_verify} is supplied, the selected- and verification-order
-#' integer quantiles are also compared exactly. A changed quantile downgrades
-#' metadata to \code{"approximate"}; \code{strict = TRUE} raises a typed
-#' convergence error. The selected-order quantile is always retained.
+#' @return An integer vector of the same length as `p`. The
+#'   `"marginal_metadata"` attribute includes `status` and the results
+#'   of the discrete comparisons. The check does not substitute the
+#'   second quantile for the first.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
+#' q <- quantile_K_marginal(c(0, 0.25, 0.5, 0.75, 1), 50, 1.5, 0.5, logS,
+#'                          M_verify = 160, strict = TRUE)
+#' as.integer(q)
+#' q[4] - q[2]  # Interquartile range in clusters
 #'
-#' # Single quantile (median)
-#' quantile_K_marginal(0.5, 50, 1.5, 0.5, logS)
-#'
-#' # Multiple quantiles at once
-#' quantile_K_marginal(c(0.1, 0.25, 0.5, 0.75, 0.9), 50, 1.5, 0.5, logS)
-#'
-#' # Interquartile range
-#' qs <- quantile_K_marginal(c(0.25, 0.75), 50, 1.5, 0.5, logS)
-#' diff(qs)
-#'
-#' @seealso \code{\link{cdf_K_marginal}}, \code{\link{pmf_K_marginal}}
-#'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 quantile_K_marginal <- function(
     p, J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -797,7 +948,7 @@ quantile_K_marginal <- function(
   metadata <- .marginal_record_discrete_verification(
     attr(cdf, "marginal_metadata", exact = TRUE),
     "quantile", quantiles, verification_quantiles,
-    probabilities = p
+    probabilities = p, reference = attr(cdf, ".marginal_reference", exact = TRUE)
   )
   .marginal_enforce_discrete_verification(
     metadata, strict, "marginal quantile"
@@ -807,37 +958,43 @@ quantile_K_marginal <- function(
 }
 
 
-#' Mode of Marginal K Distribution
+#' Most likely cluster count under a Gamma prior
 #'
-#' Computes the mode (most likely value) of the marginal distribution of \eqn{K_J}.
+#' Find the most probable number of clusters among `J` units. If the
+#' largest computed probability occurs at several counts, the function
+#' takes the smallest of them.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional independent order satisfying the package
-#'   verification rule (at least \code{max(2*M, M+40)}).
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful higher-order verification.
-#'
-#' @return Integer; the value \eqn{k} that maximizes \eqn{P(K_J = k \mid a, b)},
-#'   carrying the PMF's \code{"marginal_metadata"} attribute.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param logS Log Stirling numbers from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' The mode is always >= 1 since \eqn{P(K_J = 0) = 0}.
-#' When \code{M_verify} is supplied, the selected and verification modes must
-#' be identical for converged mode metadata. Disagreement is explicit and
-#' never causes substitution of the verification-order mode.
+#' With `M_verify`, both calculations must give the same mode. The
+#' independent integration check must also separate its probability
+#' from the next largest one. A close tie can thus leave the mode
+#' uncertain even when the probabilities have been estimated accurately.
+#'
+#' @return One integer between 1 and `J`. Inspect `status` in the
+#'   `"marginal_metadata"` attribute. If the check cannot resolve the
+#'   mode, the function retains the first mode as `"approximate"`
+#'   or signals an error when `strict = TRUE`.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
-#' mode_K_marginal(50, 1.5, 0.5, logS)
+#' k <- mode_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+#' p <- pmf_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+#' c(mode = as.integer(k), probability = p[k + 1L])
 #'
-#' @seealso \code{\link{pmf_K_marginal}}, \code{\link{summary_K_marginal}}
-#'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 mode_K_marginal <- function(
     J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -857,7 +1014,8 @@ mode_K_marginal <- function(
   }
   metadata <- .marginal_record_discrete_verification(
     attr(pmf, "marginal_metadata", exact = TRUE),
-    "mode", mode, verification_mode
+    "mode", mode, verification_mode,
+    reference = attr(pmf, ".marginal_reference", exact = TRUE)
   )
   .marginal_enforce_discrete_verification(metadata, strict, "marginal mode")
   attr(mode, "marginal_metadata") <- metadata
@@ -865,78 +1023,55 @@ mode_K_marginal <- function(
 }
 
 
-#' Summary Statistics for Marginal K Distribution
+#' Summarize the prior distribution of the cluster count
 #'
-#' Computes comprehensive summary statistics for the marginal distribution
-#' of \eqn{K_J} under a Gamma prior on \eqn{\alpha}.
+#' Calculate moments, quantiles and the mode of the number of clusters
+#' occupied by `J` units. The moments use [pmf_K_marginal()]. For a
+#' calculation from the conditional moments, see
+#' [exact_K_moments()].
 #'
-#' @param J Integer; sample size (positive integer >= 1).
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param probs Numeric vector; probability levels for quantiles (default:
-#'   \code{c(0.05, 0.25, 0.5, 0.75, 0.95)}).
-#' @param M_verify Optional independent order satisfying the package
-#'   verification rule (at least \code{max(2*M, M+40)}).
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful higher-order verification.
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{J}}{Sample size}
-#'     \item{\code{a}}{Gamma shape parameter}
-#'     \item{\code{b}}{Gamma rate parameter}
-#'     \item{\code{mean}}{Mean \eqn{E[K_J \mid a, b]}}
-#'     \item{\code{var}}{Variance \eqn{Var(K_J \mid a, b)}}
-#'     \item{\code{sd}}{Standard deviation}
-#'     \item{\code{cv}}{Coefficient of variation (sd/mean)}
-#'     \item{\code{mode}}{Mode (most likely value)}
-#'     \item{\code{median}}{Median (50th percentile)}
-#'     \item{\code{quantiles}}{Named integer vector of quantiles at \code{probs}}
-#'     \item{\code{pmf}}{Full PMF vector}
-#'     \item{\code{cdf}}{Full CDF vector}
-#'     \item{\code{metadata}}{Support, normalization, no-truncation,
-#'       quadrature-status, and achieved-quantile-mass metadata.}
-#'   }
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param logS Log Stirling numbers from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param probs Probabilities for the quantiles, each in `[0, 1]`.
+#'   The median is reported separately even when 0.5 is omitted.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' This function provides a complete summary of the marginal distribution,
-#' combining PMF-based and CDF-based statistics. The mean and variance
-#' computed from the PMF should match \code{exact_K_moments()} within
-#' numerical tolerance.
-#' With \code{M_verify}, reported quantiles, the median, and the mode are
-#' compared exactly across quadrature orders. Any changed discrete summary
-#' downgrades the returned metadata to \code{"approximate"}, or raises a typed
-#' convergence error in strict mode, while preserving all selected-order
-#' values.
+#' Discrete quantiles can cover more probability than requested. To see
+#' how much, compare each requested probability with the cumulative
+#' probabilities immediately before and at the corresponding count.
+#' When `M_verify` is supplied, the checks include the median, every
+#' requested quantile and the mode. An unresolved comparison gives
+#' status `"approximate"` or an error when `strict = TRUE`.
 #'
-#' The \code{probs} argument allows customization of which quantiles to
-#' report, making it flexible for different reporting needs.
+#' @return A list containing `J`, `a`, `b`, `mean`, `var`, `sd`, `cv`,
+#'   `mode`, `median`, `quantiles` and the full vectors `pmf` and `cdf`
+#'   indexed from count zero. The integer `quantiles` follow the order
+#'   of `probs`. Their names round percentages to whole numbers.
+#'   Use `metadata$quantiles` for the original probabilities,
+#'   `previous_cdf` and `achieved_cdf`. See `metadata$status` for the
+#'   overall check.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
-#' summary <- summary_K_marginal(50, 1.5, 0.5, logS)
+#' s <- summary_K_marginal(50, 1.5, 0.5, logS, probs = c(0.025, 0.975),
+#'                         M_verify = 160, strict = TRUE)
+#' s[c("mean", "var", "mode", "median")]
+#' as.data.frame(s$metadata$quantiles)
+#' lo <- s$quantiles[[1]]
+#' hi <- s$quantiles[[2]]
+#' sum(s$pmf[(lo:hi) + 1L])
 #'
-#' # View main statistics
-#' summary$mean
-#' summary$var
-#' summary$mode
-#' summary$quantiles
-#'
-#' # Custom quantiles
-#' summary2 <- summary_K_marginal(50, 1.5, 0.5, logS,
-#'                                probs = c(0.025, 0.5, 0.975))
-#' summary2$quantiles
-#'
-#' # Compare with exact moments
-#' exact <- exact_K_moments(50, 1.5, 0.5)
-#' c(summary$mean - exact$mean, summary$var - exact$var)
-#'
-#' @seealso \code{\link{pmf_K_marginal}}, \code{\link{exact_K_moments}}
-#'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 summary_K_marginal <- function(
     J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -1006,15 +1141,16 @@ summary_K_marginal <- function(
   } else {
     .marginal_quantile_from_cdf(0.5, verification_cdf, J)[[1L]]
   }
+  reference <- attr(pmf, ".marginal_reference", exact = TRUE)
   metadata <- .marginal_record_discrete_verification(
-    metadata, "mode", mode_K, verification_mode
+    metadata, "mode", mode_K, verification_mode, reference = reference
   )
   metadata <- .marginal_record_discrete_verification(
-    metadata, "quantile", qs, verification_qs, probabilities = probs
+    metadata, "quantile", qs, verification_qs, probabilities = probs, reference = reference
   )
   metadata <- .marginal_record_discrete_verification(
     metadata, "median", median_K, verification_median,
-    probabilities = 0.5
+    probabilities = 0.5, reference = reference
   )
   .marginal_enforce_discrete_verification(
     metadata, strict, "marginal summary"
@@ -1030,6 +1166,7 @@ summary_K_marginal <- function(
   )
   attr(pmf, "marginal_metadata") <- metadata
   attr(cdf, "marginal_metadata") <- metadata
+  attr(cdf, ".marginal_reference") <- reference
   if (!is.null(verification_cdf)) {
     attr(cdf, ".marginal_verification_cdf") <- verification_cdf
   }
@@ -1056,23 +1193,25 @@ summary_K_marginal <- function(
 # Convenience Functions
 # =============================================================================
 
-#' Mean of Marginal K from PMF
+#' Compute the mean from the marginal count probabilities
 #'
-#' Computes \eqn{E[K_J \mid a, b]} from the marginal PMF.
+#' Use a single call to [pmf_K_marginal()] at order `M`. The first
+#' entry represents count zero and has probability zero.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, by default 80.
 #'
-#' @return Numeric; marginal mean.
+#' @return The mean \eqn{\sum_{k=1}^J k p_k}{sum(k=1,...,J) k * p_k}.
+#'   For a comparison of integration orders, use [summary_K_marginal()]
+#'   with `M_verify`.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' mean_K_from_marginal_pmf(50, 1.5, 0.5, logS)
-#'
+#' DPprior:::mean_K_from_marginal_pmf(50, 1.5, 0.5, logS)
 #' }
 #' @keywords internal
 mean_K_from_marginal_pmf <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT) {
@@ -1081,23 +1220,25 @@ mean_K_from_marginal_pmf <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Variance of Marginal K from PMF
+#' Compute the variance from the marginal count probabilities
 #'
-#' Computes \eqn{Var(K_J \mid a, b)} from the marginal PMF.
+#' Use a single call to [pmf_K_marginal()] at order `M`. The first
+#' entry represents count zero and has probability zero.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, by default 80.
 #'
-#' @return Numeric; marginal variance.
+#' @return The variance \eqn{\sum_{k=1}^J (k-\bar{k})^2p_k}{sum(k=1,...,J) (k-k_bar)^2 * p_k}, using the mean of the same distribution.
+#'   For a comparison of integration orders, use [summary_K_marginal()]
+#'   with `M_verify`.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' var_K_from_marginal_pmf(50, 1.5, 0.5, logS)
-#'
+#' DPprior:::var_K_from_marginal_pmf(50, 1.5, 0.5, logS)
 #' }
 #' @keywords internal
 var_K_from_marginal_pmf <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT) {
@@ -1112,25 +1253,27 @@ var_K_from_marginal_pmf <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT) {
 # Verification Functions
 # =============================================================================
 
-#' Verify Marginal PMF Properties
+#' Check the marginal count probabilities
 #'
-#' Verifies that the marginal PMF satisfies basic probability properties.
+#' Check that the probabilities sum to one, that count zero has no
+#' mass and that no probability is negative. Also check that the
+#' cumulative probabilities are nondecreasing and end at one.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes.
-#' @param tol Numeric; tolerance for comparisons.
-#' @param verbose Logical; if TRUE, print results.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param tol Absolute tolerance, by default `1e-10`.
+#' @param verbose If `TRUE`, print the comparisons.
 #'
-#' @return Logical; TRUE if all verifications pass.
+#' @return Invisibly, `TRUE` if all comparisons pass and `FALSE` otherwise.
+#'   Agreement at one order cannot establish integration accuracy.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' verify_pmf_marginal_properties(50, 1.5, 0.5, logS)
-#'
+#' DPprior:::verify_pmf_marginal_properties(50, 1.5, 0.5, logS)
 #' }
 #' @keywords internal
 verify_pmf_marginal_properties <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -1174,26 +1317,27 @@ verify_pmf_marginal_properties <- function(J, a, b, logS, M = .QUAD_NODES_DEFAUL
 }
 
 
-#' Verify Moments Consistency
+#' Compare two calculations of the marginal count moments
 #'
-#' Verifies that moments computed from the marginal PMF match those from
-#' \code{exact_K_moments()}.
+#' Compare the mean and variance from [summary_K_marginal()] with
+#' [exact_K_moments()] at the same quadrature order. Each absolute
+#' difference must be strictly less than `tol`.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M Integer; number of quadrature nodes.
-#' @param tol Numeric; tolerance for comparisons.
-#' @param verbose Logical; if TRUE, print results.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param tol Absolute tolerance, by default `1e-6`.
+#' @param verbose If `TRUE`, print the comparisons.
 #'
-#' @return Logical; TRUE if moments match within tolerance.
+#' @return Invisibly, `TRUE` if all comparisons pass and `FALSE` otherwise.
+#'   Agreement at one order cannot establish integration accuracy.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' verify_pmf_marginal_moments(50, 1.5, 0.5, logS)
-#'
+#' DPprior:::verify_pmf_marginal_moments(50, 1.5, 0.5, logS)
 #' }
 #' @keywords internal
 verify_pmf_marginal_moments <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT,
@@ -1229,28 +1373,29 @@ verify_pmf_marginal_moments <- function(J, a, b, logS, M = .QUAD_NODES_DEFAULT,
 }
 
 
-#' Report Marginal PMF Quadrature Discrepancies
+#' Compare the marginal count distribution at successive orders
 #'
-#' Reports successive-order PMF discrepancies and classifies each selected/
-#' refined pair against an explicit L1 budget. Successive discrepancies are
-#' not assumed to decrease monotonically.
+#' Sum the absolute changes in probability over all counts. This
+#' discrepancy is twice the total variation distance between the two
+#' computed distributions. It need not decrease at every step.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param M_values Integer vector; quadrature node counts to test.
-#' @param verbose Logical; if TRUE, print results.
-#' @param abs_tol,rel_tol Non-negative L1 error-budget components.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M_values Quadrature orders to compare, in the order given.
+#' @param verbose If `TRUE`, print the comparisons.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances.
 #'
-#' @return Data frame of successive-order discrepancies, L1 budgets, and
-#'   pairwise budget classifications.
+#' @return Invisibly, a data frame with the order, moments and absolute
+#'   changes in the moments. The column `within_budget` compares only
+#'   `L1_change` with `abs_tol + rel_tol`. The first row has `NA` for
+#'   the comparisons.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' verify_pmf_marginal_convergence(50, 1.5, 0.5, logS)
-#'
+#' DPprior:::verify_pmf_marginal_convergence(50, 1.5, 0.5, logS)
 #' }
 #' @keywords internal
 verify_pmf_marginal_convergence <- function(J, a, b, logS,
@@ -1310,18 +1455,19 @@ verify_pmf_marginal_convergence <- function(J, a, b, logS,
 }
 
 
-#' Run All Module 06 Verification Tests
+#' Check marginal count distributions in five examples
 #'
-#' Comprehensive verification suite for the marginal PMF module.
+#' Check each distribution and compare its moments with direct
+#' integration at the same order.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE`, print the comparisons.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @return Invisibly, `TRUE` if both checks pass for all five choices
+#'   of sample size and Gamma parameters and `FALSE` otherwise.
 #'
 #' @examples
 #' \dontrun{
-#' verify_pmf_marginal_all()
-#'
+#' DPprior:::verify_pmf_marginal_all()
 #' }
 #' @keywords internal
 verify_pmf_marginal_all <- function(verbose = TRUE) {

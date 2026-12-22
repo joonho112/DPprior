@@ -1,7 +1,7 @@
 % Please edit documentation in R/09_weights_rho.R
 \name{rrho}
 \alias{rrho}
-\title{Random Generation from rho Distribution}
+\title{Simulate the prior probability of sharing a cluster}
 \usage{
 rrho(
   n,
@@ -14,65 +14,68 @@ rrho(
 )
 }
 \arguments{
-\item{n}{Integer; number of samples to generate.}
+\item{n}{Positive integer giving the number of simulated probabilities.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on alpha (a > 0).}
+\item{a}{Positive, finite shape of the Gamma prior.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on alpha (b > 0).}
+\item{b}{Positive, finite rate of the Gamma prior.}
 
-\item{n_sticks}{Integer; minimum number of sticks generated for each draw.
-The sampler continues adaptively when the remaining squared mass is above
-\code{remainder_tol}. Default is 500.}
+\item{n_sticks}{Minimum number of weights per draw, an integer from
+10 to \code{max_sticks}. The default is 500.}
 
-\item{remainder_tol}{Numeric; maximum allowed deterministic upper bound on
-the omitted contribution to rho. Because all ungenerated weights sum to
-remainder \eqn{R}, their contribution satisfies
-\eqn{0 <= \sum_{\mathrm{tail}} w_h^2 <= R^2}. Default is \code{1e-10}.}
+\item{remainder_tol}{Tolerance for the contribution of omitted
+weights, greater than zero and at most one. The default is \code{1e-10}.}
 
-\item{max_sticks}{Integer; hard per-draw stick ceiling. Default is 100,000.}
+\item{max_sticks}{Maximum number of weights per draw, an integer
+from \code{n_sticks} to 10000000. The default is 100000.}
 
-\item{strict}{Logical; if \code{TRUE} (the default), reaching
-\code{max_sticks} before the remainder contract is met raises a typed
-\code{dpprior_rho_truncation_error}. If \code{FALSE}, the finite lower
-approximation is returned with status \code{"approximate"} and its
-deterministic remainder bound in the \code{"rrho_diagnostics"}
-attribute.}
+\item{strict}{If \code{TRUE} (the default), stop at the first draw that
+reaches \code{max_sticks} without meeting the tolerance. The error
+\code{dpprior_rho_truncation_error} records the draw and its bound.
+With \code{FALSE} the function retains the partial sums for inspection.}
 }
 \value{
-Numeric vector of length n. The \code{"rrho_diagnostics"} attribute
-records the adaptive method, status, tolerance, sticks used, and the
-per-draw deterministic omitted-rho bounds on both ordinary and log scales.
-When a positive bound is smaller than the floating-point range, its
-ordinary-scale representation is rounded upward to the smallest positive
-double rather than silently reported as zero.
+A numeric vector of \code{n} partial sums. Its \code{"rrho_diagnostics"}
+attribute records the method and tolerance. It gives
+\code{sticks_used}, \code{remainder_bounds} and
+\code{log_remainder_bounds} in draw order. A positive bound too small
+to represent is rounded up to the smallest positive double.
+
+The status is \code{"converged"} when every draw meets the tolerance.
+Otherwise, with \code{strict = FALSE} the status is \code{"approximate"},
+\code{verified} and \code{usable} are \code{FALSE} and \code{failed_indices} gives the
+positions of the draws that missed the tolerance, starting at one.
 }
 \description{
-Generates random samples from the rho = sum w_h^2 distribution by
-stick-breaking simulation.
+Draw population weights under a Dirichlet process with a Gamma
+prior on its concentration. Each draw gives an approximation to
+\eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2}, the probability that two independent draws
+from that population belong to the same cluster.
 }
 \details{
-Uses the hierarchical representation:
-\enumerate{
-\item alpha ~ Gamma(a, b)
-\item v_h | alpha ~ Beta(1, alpha) independently
-\item w_1 = v_1, w_h = v_h * prod(1 - v_l) for l < h
-\item Generate at least \code{n_sticks} terms and continue until the
-unallocated remainder \eqn{R} obeys \eqn{R^2 <= remainder_tol}
-\item Return the partial sum; its omitted contribution is in
-\eqn{[0,R^2]}
-}
+For each simulation, draw \eqn{\alpha}{alpha} from the Gamma prior and
+then draw independent \eqn{V_h} from \eqn{\mathrm{Beta}(1,\alpha)}{Beta(1,alpha)}.
+Starting with \eqn{R_0=1}, set \eqn{w_h=R_{h-1}V_h}{w_h = R_(h-1) * V_h} and
+\eqn{R_h=R_{h-1}(1-V_h)}{R_h = R_(h-1) * (1-V_h)} for \eqn{h=1,2,\ldots}{h=1,2,...}.
 
-Thus finite-stick error is controlled draw by draw rather than being
-silently discarded. Useful for Monte Carlo validation of analytical
-formulas.
+After \eqn{H} weights, the omitted contribution satisfies
+\deqn{0\leq \rho-\sum_{h=1}^H w_h^2 \leq R_H^2.}{0 <= rho - sum(h=1,...,H) w_h^2 <= R_H^2.}
+Once \code{n_sticks} weights have been included, the function continues
+until this upper bound meets the tolerance or it reaches \code{max_sticks}.
+The bound applies to each partial sum. Monte Carlo error in the
+average of the draws depends on the number of simulations.
 }
 \examples{
 set.seed(42)
-rho_samples <- rrho(1000, a = 2, b = 1)
-mean(rho_samples)
-mean_rho(a = 2, b = 1)
+rho <- rrho(1000, a = 2, b = 1)
+info <- attr(rho, "rrho_diagnostics")
+info[c("status", "max_remainder_bound")]
+
+# Compare a simulated mean and its Monte Carlo standard error with the integral.
+c(simulated = mean(rho), mcse = sd(rho) / sqrt(length(rho)),
+  integrated = mean_rho(a = 2, b = 1))
 
 }
 \seealso{
-\code{\link{rw1}} for w1 random generation
+\code{\link[=mean_rho]{mean_rho()}}, \code{\link[=rw1]{rw1()}}
 }

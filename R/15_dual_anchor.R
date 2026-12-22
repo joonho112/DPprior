@@ -8,20 +8,28 @@
 # approximate, and unverified. New work uses DPprior_dual_soft() or
 # DPprior_dual_hard().
 
-#' Legacy Dual-Anchor loss
+#' Evaluate the earlier loss for two count moments and a weight target
 #'
-#' @param a,b Positive Gamma shape and rate.
-#' @param J Design size.
-#' @param K_target Legacy list with \code{mu_K} and \code{var_K}.
-#' @param w1_target Legacy W_SB target.
-#' @param lambda Legacy mixing weight in \code{[0,1]}.
-#' @param M Quadrature order.
-#' @param loss_type Historical scaling rule.
-#' @param L_K_scale,L_w_scale Historical adaptive scale factors.
+#' Combine squared errors in the count moments with a squared error
+#' in a size-biased weight summary. The weight target is an equality.
 #'
-#' @return Historical scalar equality loss. This helper is not the v2 soft
-#'   contract because adaptive scales are path-derived.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param J Number of units to cluster, from 1 to 500.
+#' @param K_target List with `mu_K` and `var_K`, the target count moments.
+#' @param w1_target Size-biased weight target with one of `prob`,
+#'   `quantile` or `mean` as in [DPprior_dual()].
+#' @param lambda Weight on the count loss, between zero and one.
+#' @param M Quadrature order for evaluating the moments.
+#' @param loss_type Use `"absolute"` for differences in the original
+#'   units or `"relative"` to divide each count error by its target
+#'   before squaring. The `"adaptive"` option rescales the relative
+#'   count loss and the squared weight error.
+#' @param L_K_scale,L_w_scale Positive divisors for the two adaptive
+#'   losses when supplied. They can depend on the optimization path.
 #'
+#' @return The weighted sum `lambda * L_K + (1 - lambda) * L_w`.
+#'   Unusable trial values can give a numerical penalty. For a new
+#'   comparison with fixed scales see [DPprior_dual_soft()].
 #' @keywords internal
 dual_anchor_loss <- function(
     a, b, J, K_target, w1_target, lambda,
@@ -33,7 +41,10 @@ dual_anchor_loss <- function(
       any(!is.finite(c(a, b))) || any(c(a, b) <= 0)) {
     return(.PENALTY_INF)
   }
-  moments <- tryCatch(exact_K_moments(J, a, b, M), error = function(e) NULL)
+  # This is the legacy optimizer's exploratory objective only. Do not emit
+  # a public approximation warning for each trial point. The returned fit
+  # is separately evaluated and explicitly marked as unverified.
+  moments <- tryCatch(.marginal_moments_fixed(J, a, b, M), error = function(e) NULL)
   if (is.null(moments)) {
     return(.PENALTY_INF)
   }
@@ -92,7 +103,7 @@ dual_anchor_loss <- function(
   )
   raw <- unclass(validated)
   mode <- raw[["mode", exact = TRUE]]
-  if (!mode %in% c("a2_moment", "a2_kl") ||
+  if (!.dp_effective_state(raw)$usable || !mode %in% c("a2_moment", "a2_kl") ||
       !raw[["status", exact = TRUE]] %in% c("converged", "boundary") ||
       !isTRUE(raw[["usable", exact = TRUE]]) ||
       !isTRUE(raw[["verified", exact = TRUE]])) {
@@ -126,7 +137,7 @@ dual_anchor_loss <- function(
     used = target_raw[["used", exact = TRUE]],
     implied = implied
   )
-  input_snapshot <- raw[["verification", exact = TRUE]][[
+  input_snapshot <- .dp_input_snapshots(raw)[[
     "selected_snapshot", exact = TRUE
   ]]
   selected_snapshot_reference <- list(
@@ -139,7 +150,7 @@ dual_anchor_loss <- function(
     source = input_snapshot[["source", exact = TRUE]]
   )
   baseline <- list(
-    schema = "dpprior.result/1",
+    schema = .dpprior_upgrade_schema_label(raw$schema),
     mode = mode,
     method = raw[["method", exact = TRUE]],
     J = J,
@@ -217,6 +228,7 @@ dual_anchor_loss <- function(
     max_iter = max_iter,
     M = M,
     verbose = verbose,
+    parent_fit = fit,
     canonical_target = canonical,
     normalized_target = normalized,
     legacy_target = safe_legacy_target,
@@ -825,41 +837,72 @@ dual_anchor_loss <- function(
     deprecations = list(legacy_dual_v2 = deprecation)
   )
   .dpprior_validate_result_v1(result)
-  result
+  .dp_attach_origin(result, validated$parent_fit)
 }
 
-#' Legacy Dual-Anchor equality-loss adapter
+#' Reproduce an earlier fit to count and weight targets
 #'
-#' @description
-#' \code{DPprior_dual()} is retained throughout v2.x, with no removal before
-#' v3.0 and a migration review. It emits one typed lifecycle warning and
-#' reproduces the historical equality-loss objective, including the old
-#' path-derived adaptive scaling. Its result is always labelled legacy,
-#' approximate, and unverified. It never represents a hard inequality or
-#' target-satisfaction certificate.
+#' Use this deprecated function to reproduce an analysis that used the
+#' earlier loss. It penalizes departures on either side of the specified
+#' weight target. A successful optimization gives no assurance that a
+#' probability lies below a proposed limit. Each valid call issues a
+#' `dpprior_dual_legacy_warning`.
 #'
-#' @param fit A K-only \code{DPprior_fit}.
-#' @param w1_target Historical W_SB target using \code{prob}, \code{mean}, or
-#'   \code{quantile} nesting.
-#' @param lambda Historical mixing weight in \code{[0,1]}. The new soft API
-#'   rejects zero; this compatibility adapter retains it only to reproduce old
-#'   analyses.
-#' @param max_iter Maximum iterations per historical optimizer.
-#' @param verbose Print historical optimizer progress.
-#' @param M Quadrature order.
-#' @param loss_type Historical \code{"relative"}, \code{"adaptive"}, or
-#'   \code{"absolute"} scaling.
+#' @param fit The original A2 count fit, for example from [DPprior_fit()].
+#'   It must be complete, verified and usable. This can include a fit
+#'   with scope `"fit_only"`.
+#' @param w1_target A list specifying one target for the population
+#'   weight of the component containing a randomly drawn unit. For
+#'   example, `list(prob = list(threshold = 0.5, value = 0.25))` targets
+#'   a probability of 0.25 that this weight exceeds 0.5. Use
+#'   `list(mean = 0.4)` for a mean of 0.4 or
+#'   `list(quantile = list(prob = 0.5, value = 0.4))` for a median of
+#'   0.4. All inputs are numbers between zero and one, inclusive.
+#' @param lambda Weight on the count loss, between 0 and 1. The default
+#'   is 0.5. At zero, only departures from the weight target count. At
+#'   one, the function returns the original Gamma parameters without
+#'   checking them again.
+#' @param max_iter Positive integer giving the iteration limit for the
+#'   primary optimizer. The second optimizer can take twice as many
+#'   iterations.
+#' @param verbose If `TRUE`, print progress during fitting.
+#' @param M Number of Gauss-Laguerre nodes for computing moments, an
+#'   integer from 1 to 512. The default is 80.
+#' @param loss_type With `"relative"` (the default), divide each error
+#'   in the count moments by its target before squaring. With
+#'   `"absolute"`, square the errors directly. With `"adaptive"`,
+#'   rescale the relative count loss and the squared weight error
+#'   using the original count fit and a preliminary fit to the weight
+#'   target alone. Both relative and adaptive loss require a positive
+#'   target variance.
 #'
-#' @return A canonical \code{dpprior.result/1} legacy \code{DPprior_fit} with
-#'   \code{mode = "dual_legacy"}, \code{status = "approximate"},
-#'   \code{usable = TRUE}, and \code{verified = FALSE}. The authoritative
-#'   equality-loss, optimizer, scaling, and lifecycle records are
-#'   \code{legacy}, \code{provenance}, and \code{computation}. The
-#'   \code{dual_anchor} alias is a quarantined, non-authoritative compatibility
-#'   view only. Use \code{\link{DPprior_dual_hard}} for a verified inequality
-#'   or \code{\link{DPprior_dual_soft}} for a current fixed-scale trade-off.
+#' @details
+#' For a new analysis, start again from the original count fit.
+#' Use [DPprior_dual_hard()] to impose an inequality. To allow a
+#' departure from the weight target, use [DPprior_dual_soft()] with
+#' a positive `lambda`. Its scales are fixed by the targets, so the
+#' same `lambda` can give a different result. The example in
+#' [dual_anchor_diagnostics()] compares such a fit with its starting
+#' point.
 #'
-#' @family elicitation
+#' @return A `DPprior_fit` object (`dpprior.result/2`) with mode
+#'   `"dual_legacy"` and status `"approximate"`. In `as.data.frame()`,
+#'   `scope` is `"history_only"` and both `verified` and `usable` are
+#'   `FALSE`. This holds even if the optimizer converged. Inspect
+#'   `legacy$losses` for the losses and scales, `computation` for the
+#'   optimization and `provenance$legacy` for the deprecation details.
+#'   The `dual_anchor` field remains available for older code only.
+#'
+#' @examples
+#' # For a new comparison, use the current soft target and inspect its scope.
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.25)
+#' soft <- DPprior_dual_soft(count, target = goal, lambda = 0.5)
+#' as.data.frame(soft)[c("status", "scope", "verified", "usable")]
+#'
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_dual <- function(
     fit, w1_target, lambda = 0.5, max_iter = 100L,
@@ -1100,13 +1143,45 @@ DPprior_dual <- function(
   )
 }
 
-#' Compare a Dual-Anchor fit with its K-only start
+#' Compare two priors for the cluster count and population weights
 #'
-#' @param fit_dual A legacy or v2 soft Dual-Anchor fit.
-#' @param fit_K_only Optional K-only fit.
-#' @param M Quadrature order.
+#' Compare a prior fitted to the number of occupied clusters with one
+#' that also takes a population weight target into account. The table
+#' shows how much the mean and variance of the count changed as the
+#' weight distribution changed.
 #'
-#' @return A comparison data frame with explicit W_SB labels.
+#' @param fit_dual A fit from [DPprior_dual_soft()] or [DPprior_dual()]
+#'   with finite Gamma parameters. Hard constraints require a separate
+#'   check. See [DPprior_dual_hard()].
+#' @param fit_K_only The original count fit. By default the function
+#'   uses the count fit recorded in `fit_dual`. If supplied, the design
+#'   size, count target and Gamma parameters must match that fit exactly.
+#' @param M Number of Gauss-Laguerre nodes for computing the moments
+#'   under both priors, an integer from 1 to 512. The default is 80.
+#'
+#' @return A seven-row data frame. `Metric` names the Gamma shape and
+#'   rate, the mean and variance of the occupied cluster count, the
+#'   probabilities that the size-biased weight exceeds 0.5 and 0.9,
+#'   and its mean. This weight is the population share of the component
+#'   containing a randomly drawn unit. The two thresholds are fixed
+#'   even if the fit used another threshold.
+#'
+#'   Compare `K_only` with `Dual_anchor` for each quantity. The remaining
+#'   columns give `dual_status`, `dual_scope`, `dual_verified` and
+#'   `dual_usable` for the adjusted fit. The `fit_state` attribute gives
+#'   the full assessment. A fit from [DPprior_dual()] retains scope
+#'   `"history_only"` after comparison.
+#'
+#' @examples
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, M = 160)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.25)
+#' soft <- DPprior_dual_soft(count, goal, lambda = 0.5, M_fit = 160)
+#' comparison <- dual_anchor_diagnostics(soft, M = 160)
+#' comparison[1, c("dual_scope", "dual_verified", "dual_usable")]
+#' # Compare the change in the tail probability with the change in mean count.
+#' metrics <- c("E[K_J]", "P(W_SB > 0.5)")
+#' comparison[comparison$Metric %in% metrics, c("Metric", "K_only", "Dual_anchor")]
 #'
 #' @export
 dual_anchor_diagnostics <- function(
@@ -1131,7 +1206,7 @@ dual_anchor_diagnostics <- function(
       error = function(condition) {
         diagnostic_abort(
           sprintf("%s failed canonical schema validation", argument),
-          argument, value, "valid dpprior.result/1 fit",
+          argument, value, "valid canonical dpprior.result fit",
           "dual_diagnostics_schema"
         )
       }
@@ -1208,7 +1283,7 @@ dual_anchor_diagnostics <- function(
   baseline_ok <- is.list(baseline) && !is.object(baseline) &&
     !is.null(baseline_names) && !anyNA(baseline_names) &&
     all(nzchar(baseline_names)) && !anyDuplicated(baseline_names) &&
-    identical(baseline[["schema", exact = TRUE]], "dpprior.result/1") &&
+    .dp_input_schema(baseline[["schema", exact = TRUE]]) &&
     identical(baseline[["J", exact = TRUE]], dual_raw[["J", exact = TRUE]]) &&
     baseline[["status", exact = TRUE]] %in% c("converged", "boundary") &&
     isTRUE(baseline[["usable", exact = TRUE]]) &&
@@ -1230,11 +1305,11 @@ dual_anchor_diagnostics <- function(
     )
   }
   fresh_baseline <- tryCatch(
-    exact_K_moments(
+    .dp_input_moments(
       dual_raw[["J", exact = TRUE]],
       baseline_parameters[["a", exact = TRUE]],
       baseline_parameters[["b", exact = TRUE]],
-      as.integer(snapshot_M)
+      as.integer(snapshot_M), baseline$method
     ),
     error = function(condition) NULL
   )
@@ -1300,7 +1375,8 @@ dual_anchor_diagnostics <- function(
   b_dual <- parameters[["b", exact = TRUE]]
   moments_K <- exact_K_moments(J, a_K, b_K, M)
   moments_dual <- exact_K_moments(J, a_dual, b_dual, M)
-  data.frame(
+  state <- .dp_effective_state(fit_dual)
+  comparison <- data.frame(
     Metric = c(
       "a", "b", "E[K_J]", "Var[K_J]", "P(W_SB > 0.5)",
       "P(W_SB > 0.9)", "E[W_SB]"
@@ -1317,16 +1393,25 @@ dual_anchor_diagnostics <- function(
       prob_wsb_exceeds(0.9, a_dual, b_dual),
       mean_w1(a_dual, b_dual, M)
     ),
+    dual_status = state$status,
+    dual_scope = state$scope,
+    dual_verified = state$verified,
+    dual_usable = state$usable,
     stringsAsFactors = FALSE
   )
+  attr(comparison, "fit_state") <- state
+  comparison
 }
 
-#' Verify the retained legacy adapter
+#' Check the earlier equality loss in a 50-unit example
 #'
-#' @param verbose Print a short result.
+#' Verify that the recorded fit retains the original count target
+#' and remains an unverified approximation even when the original
+#' calculation succeeded.
 #'
-#' @return Invisibly \code{TRUE}.
+#' @param verbose If `TRUE`, print a confirmation.
 #'
+#' @return `TRUE` invisibly. A failed check raises an error.
 #' @keywords internal
 verify_dual_anchor <- function(verbose = TRUE) {
   fit <- DPprior_fit(
@@ -1345,7 +1430,9 @@ verify_dual_anchor <- function(verbose = TRUE) {
     identical(raw[["mode", exact = TRUE]], "dual_legacy"),
     identical(raw[["method", exact = TRUE]], "dual-anchor"),
     identical(raw[["status", exact = TRUE]], "approximate"),
-    isTRUE(raw[["usable", exact = TRUE]]),
+    identical(raw[["usable", exact = TRUE]], FALSE),
+    isTRUE(raw$origin$calculation$usable),
+    identical(raw$origin$parent, fit),
     identical(raw[["verified", exact = TRUE]], FALSE),
     isTRUE(raw[["provenance", exact = TRUE]][[
       "legacy", exact = TRUE

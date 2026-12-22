@@ -1,0 +1,21 @@
+bibentry(
+  bibtype = "Article",
+  key = "LeeDPprior",
+  author = person("JoonHo", "Lee"),
+  title = paste("Design-Conditional Prior Elicitation for {Dirichlet} Process Mixtures:",
+                "A Unified Framework for Cluster Counts and Weight Control"),
+  journal = "Journal of Educational and Behavioral Statistics",
+  year = "in press",
+  note = "Preprint available as arXiv:2602.06301v3",
+  url = "https://arxiv.org/abs/2602.06301v3"
+)
+
+bibentry(
+  bibtype = "Manual",
+  key = "DPprior",
+  title = paste0("{DPprior}: ", meta[["Title"]]),
+  author = person("JoonHo", "Lee", email = "jlee296@ua.edu"),
+  year = "2026",
+  note = paste("R package version", meta[["Version"]]),
+  url = "https://joonho112.github.io/DPprior/"
+)

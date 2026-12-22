@@ -78,7 +78,7 @@
 # verifier below deliberately does not reuse an optimizer-returned objective or
 # cached moment vector.
 .a2_moments_at_order <- function(J, a, b, M) {
-  result <- exact_K_moments(J, a, b, M = M)
+  result <- .marginal_moments_fixed(J, a, b, M = M)
   c(mean = result$mean, variance = result$var)
 }
 
@@ -158,7 +158,7 @@
     recomputed, target, abs_tol, rel_tol
   )
   difference <- abs(selected - recomputed)
-  stability_scale <- pmax(abs(selected), abs(recomputed), 1)
+  stability_scale <- pmax(abs(selected), abs(recomputed))
   stability_tolerance <- stability_abs_tol +
     stability_rel_tol * stability_scale
   stability_pass <- is.finite(difference) &
@@ -197,7 +197,7 @@
       tolerance = stats::setNames(stability_tolerance, names(selected)),
       tolerance_formula = paste(
         "stability_absolute + stability_relative *",
-        "max(abs(selected), abs(verification), 1)"
+        "max(abs(selected), abs(verification))"
       ),
       component_pass = stats::setNames(stability_pass, names(selected)),
       passed = all(stability_pass)
@@ -397,7 +397,7 @@
     a <- exp(eta[1L])
     b <- exp(eta[2L])
     evaluation <- tryCatch(
-      moments_with_jacobian(J, a, b, M),
+      .dp_trial_moments_with_jacobian(J, a, b, M),
       error = function(error) error
     )
     if (inherits(evaluation, "error")) {
@@ -759,7 +759,7 @@
     K_stability = list(
       absolute = min(verification_abs_tol, 1e-10),
       relative = min(verification_rel_tol, 1e-8),
-      scale_floor = 1
+      scale_floor = 0
     ),
     step = min(tol_step, 1e-10),
     boundary = 1e-6
@@ -794,7 +794,7 @@
 .a2_schema_fresh_evidence <- function(J, a, b, M, M_verify, target,
                                       tolerances) {
   selected <- tryCatch(
-    exact_K_moments(J, a, b, M = M),
+    .marginal_moments_fixed(J, a, b, M = M),
     error = function(condition) condition
   )
   if (inherits(selected, "condition")) {
@@ -819,7 +819,7 @@
     ))
   }
   verifier <- tryCatch(
-    exact_K_moments(J, a, b, M = M_verify),
+    .marginal_moments_fixed(J, a, b, M = M_verify),
     error = function(condition) condition
   )
   if (inherits(verifier, "condition")) {
@@ -1268,7 +1268,7 @@
 
 .a2_schema_append_finite_aliases <- function(result) {
   .dpprior_append_compatibility_v2(
-    result,
+    result, integration_pending = TRUE,
     aliases = c(
       a = "parameters.a", b = "parameters.b",
       converged = "compatibility.views.converged",
@@ -1289,7 +1289,7 @@
     M_required, controls, tolerances, source_attempts, primary,
     fallback_attempted, fallback_selected, fallback_reason,
     initialization, legacy_status, legacy_usable, legacy_verified,
-    legacy_termination, legacy_diagnostics) {
+    legacy_termination, legacy_diagnostics, original) {
   parameters <- .a2_schema_parameters(a, b)
   verification <- .a2_schema_verification(
     parameters, evidence, M, M_verify, target, tolerances,
@@ -1304,7 +1304,7 @@
     candidate_snapshot <- NULL
     if (!is.null(candidate_parameters)) {
       candidate_moments <- tryCatch(
-        exact_K_moments(
+        .marginal_moments_fixed(
           J, candidate_parameters$a, candidate_parameters$b, M = M
         ),
         error = function(condition) NULL
@@ -1407,7 +1407,9 @@
     trace = primary$trace,
     resources = list(
       implementation = "scaled log-Newton with optional log-NM fallback",
-      initialization_method = initialization$method
+      initialization_method = initialization$method,
+      calibration_request = original,
+      capped_requests = .dp_capped_requests(original)
     )
   )
   target_K <- DPprior_target_K(
@@ -1541,158 +1543,113 @@
 }
 
 
-#' A2-MN Calibrated-Moment Newton Solver
+#' Match the mean and variance of the cluster count by Newton's method
 #'
-#' Seeks Gamma(a, b) hyperprior parameters that match target moments for the
-#' number of clusters K_J under a Dirichlet process prior, and reports
-#' convergence only after an independent higher-order check.
+#' Find a Gamma shape and rate for which the prior mean and variance of
+#' the number of occupied clusters match the two targets at sample size
+#' `J`. For a fit that also checks the implied prior distributions,
+#' use [DPprior_fit()].
 #'
-#' @param J Integer; sample size (number of observations/sites). Must be >= 2.
-#' @param mu_K Numeric; target prior mean \eqn{E[K_J]}. Must satisfy \eqn{1 < \mu_K < J}.
-#' @param var_K Numeric; target prior variance \eqn{\mathrm{Var}(K_J)}. Must be positive.
-#' @param a0 Numeric or NULL; initial shape parameter. If NULL, computed via
-#'   \code{\link{DPprior_a1}}.
-#' @param b0 Numeric or NULL; initial rate parameter. If NULL, computed via
-#'   \code{\link{DPprior_a1}}.
-#' @param tol_F Positive numeric; absolute part of the componentwise moment
-#'   tolerance. Retained under its historical name for compatibility.
-#' @param tol_rel Non-negative numeric; relative part of the componentwise
-#'   tolerance. Each component uses
-#'   \code{tol_F + tol_rel * max(abs(target), 1)}.
-#' @param tol_step Numeric; stopping tolerance for Newton step size.
-#'   Default: 1e-10.
-#' @param max_iter Integer; maximum Newton iterations. Default: 20.
-#' @param damping Logical; if TRUE, use backtracking line search for
-#'   damped Newton updates. Default: TRUE.
-#' @param use_fallback Logical; if TRUE, use Nelder-Mead fallback when Newton
-#'   fails to converge. Default: TRUE.
-#' @param M Integer; number of quadrature nodes for moment computation.
-#'   Default: 80.
-#' @param M_verify Optional integer; independent verification order. It must be
-#'   at least \code{max(2*M, M+40)} and no greater than 512. The required order
-#'   is selected automatically when available. If the required order exceeds
-#'   512, the function fails closed with a typed no-candidate condition. The
-#'   numerical source candidate is then available only in the condition's
-#'   non-authoritative compatibility view, with guidance to refit using
-#'   \code{M <= 256}.
-#' @param verification_abs_tol,verification_rel_tol Non-negative absolute and
-#'   relative tolerances for selected-versus-verification order stability. At
-#'   least one must be positive.
-#' @param verbose Logical; if TRUE, print iteration progress. Default: FALSE.
-#'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_fit} object with
-#'   authoritative nested components:
-#'   \describe{
-#'     \item{\code{parameters}}{Gamma shape, rate, and parameterization.}
-#'     \item{\code{J}}{Integer; sample size}
-#'     \item{\code{target}}{Canonical immutable \code{K} target.}
-#'     \item{\code{achieved},\code{residuals}}{Selected-order public
-#'       moment evidence.}
-#'     \item{\code{method}}{Character; "A2-MN" or "A2-MN+NM" if fallback was used}
-#'     \item{\code{status}}{One of \code{"converged"}, \code{"boundary"},
-#'       \code{"approximate"}, or \code{"failed"}.}
-#'     \item{\code{usable},\code{verified}}{Logical status fields derived from
-#'       the numerical and independent-verification gates.}
-#'     \item{\code{computation}}{Orders, fixed scaling, typed attempts,
-#'       candidate ledger, fallback, termination, and trace.}
-#'     \item{\code{verification}}{Independent higher-order recomputation,
-#'       componentwise adequacy, and order-stability evidence.}
-#'     \item{\code{provenance},\code{compatibility}}{Canonical provenance
-#'       plus a quarantined non-authoritative legacy view.}
-#'   }
-#'   Finite results also retain exact compatibility aliases \code{a}, \code{b},
-#'   \code{converged}, \code{iterations}, \code{termination}, \code{fit},
-#'   \code{diagnostics}, \code{trace}, and \code{attempts}. If no independent
-#'   verifier order is available, the function signals a
-#'   \code{dpprior_a2_no_candidate} condition containing a valid parameterless
-#'   failed result in its \code{result} field.
+#' @param J Number of units to cluster, from 3 to 500. With two units,
+#'   the mean determines the variance, so the count cannot identify
+#'   both Gamma parameters.
+#' @param mu_K Target mean, strictly between 1 and `J`.
+#' @param var_K Target variance. See Details for its range at a given mean.
+#' @param a0,b0 Starting values for the shape and rate. Supply both as
+#'   positive numbers with natural logs in `[-15, 15]`, or omit both.
+#' @param tol_F,tol_rel Absolute and relative tolerances for matching
+#'   each moment. The first must be positive and the second nonnegative.
+#'   Both default to `1e-8`.
+#' @param tol_step Positive stopping tolerance for the size of a Newton
+#'   step, by default `1e-10`.
+#' @param max_iter Positive integer limit on Newton iterations, by
+#'   default 20. A value below 20 also disables the profile search.
+#' @param damping If `TRUE`, shorten a Newton step by backtracking when
+#'   the full step does not give sufficient improvement.
+#' @param use_fallback If `TRUE`, allow a Nelder-Mead search on the log
+#'   scale and, when needed, the profile search described below.
+#' @param M Number of quadrature nodes for fitting, by default 80.
+#'   Use an integer from 10 to 256 to allow verification.
+#' @param M_verify Number of nodes for the second calculation. By
+#'   default this is `max(2 * M, M + 40)`, also the minimum allowed.
+#'   The maximum is 512.
+#' @param verification_abs_tol,verification_rel_tol Nonnegative absolute
+#'   and relative tolerances for agreement between quadrature orders.
+#'   At least one must be positive.
+#' @param verbose If `TRUE`, print progress during fitting.
 #'
 #' @details
-#' This implements TSMM Stage 2 (A2-MN) from Lee (2026).
-#' The A2-MN algorithm uses Newton's method in log-scale to ensure positivity
-#' of the Gamma parameters. The Jacobian uses score-function identities and
-#' their order-refinement diagnostics. Residual components are scaled by
-#' \code{max(abs(target), 1)} and checked individually under an explicit
-#' absolute-plus-relative budget; a small aggregate norm cannot hide a failed
-#' component.
+#' For a given mean, consider the fixed concentration that gives this
+#' mean. The target variance must exceed the variance at that concentration
+#' and be less than `(mu_K - 1) * (J - mu_K)`. Near the lower limit,
+#' numerical precision may prevent a decision about feasibility.
 #'
-#' \strong{Algorithm Steps:}
-#' \enumerate{
-#'   \item Initialize: \eqn{(a_0, b_0)} from A1 closed-form or user-provided
-#'   \item Log-parameterize: \eqn{\eta = (\log a, \log b)}
-#'   \item For each iteration:
-#'     \itemize{
-#'       \item Compute moments \eqn{(M_1, V)} and Jacobian \eqn{J_F}
-#'       \item Compute natural-unit and scaled component residuals
-#'       \item Transform Jacobian to log-scale: \eqn{J_{\log} = J_F \cdot \text{diag}(a, b)}
-#'       \item Newton step: \eqn{\Delta = -J_{\log}^{-1} F}
-#'       \item Backtracking line search (if damping enabled)
-#'       \item Update: \eqn{\eta \leftarrow \eta + \lambda \Delta}
-#'     }
-#'   \item If needed, run the predeclared Nelder--Mead fallback on
-#'     \eqn{(\log a,\log b)}, never on raw positive parameters
-#'   \item Independently recompute the selected candidate at a distinct
-#'     higher quadrature order; retain the fit-order candidate unchanged
-#' }
+#' The default starting values come from [DPprior_a1()]. A variance
+#' adjustment at this step affects only the starting values. If no
+#' suitable start is available, the function tries a fixed grid of log
+#' shapes and rates. The original targets apply throughout the fit.
 #'
-#' \strong{Termination and status:}
-#' \itemize{
-#'   \item Optimizer exit, a small step, or line-search exhaustion is never by
-#'     itself convergence.
-#'   \item \code{converged} requires the selected- and higher-order residual
-#'     gates plus the quadrature-stability gate.
-#'   \item \code{approximate} retains a finite but unusable candidate when a
-#'     solver or available independent-verification gate is unmet.
-#'   \item An unavailable required verifier order produces a typed
-#'     \code{failed}/no-candidate result; it never exposes the numerical source
-#'     candidate as public scientific output.
-#'   \item Singular/ill-conditioned Jacobians, line-search failure,
-#'     stagnation, fallback outcome, and verification failure have stable
-#'     reason codes in \code{computation} and the compatibility audit view.
-#' }
+#' In the second stage of two-stage moment matching (Lee, in press,
+#' online supplement C), let \eqn{F} be the vector of fitted minus
+#' target moments. Write \eqn{D} for its derivative with respect to
+#' shape and rate. The Newton update solves
+#' \deqn{D\,\mathrm{diag}(a,b)\,\Delta=-F}{D * diag(a,b) * Delta = -F}
+#' for the change in log shape and log rate. See [moments_with_jacobian()]
+#' for the score identities. A small step can stop the iterations even
+#' when the moments still miss their targets.
 #'
-#' A1 projection may be requested explicitly to obtain an initialization only.
-#' Its projection record is retained in the non-authoritative initialization
-#' audit view, while the canonical requested A2 target is immutable and is
-#' never silently projected.
+#' The fit checks each absolute residual against
+#' `tol_F + tol_rel * max(abs(target), 1)`. For the Newton and Nelder-Mead
+#' solutions the checks include both quadrature orders at the same
+#' parameter values, stability across orders and a separate integral.
+#' Version 3 can also search over shapes, solving for the rate at the
+#' requested mean at each shape. This profile solution has its own
+#' integration checks. Failure to find a checked solution does not
+#' establish that the targets are infeasible.
 #'
-#' @seealso
-#' \code{\link{DPprior_a1}} for closed-form initialization,
-#' \code{\link{moments_with_jacobian}} for Jacobian computation,
-#' \code{\link{exact_K_moments}} for moment verification
+#' @return A `DPprior_fit` object. Read `method` to see which search
+#'   supplied the result (`"A2-MN"`, `"A2-MN+NM"` or `"A2-MN+profile"`).
+#'   Compare `target$K$implied`, `achieved$K` and `residuals$K`. The
+#'   Gamma shape and rate are `parameters$a` and `parameters$b`.
+#'
+#'   Check `status`, `scope`, `complete`, `verified` and `usable` in
+#'   `as.data.frame()`. Review a `"boundary"` fit against the search
+#'   limits. An `"approximate"` fit can contain parameter values even
+#'   though the fit failed a check. See `computation` for attempts,
+#'   stopping reasons and the iteration trace, `verification` for the
+#'   final checks and `inverse` for a profile search. A trace row's
+#'   `derivative_status` applies to that iteration. A new derivative
+#'   calculation at the solution can remain uncertain even when the
+#'   two moments pass their checks.
+#'
+#'   For `M` from 257 to 512, the required second order is unavailable.
+#'   A `dpprior_a2_no_candidate` error carries a failed fit in its
+#'   `result` field without usable parameters. Refit with `M <= 256`.
+#'
+#' @seealso [exact_K_moments()], [compare_a1_a2()].
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @examples
-#' # Basic usage
 #' fit <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
-#' print(fit)
+#' as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+#' fit$residuals$K
+#' # Repeat the integration at the fitted shape and rate.
+#' m <- exact_K_moments(50, fit$parameters$a, fit$parameters$b,
+#'                      M = 160, M_verify = 320, strict = TRUE)
+#' c(mean = m$mean, variance = m$var)
 #'
-#' # Inspect the selected-order match and independent verification
-#' achieved <- exact_K_moments(
-#'   50, fit$parameters$a, fit$parameters$b
-#' )
-#' cat(sprintf("Target E[K]=5, Achieved E[K]=%.10f\n", achieved$mean))
-#' cat(sprintf("Target Var=8, Achieved Var=%.10f\n", achieved$var))
+#' # Examine the stopping reason after allowing just one Newton step.
+#' short <- DPprior_a2_newton(50, 5, 8, max_iter = 1, use_fallback = FALSE)
+#' as.data.frame(short)[c("status", "scope", "usable")]
+#' short$computation$termination
 #'
-#' # Compare A1 vs A2 accuracy
-#' a1 <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-#' a1_mom <- exact_K_moments(
-#'   50, a1$parameters$a, a1$parameters$b
-#' )
-#' a2_mom <- exact_K_moments(
-#'   50, fit$parameters$a, fit$parameters$b
-#' )
-#' cat(sprintf("A1 mean error: %.6f\n", abs(a1_mom$mean - 5)))
-#' cat(sprintf("A2 mean error: %.2e\n", abs(a2_mom$mean - 5)))
-#'
-#' # View iteration trace (includes step size and Jacobian determinant)
-#' head(fit$computation$trace)
-#'
-#' @family elicitation
-#'
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_a2_newton <- function(J, mu_K, var_K,
                               a0 = NULL, b0 = NULL,
@@ -1707,6 +1664,17 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
                               verification_abs_tol = 1e-10,
                               verification_rel_tol = 1e-8,
                               verbose = FALSE) {
+  .dp_run_newton(J, mu_K, var_K, a0, b0, tol_F, tol_rel, tol_step,
+                 max_iter, damping, use_fallback, M, M_verify,
+                 verification_abs_tol, verification_rel_tol, verbose)
+}
+
+# The internal replay stops before building a fit. It cannot promote a
+# stored candidate or invoke validation recursively.
+.dp_run_newton <- function(J, mu_K, var_K, a0, b0, tol_F, tol_rel, tol_step,
+                           max_iter, damping, use_fallback, M, M_verify,
+                           verification_abs_tol, verification_rel_tol,
+                           verbose = FALSE, history_only = FALSE) {
   assert_valid_J(J)
   mu_K <- .dpprior_validate_scalar(
     mu_K, "mu_K", lower = 1, upper = J,
@@ -1714,10 +1682,13 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
     .subclass = "dpprior_moment_target_error"
   )
   var_K <- .dpprior_validate_scalar(
-    var_K, "var_K", lower = 0, lower_open = TRUE,
+    var_K, "var_K",
     .subclass = "dpprior_moment_target_error"
   )
-  .assert_feasible_K_moments(J, mu_K, var_K)
+  mu_K <- .dp_input_scalar(mu_K, "mu_K")
+  var_K <- .dp_input_scalar(var_K, "var_K")
+  domain <- .dp_assert_inverse(J, mu_K, var_K)
+  J <- as.integer(J)
   tol_F <- .dpprior_validate_scalar(
     tol_F, "tol_F", lower = 0, lower_open = TRUE,
     .subclass = "dpprior_control_error"
@@ -1760,6 +1731,25 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
   )
   verbose <- .dpprior_validate_control(verbose, "verbose", type = "logical")
 
+  # R's x["a"] is a named scalar. Its name is not part of the
+  # numerical request and must not change the shape of solver records.
+  damping <- .dp_input_scalar(damping, "damping")
+  use_fallback <- .dp_input_scalar(use_fallback, "use_fallback")
+  tol_F <- .dp_input_scalar(tol_F, "tol_F")
+  tol_rel <- .dp_input_scalar(tol_rel, "tol_rel")
+  tol_step <- .dp_input_scalar(tol_step, "tol_step")
+  verification_abs_tol <- .dp_input_scalar(verification_abs_tol, "verification_abs_tol")
+  verification_rel_tol <- .dp_input_scalar(verification_rel_tol, "verification_rel_tol")
+  if (is.numeric(a0) && is.null(dim(a0)) && !is.object(a0)) a0 <- .dp_input_scalar(a0, "a0")
+  if (is.numeric(b0) && is.null(dim(b0)) && !is.object(b0)) b0 <- .dp_input_scalar(b0, "b0")
+  original <- list(
+    J = J, mu_K = mu_K, var_K = var_K, a0 = a0, b0 = b0, tol_F = tol_F,
+    tol_rel = tol_rel, tol_step = tol_step, max_iter = max_iter,
+    damping = damping, use_fallback = use_fallback, M = M, M_verify = M_verify,
+    verification_abs_tol = verification_abs_tol, verification_rel_tol = verification_rel_tol
+  )
+  # Keep permissive stopping requests distinct from effective controls.
+  tol_step <- min(tol_step, 1e-10)
   M_required <- .a2_required_verification_order(M)
   verification_available <- M_required <= .QUADRATURE_MAX_NODES
   if (is.null(M_verify)) {
@@ -1780,6 +1770,7 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
         "verification_unavailable"
       )
     }
+    original$M_verify <- .dp_input_scalar(M_verify, "M_verify")
     M_verify <- .dpprior_validate_count(
       M_verify, "M_verify", minimum = M_required,
       maximum = .QUADRATURE_MAX_NODES,
@@ -1817,6 +1808,17 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
         NULL
       }
     )
+    if (!is.null(init)) {
+      start <- log(c(init$a, init$b))
+      if (any(!is.finite(start) | start < .LOG_BOUNDS_DEFAULT[1L] |
+              start > .LOG_BOUNDS_DEFAULT[2L])) {
+        # An automatically proposed start is replaceable. Never modify a
+        # user-supplied start or project the requested target.
+        a1_error <- simpleError("Automatic A1 start outside log-parameter bounds")
+        a1_error$code <- "a1_start_outside_bounds"
+        init <- NULL
+      }
+    }
     if (!is.null(init)) {
       a0 <- init$a
       b0 <- init$b
@@ -2045,6 +2047,37 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
     )
   }
 
+  # Keep the two fixed-order snapshots only if each agrees with an
+  # independent integral. A replacement requires its own solver and record.
+  supplement <- NULL
+  recovery_reason <- if (!solver_acceptable) "solver_did_not_converge" else
+    fresh_evidence$reason
+  if (solver_acceptable && isTRUE(fresh_evidence$passed)) {
+    check <- .dp_newton_certificate(J, a_star, b_star, target, M, M_verify,
+                                    tolerances, fresh_evidence)
+    supplement <- check$integration
+    if (!isTRUE(check$ok)) {
+      recovery_reason <- check$reason
+      fresh_evidence$passed <- FALSE
+      fresh_evidence$reason <- recovery_reason
+    }
+  }
+  if (!solver_acceptable || !isTRUE(fresh_evidence$passed)) {
+    # A deliberately shortened Newton run must retain its diagnostic
+    # outcome. Never bypass a caller's explicit no-fallback control.
+    if (use_fallback && max_iter >= 20L) {
+      history <- .dp_inverse_history(original, controls, attempts, recovery_reason)
+      if (history_only) return(history)
+      return(.dp_recover_inverse(domain, target, M, M_verify, tolerances,
+                                 controls, attempts, recovery_reason, history))
+    }
+    if (solver_acceptable && !is.null(fresh_evidence$reason) &&
+        startsWith(fresh_evidence$reason, "independent_")) {
+      .dp_stop_numerical_limit(domain, recovery_reason, attempts, NULL)
+    }
+  }
+
+  if (history_only) return(NULL)
   status <- if (solver_acceptable && isTRUE(fresh_evidence$passed) &&
                 at_boundary) {
     "boundary"
@@ -2077,7 +2110,7 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
       status, selected_method, fresh_evidence$reason
     ))
   }
-  .a2_schema_finite_result(
+  fit <- .a2_schema_finite_result(
     J = J, target = target, a = a_star, b = b_star,
     method = method, status = status, message = message,
     evidence = fresh_evidence, M = M, M_verify = M_verify,
@@ -2090,8 +2123,9 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
     legacy_status = legacy_status, legacy_usable = legacy_usable,
     legacy_verified = legacy_verified,
     legacy_termination = legacy_termination,
-    legacy_diagnostics = legacy_diagnostics
+    legacy_diagnostics = legacy_diagnostics, original = original
   )
+  .dp_direct_boundary(.dp_with_integration(fit, supplement))
 }
 
 
@@ -2190,22 +2224,27 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
   )
 }
 
-#' Verify A2-MN Moment Matching
+#' Check an A2-MN fit against both target moments
 #'
-#' Tests that the A2-MN solver achieves exact moment matching.
+#' Fit the Gamma parameters with [DPprior_a2_newton()] and compare
+#' the reported mean and variance of the cluster count with the
+#' targets at the specified number of units.
 #'
-#' @param J Integer; sample size.
-#' @param mu_K Numeric; target mean.
-#' @param var_K Numeric; target variance.
-#' @param tol Numeric; tolerance for verification.
-#' @param verbose Logical; if TRUE, print results.
+#' @param J Number of units, an integer from 3 to 500.
+#' @param mu_K Target mean strictly between 1 and `J`.
+#' @param var_K Target variance in the range given by [DPprior_a2_newton()].
+#' @param tol Absolute tolerance for each moment (default `1e-6`).
+#'   This controls the comparison after fitting.
+#' @param verbose If `TRUE`, print the moment errors and how fitting stopped.
 #'
-#' @return Logical; TRUE if verification passes.
+#' @return A logical value, returned invisibly. For `TRUE`, the fit must
+#'   have recorded status `"converged"` or `"boundary"`, both `usable` and
+#'   `verified` must be true, and both absolute errors must be below `tol`.
+#'   Invalid targets or a missing parameter pair can raise an error.
 #'
 #' @examples
 #' \dontrun{
-#' verify_a2_moment_matching(J = 50, mu_K = 5, var_K = 8)
-#'
+#' DPprior:::verify_a2_moment_matching(J = 50, mu_K = 5, var_K = 8)
 #' }
 #' @keywords internal
 verify_a2_moment_matching <- function(J, mu_K, var_K, tol = 1e-6, verbose = TRUE) {
@@ -2237,19 +2276,35 @@ verify_a2_moment_matching <- function(J, mu_K, var_K, tol = 1e-6, verbose = TRUE
 }
 
 
-#' Compare A1 vs A2 Accuracy
+#' Compare the moment errors before and after Newton refinement
 #'
-#' Compares the accuracy of A1 closed-form and A2 Newton methods.
+#' Evaluate the two Gamma priors at the same sample size. The first
+#' uses the starting values from [DPprior_a1()]. The second uses the
+#' fit from [DPprior_a2_newton()].
 #'
-#' @param J Integer; sample size.
-#' @param mu_K Numeric; target mean.
-#' @param var_K Numeric; target variance.
-#' @param verbose Logical; if TRUE, print comparison.
+#' @param J Number of units to cluster, from 3 to 500.
+#' @param mu_K,var_K Mean and variance of the occupied cluster count.
+#'   The pair must be suitable for both methods. In particular,
+#'   `var_K` must exceed `mu_K - 1` for the A1 calculation.
+#' @param verbose If `TRUE`, print a table comparing the two fits.
 #'
-#' @return A list with A1 and A2 results and error comparison.
+#' @details
+#' For each fit the residual is the Euclidean length of the two moment
+#' errors in their original units. The A1 moments are evaluated with a
+#' single quadrature order. Use [exact_K_moments()] with `M_verify`
+#' to check them. The ratio can be very large when the second residual
+#' is close to zero. Inspect the two errors separately before deciding
+#' whether the improvement matters.
+#'
+#' @return Invisibly, a list with `a1` and `a2`, each giving shape `a`,
+#'   rate `b`, fitted `mean` and `var`, and `residual`. The
+#'   `improvement_ratio` divides the first residual by the larger
+#'   of the second residual and `1e-15`.
 #'
 #' @examples
-#' compare_a1_a2(J = 50, mu_K = 5, var_K = 8)
+#' comparison <- compare_a1_a2(50, 5, 8, verbose = FALSE)
+#' rbind(initial = unlist(comparison$a1[c("mean", "var")]),
+#'       refined = unlist(comparison$a2[c("mean", "var")]))
 #'
 #' @export
 compare_a1_a2 <- function(J, mu_K, var_K, verbose = TRUE) {
@@ -2317,18 +2372,23 @@ compare_a1_a2 <- function(J, mu_K, var_K, verbose = TRUE) {
 }
 
 
-#' Run All A2-MN Verification Tests
+#' Check A2-MN on selected count targets
 #'
-#' Comprehensive verification suite for the A2-MN Newton solver.
+#' For 50 units, a mean of five, and a variance of eight, check the
+#' fitted moments, the iteration count (under ten), and the reduction
+#' in the residual norm from A1. Inspect the stopping code and check
+#' the columns of the iteration trace. At four additional targets the
+#' residual norm must be below `1e-6`. For 50 units with mean three and
+#' variance ten the limit is `1e-5`.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE`, print the individual checks and comparisons.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @return `TRUE` invisibly if all checks pass for these examples,
+#'   otherwise `FALSE` invisibly.
 #'
 #' @examples
 #' \dontrun{
-#' verify_a2_all()
-#'
+#' DPprior:::verify_a2_all()
 #' }
 #' @keywords internal
 verify_a2_all <- function(verbose = TRUE) {

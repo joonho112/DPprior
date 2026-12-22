@@ -381,7 +381,12 @@ test_that("positive interval masses cannot disappear under floating-point resolu
   target_v0_verification <-
     target$compatibility$views$target_v0$verification
   expect_false(target_v0_verification$positive_requested_groups_represented)
-  expect_gt(target_v0_verification$requested_group_masses[["inside_mass"]], 0)
+  # The legacy view encodes a vector containing missing tail masses as
+  # text. Compare the decoded value to the original subnormal request.
+  requested <- target_v0_verification$requested_group_masses[["inside_mass"]]
+  expect_gt(smallest_positive, 0)
+  expect_identical(target$request$K_interval$coverage, smallest_positive)
+  expect_identical(as.numeric(requested), smallest_positive)
   expect_identical(
     target_v0_verification$verification_group_masses[["inside_mass"]], 0
   )
@@ -936,4 +941,34 @@ test_that("interval truth controls are closed before construction", {
     ),
     class = "dpprior_bounds_error"
   )
+})
+
+
+test_that("target construction remains available before inverse identification", {
+  interval <- list(lower = 1L, upper = 2L, type = "hard_bounds", family = "maxent")
+  inputs <- list(
+    list(J = 2L, mu_K = 1.3, var_K = .21),
+    list(J = 2L, target_pmf = c(.7, .3)),
+    list(J = 2L, K_interval = interval)
+  )
+  for (args in inputs) {
+    target <- do.call(DPprior_target_K, args)
+    expect_true(target$verified)
+    expect_true(target$usable)
+    err <- tryCatch(do.call(DPprior_fit, args), error = identity)
+    expect_s3_class(err, "dpprior_nonidentifiable_error")
+    expect_error(DPprior_fit(2L, target_K = target), class = "dpprior_nonidentifiable_error")
+  }
+  expect_identical(err$request$K_interval, interval)
+  low <- DPprior_target_K(50, 5, 3)
+  expect_true(low$usable)
+  expect_error(DPprior_fit(50, target_K = low), class = "dpprior_infeasible_error")
+  expect_error(DPprior_fit(50, target_K = low, method = "A2-KL"),
+               class = "dpprior_infeasible_error")
+  expect_warning(
+    a1 <- DPprior_fit(50, 5, 3, method = "A1", a1_projection = "nearest",
+                      check_diagnostics = FALSE),
+    class = "dpprior_a1_projection_warning"
+  )
+  expect_identical(a1$method, "A1")
 })

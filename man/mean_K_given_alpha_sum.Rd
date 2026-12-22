@@ -1,19 +1,20 @@
 % Please edit documentation in R/03_moments_conditional.R
 \name{mean_K_given_alpha_sum}
 \alias{mean_K_given_alpha_sum}
-\title{Compute Conditional Mean via Direct Summation}
+\title{Direct sum for the conditional mean of the cluster count}
 \usage{
 mean_K_given_alpha_sum(J, alpha)
 }
 \arguments{
-\item{J}{Sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Concentration parameter (scalar).}
+\item{alpha}{Use one finite, positive concentration per call.}
 }
 \value{
-Numeric; conditional mean computed via summation.
+A single sum, \eqn{\sum_{r=0}^{J-1}\alpha/(\alpha+r)}{sum(r=0,...,J-1) alpha/(alpha+r)}.
 }
 \description{
-For verification purposes only.
+Compute the mean from the individual terms to compare with
+\code{\link[=mean_K_given_alpha]{mean_K_given_alpha()}}. The first denominator can lose precision for small \code{alpha}.
 }
 \keyword{internal}

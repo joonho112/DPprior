@@ -365,7 +365,7 @@ test_that("NegBin error decreases with J", {
 
 
 # =============================================================================
-# Phase 4 independent marginal-moment contract
+# Independent checks of the marginal moments
 # =============================================================================
 
 .adaptive_gamma_expectation <- function(f, a, b) {
@@ -450,7 +450,7 @@ test_that("marginal moments expose law-of-total-variance and verification metada
 })
 
 
-test_that("unverified and discrepant moment rules are explicitly approximate", {
+test_that("fixed rules stay approximate and a discrepancy requires independent recovery", {
   unverified <- exact_K_moments(50, 2, 1, M = 80L)
   expect_identical(unverified$status, "approximate")
   expect_identical(unverified$quadrature$reason, "fixed_order_unverified")
@@ -464,20 +464,31 @@ test_that("unverified and discrepant moment rules are explicitly approximate", {
     50, 0.5, 0.2, M = 80L, M_verify = 160L,
     abs_tol = 1e-12, rel_tol = 1e-10
   )
-  expect_identical(discrepant$status, "approximate")
-  expect_identical(discrepant$quadrature$reason, "higher_order_disagreement")
-  expect_false(discrepant$quadrature$verification_passed)
-  expect_identical(discrepant$mean, selected$mean)
-  expect_identical(discrepant$var, selected$var)
-  expect_identical(discrepant$decomposition, selected$decomposition)
-
+  expect_identical(discrepant$status, "converged")
+  evidence <- discrepant$quadrature$audit
+  expect_identical(evidence$original_reason, "higher_order_disagreement")
+  expect_identical(discrepant$quadrature$reason, "alternative_independently_verified")
+  expect_identical(evidence$independent$engine, "legendre")
+  expect_identical(evidence$alternative_verifier$engine, "chebyshev")
+  expect_false(identical(discrepant$var, selected$var))
+  oracle <- .adaptive_marginal_moments(50, .5, .2)
+  expect_equal(discrepant$mean, oracle[["mean"]], tolerance = 1e-10)
+  expect_equal(discrepant$var, oracle[["var"]], tolerance = 1e-10)
+  expect_equal(sum(unlist(discrepant$decomposition)), discrepant$var, tolerance = 1e-13)
   expect_error(
-    exact_K_moments(
-      50, 0.5, 0.2, M = 80L, M_verify = 160L,
-      abs_tol = 1e-12, rel_tol = 1e-10, strict = TRUE
-    ),
+    exact_K_moments(50, .5, .2, M = 80L, M_verify = 160L,
+                    abs_tol = 0, rel_tol = 0, strict = TRUE),
     class = "dpprior_marginal_convergence_error"
   )
+  expect_warning(
+    unresolved <- exact_K_moments(50, .5, .2, M = 80L, M_verify = 160L,
+                                  abs_tol = 0, rel_tol = 0),
+    class = "dpprior_marginal_warning"
+  )
+  expect_identical(unresolved$status, "approximate")
+  expect_identical(unresolved$mean, selected$mean)
+  expect_identical(unresolved$var, selected$var)
+  expect_false(unresolved$quadrature$verification_passed)
   expect_error(
     exact_K_moments(50, 2, 1, strict = TRUE),
     class = "dpprior_marginal_convergence_error"
@@ -566,8 +577,13 @@ test_that("marginal verification order honors required and unavailable ranges", 
 
 
 test_that("invalid variance decomposition fails with typed numerical error", {
+  checked <- .dp_gl_check
   testthat::local_mocked_bindings(
-    var_K_given_alpha = function(J, alpha) rep(-1e-8, length(alpha)),
+    .dp_gl_check = function(...) {
+      result <- checked(...)
+      result$within_alpha <- -1e-8
+      result
+    },
     .package = "DPprior"
   )
 
@@ -579,4 +595,89 @@ test_that("invalid variance decomposition fails with typed numerical error", {
     exact_K_moments(50, 2, 1),
     class = "dpprior_numerical_error"
   )
+})
+
+test_that("the analytical mass floor remains informative on a log scale", {
+  b <- .dp_log_first_bound(100L, .01, 1e-18)
+  expect_equal(exp(b), .649918503416457, tolerance = 1e-14)
+  expect_true(is.finite(.dp_log_first_bound(100L, .01, 1e-310)))
+  expect_equal(.dp_log_first_bound(2L, 1e300, 1e300), -1, tolerance = 1e-12)
+  expect_identical(.dp_check_count_limits(2, -20, -Inf, 1.5, .25), "nonfinite_bound_evidence")
+  expect_identical(.dp_check_count_limits(2, -20, -20-1e-14, 1.5, .25), "first_mass_uncertain")
+  expect_identical(.dp_check_count_limits(2, -20, -40, 1.5, .25), "first_mass_lower_bound")
+  expect_identical(.dp_check_count_limits(2, -20, -20, 2, 0), "mean_upper_bound")
+  expect_identical(.dp_check_count_limits(2, -20, -20, 1.5, .3), "variance_upper_bound")
+  expect_false(.dp_gl_check(100L, .01, 1e-18, 160L)$ok)
+  expect_true(.dp_gl_check(2L, .95, 5e-11, 160L)$ok)
+  expect_true(.dp_gl_check(100L, 8, 1, 160L)$stress)
+})
+
+test_that("verified moments cannot lose a Gamma tail shared by two rules", {
+  # Independent references from Bernoulli convolution and probability integration.
+  grid <- rbind(
+    c(100, .01, 1e-18, 31.773850925696784, 2024.0970618642634),
+    c(100, 1, 1e-14, 99.999999998635872, 5.5490927309986434e-9),
+    c(2, .95, 5e-11, 1.9999999978129464, 2.1870535296897126e-9),
+    c(3, 2, 1e-8, 2.9999999700000082, 2.9999997038395116e-8),
+    c(100, .5, 1e-14, 99.99988275884422, .005461091343576492),
+    c(5, 3, 1e-9, 4.999999995, 4.999999995e-9),
+    c(500, 54.2432515840017, .745977776925961, 150, 223.50000001968692)
+  )
+  for (i in seq_len(nrow(grid))) {
+    g <- grid[i, ]
+    m <- exact_K_moments(g[1], g[2], g[3], 160L, 320L, strict = TRUE)
+    expect_identical(m$status, "converged")
+    expect_lt(abs(m$mean - g[4]), 1e-8)
+    expect_lt(abs(m$var - g[5]), 1e-12 + 1e-9 * g[5])
+    expect_true(m$quadrature$audit$independent$ok)
+    if (i != 7L) expect_true(m$quadrature$audit$alternative_verifier$ok)
+  }
+  expect_warning(m <- K_moments(100, .01, 1e-18, 160L), class = "dpprior_marginal_warning")
+  expect_identical(attr(m, "marginal_metadata")$status, "approximate")
+})
+
+test_that("a missing independent calculation blocks apparent agreement", {
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(...) list(ok = FALSE, reason = "unresolved"),
+    .package = "DPprior"
+  )
+  expect_error(exact_K_moments(100L, 1, 1, 160L, 320L, strict = TRUE),
+               class = "dpprior_marginal_convergence_error")
+})
+
+test_that("integration evidence must identify the request and the error budget", {
+  x <- .dp_integrate_gamma(20L, 2, 1)
+  accept <- function(z) .dp_count_reference_ok(z, "legendre", 20L, 2, 1)
+  expect_true(accept(x))
+  for (key in c("engine", "inputs", "omitted_mass", "error", "grid_error",
+                "rounding_error", "raw_moment_tail_bounds", "nodes")) {
+    y <- x
+    y[[key]] <- NULL
+    expect_false(accept(y))
+  }
+  expect_false(accept(c(x, x["error"])))
+  expect_false(accept(within(x, nodes <- c(70000L, 80000L))))
+  expect_false(accept(within(x, nodes <- c(16L, 16L))))
+  expect_false(accept(within(x, engine <- "chebyshev")))
+  expect_false(accept(within(x, inputs[["b"]] <- 2)))
+  expect_false(accept(within(x, omitted_mass <- 1e-5)))
+  expect_false(accept(within(x, error <- rev(error))))
+  expect_false(accept(within(x, error[] <- 1e-25)))
+  expect_false(accept(within(x, value <- matrix(value))))
+  expect_false(accept(within(x, rounding_error[] <- 0)))
+  expect_false(accept(within(x, between_alpha <- between_alpha + 1)))
+})
+
+test_that("a failed GL rule is not relabelled as a used GL order", {
+  k <- exact_K_moments(2L, .01, 1e-310, 160L, 320L, strict = TRUE)
+  p <- pmf_K_marginal(2L, .01, 1e-310, compute_log_stirling(2L), M = 160L, M_verify = 320L, strict = TRUE)
+  for (m in list(k$quadrature, attr(p, "marginal_metadata"))) {
+    expect_identical(m$engine, "log-gamma-legendre")
+    expect_identical(m$orders$attempted, 320L)
+    expect_identical(m$orders$used, NA_integer_)
+    expect_identical(m$orders$reason, "quadrature_unavailable")
+    expect_identical(m$status, "converged")
+  }
+  expect_identical(k$quadrature$M_verification, NA_integer_)
+  expect_identical(attr(p, "marginal_metadata")$verification$M_verification, NA_integer_)
 })

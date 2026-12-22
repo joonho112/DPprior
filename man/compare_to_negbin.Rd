@@ -1,51 +1,44 @@
 % Please edit documentation in R/05_moments_marginal.R
 \name{compare_to_negbin}
 \alias{compare_to_negbin}
-\title{Compare Exact Moments to NegBin Approximation}
+\title{Compare count moments with the shifted negative binomial approximation}
 \usage{
 compare_to_negbin(J, a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter of Gamma prior.}
-
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M}{Number of quadrature nodes, by default 80.}
 }
 \value{
-A list with components:
-\describe{
-\item{\code{exact}}{List with exact mean and var}
-\item{\code{negbin}}{List with NegBin approximation mean and var}
-\item{\code{abs_error}}{Absolute errors (negbin - exact)}
-\item{\code{rel_error}}{Relative errors}
-}
+A list with \code{mean} and \code{var} in each of four entries.
+\code{exact} uses a single order of quadrature and \code{negbin} gives the
+approximation. Despite its name, \code{abs_error} is the signed
+difference, approximation minus numerical result. \code{rel_error}
+divides by the numerical result and uses \code{Inf} for zero variance.
+See \code{\link[=a1_moment_error]{a1_moment_error()}} for absolute errors and percentages.
 }
 \description{
-Compares exact marginal moments (via quadrature) to the Negative Binomial
-approximation from the A1 method for error analysis.
+At the given shape and rate, compare the A1 approximation with
+numerical integration of the finite-sample moments.
 }
 \details{
-The NegBin approximation (A1 method from Lee, 2026, Section 3.1) assumes:
-\deqn{K_J - 1 | \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
-
-where \eqn{c_J = \log(J)}. With \eqn{\alpha \sim \text{Gamma}(a, b)}:
-\deqn{E[K_J] \approx 1 + (a/b) \cdot c_J}
-\deqn{Var(K_J) \approx m \cdot (1 + m/a), \quad m = (a/b) \cdot c_J}
-
-This comparison helps diagnose when the A1 approximation is insufficient
-and exact A2 moment matching is needed.
+A1 approximates the count beyond the first by a Poisson variable
+with conditional mean \eqn{\alpha\log J}{alpha * log J}. Mixing over concentration
+gives a negative binomial variable with mean \eqn{m=(a/b)\log J}{m = (a/b) * log J}.
+The approximating count therefore has mean \eqn{1+m} and variance
+\eqn{m(1+m/a)}. See Lee (in press, online supplement B) as cited
+in \code{\link[=DPprior_a1]{DPprior_a1()}}.
 }
 \examples{
 \dontrun{
-# Large approximation error for small J
-compare_to_negbin(50, 1.5, 0.5)
-
-# Error decreases with J
-compare_to_negbin(300, 1.5, 0.5)
-
+# In this example relative errors fall even as the differences grow.
+DPprior:::compare_to_negbin(50, 1.5, 0.5)
+DPprior:::compare_to_negbin(300, 1.5, 0.5)
+# Here the approximation falls below both integrated moments.
+DPprior:::compare_to_negbin(50, 1.5, 15)$abs_error
 }
 }
 \keyword{internal}

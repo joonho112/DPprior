@@ -1,54 +1,42 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{quantile_K_given_alpha}
 \alias{quantile_K_given_alpha}
-\title{Quantile of K Given Alpha}
+\title{Quantiles of the cluster count at a fixed concentration}
 \usage{
 quantile_K_given_alpha(p, J, alpha, logS)
 }
 \arguments{
-\item{p}{Numeric; probability level(s) in \eqn{[0, 1]}. Can be scalar or vector.}
+\item{p}{One or more probabilities between zero and one, inclusive.}
 
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive Dirichlet process concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix returned by \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J}
+or a larger number of units.}
 }
 \value{
-Integer (or integer vector); the \eqn{p}-th quantile(s) of
-\eqn{K_J \mid \alpha}.
+An integer vector with one count for each probability, in
+the order supplied. For \code{p = 0} the answer is one, the smallest
+possible count. For \code{p = 1} it is \code{J}, even if a cumulative
+probability rounded to one at a smaller count.
 }
 \description{
-Computes the \eqn{p}-th quantile of \eqn{K_J \mid \alpha}, defined as
-the smallest \eqn{k} such that \eqn{P(K_J \leq k \mid \alpha) \geq p}.
-}
-\details{
-For \eqn{p = 0.5}, this gives the median. Note that for discrete
-distributions, the quantile is defined as the smallest value where
-the CDF meets or exceeds \eqn{p}.
-
-Edge cases:
-\itemize{
-\item \eqn{p = 0}: returns 1 (the lower endpoint of the support)
-\item \eqn{p = 1}: returns J (the maximum possible K)
-}
+Find the smallest number of occupied clusters \eqn{k} from one
+through \code{J} for which \eqn{P(K_J\leq k\mid\alpha)\geq p}{P(K_J <= k | alpha) >= p}. The
+median corresponds to \code{p = 0.5}.
 }
 \examples{
 logS <- compute_log_stirling(50)
-
-# Single quantile (median)
-quantile_K_given_alpha(0.5, 50, 2.0, logS)
-
-# Multiple quantiles
-quantile_K_given_alpha(c(0.25, 0.5, 0.75), 50, 2.0, logS)
-
-# Edge cases
-quantile_K_given_alpha(0, 50, 2.0, logS)  # Returns 1
-quantile_K_given_alpha(1, 50, 2.0, logS)  # Returns 50
+quantile_K_given_alpha(c(0, 0.25, 0.5, 0.75, 1), 50, 2, logS)
+# The median is the first count with cumulative probability at least 0.5.
+k <- quantile_K_given_alpha(0.5, 50, 2, logS)
+cdf <- cdf_K_given_alpha(50, 2, logS)
+c(below = cdf[k], through = cdf[k + 1])
 
 }
 \seealso{
-Other conditional_K:
+Other conditional counts:
 \code{\link[=cdf_K_given_alpha]{cdf_K_given_alpha()}},
 \code{\link[=cv_K_given_alpha]{cv_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
@@ -59,4 +47,5 @@ Other conditional_K:
 \code{\link[=pmf_K_given_alpha]{pmf_K_given_alpha()}},
 \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

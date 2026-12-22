@@ -1,94 +1,111 @@
 % Please edit documentation in R/07_jacobian.R
 \name{moments_with_jacobian}
 \alias{moments_with_jacobian}
-\title{Compute Marginal Moments and Jacobian Simultaneously}
+\title{Differentiate the mean and variance of the cluster count}
 \usage{
 moments_with_jacobian(J, a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{J}{Integer; sample size (number of observations/sites).}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha} (> 0).}
+\item{a, b}{Positive, finite shape and rate of the Gamma prior for
+the concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha} (> 0).}
-
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M}{Number of quadrature nodes for the moments, from 10 to
+512 (default 80). Orders above 256 leave no room for the required
+second calculation of the derivatives.}
 }
 \value{
-A named list with components:
-\describe{
-\item{\code{mean}}{Marginal mean \eqn{E[K_J]}}
-\item{\code{var}}{Marginal variance \eqn{Var(K_J)}}
-\item{\code{jacobian}}{2x2 Jacobian matrix with structure:
-\deqn{J_F = \begin{bmatrix} \partial M_1/\partial a & \partial M_1/\partial b \\
-                                 \partial V/\partial a & \partial V/\partial b \end{bmatrix}}}
-\item{\code{derivative_diagnostics}}{Order-refinement status, tolerances,
-and quadrature orders used for the score derivatives.}
-\item{\code{conditioning}}{Scale-aware singularity diagnostics for both
-shape-rate and solver log-parameterizations.}
+A list with five components.
+\itemize{
+\item \code{mean} and \code{var} are the marginal moments.
+\item \code{jacobian} is a two-by-two matrix. Rows \code{dM1} and \code{dV} correspond
+to the mean and variance. Columns \code{da} and \code{db} correspond to
+shape and rate. Multiply the columns by \code{a} and \code{b}, respectively,
+to obtain the derivatives with respect to their logarithms.
+\item \code{derivative_diagnostics} gives the orders, tolerances, differences,
+and verification results. Check \code{status} before using the matrix.
+An \code{"approximate"} result is for inspection only.
+\item \code{conditioning} describes sensitivity to numerical error on the
+original (\code{raw}) and log (\code{solver}) scales. Its \code{status} uses the
+log scale. If the derivatives fail verification, \code{status} is
+\code{"unverified"} and \code{computed_status} retains the numerical
+classification, except for confirmed singularity at \code{J = 1} or 2.
 }
 }
 \description{
-Computes quadrature approximations to the marginal moments
-\eqn{M_1 = E[K_J]} and \eqn{V = Var(K_J)}
-along with the Jacobian matrix of the moment map \eqn{F(a,b) = (M_1, V)}
-using score function identities.
+At a fixed number of units \code{J}, calculate the marginal mean and
+variance of the number of occupied clusters, \eqn{K_J}. The Jacobian
+shows how these moments change as the Gamma shape or rate changes
+with the other parameter held fixed.
 }
 \details{
-This function uses the score identity (Lee, 2026, Section 3.2, Corollary 1)
-to compute derivatives without finite differences:
-\deqn{\frac{\partial}{\partial\theta} E[f(\alpha)] = E[f(\alpha) \cdot s_\theta(\alpha)]}
+Write \eqn{M_1 = E[K_J]} and \eqn{V = \mathrm{Var}(K_J)}{V = Var(K_J)}. Given
+\eqn{\alpha}{alpha}, let \eqn{\kappa}{kappa} and \eqn{v} denote the conditional
+mean and variance. The calculation uses finite sums for these
+quantities and adds the two nonnegative contributions
+\eqn{E[v]} and \eqn{\mathrm{Var}(\kappa)}{Var(kappa)} to obtain the variance.
 
-The Jacobian components are computed as:
-\itemize{
-\item \eqn{\partial M_1/\partial \theta =
-    E[(\mu_J(\alpha)-1) \cdot s_\theta(\alpha)]}
-\item \eqn{\partial V/\partial \theta = \partial E[v_J]/\partial \theta +
-             \partial E[\mu_J^2]/\partial \theta - 2 M_1 \partial M_1/\partial \theta}
+Let \eqn{h} be a bounded function of \eqn{\alpha}{alpha} that does
+not depend on shape or rate. For \eqn{\theta}{theta} equal to \eqn{a}
+or \eqn{b}, write \eqn{s_\theta}{s_theta} for the Gamma score.
+Differentiating under the integral gives the usual score identity
+\deqn{\partial_\theta E[h(\alpha)] = E[h(\alpha)s_\theta(\alpha)].}{d E[h(alpha)]/d theta = E[h(alpha) * s_theta(alpha)].}
+Lee (in press, online supplement C) applies this identity to the
+conditional count moments to obtain
+\deqn{\partial_\theta M_1 = E[(\kappa - 1)s_\theta],}{d M_1/d theta = E[(kappa-1) * s_theta],}
+\deqn{\partial_\theta V =
+ E[(v + \kappa^2 - 1)s_\theta] - 2 M_1\partial_\theta M_1.}{d V/d theta = E[(v+kappa^2-1) * s_theta] - 2*M_1 * d M_1/d theta.}
+The conditional mean and raw second moment tend to one as \eqn{\alpha}{alpha} tends to
+zero. Subtracting one leaves the derivatives unchanged because the
+score has mean zero. It reduces the effect of the logarithm in
+\code{\link[=score_a]{score_a()}} near zero.
 }
-Subtracting the exact zero-concentration limits is an exact control variate
-because \eqn{E[s_\theta(\alpha)]=0}. It removes the spurious constant times
-\code{log(alpha)} term that otherwise dominates finite-order shape-score
-quadrature. Derivatives are recomputed at a distinct higher order when the
-supported ceiling permits; the returned diagnostic is \code{converged} only
-when a full scheduled refinement is available and the two orders meet the
-release mixed error budget
-\code{5e-5 + 2e-3 * max(abs(selected), abs(verification))} componentwise.
+\section{Numerical checks}{
 
-\strong{Numerical Considerations:}
-\itemize{
-\item The score function \code{s_a} contains \code{log(alpha)}, which causes
-slower quadrature convergence compared to moment computation.
-\item The score calculation uses at least 80 nodes and a distinct higher
-order when available; both orders are retained in diagnostics.
-\item Conditional moments use stable finite sums without a small-alpha
-threshold or negative clipping.
-\item The returned marginal variance uses the non-negative within/between
-decomposition rather than cancellation-prone second-moment
-subtraction.
-\item Conditioning status is based on the solver-relevant log-parameter
-Jacobian, not on an unscaled determinant alone.
+The first score calculation uses \code{M_score = max(M, 80)} nodes.
+The second uses twice that many. The function returns the second
+Jacobian when available. If the second order exceeds 512, it returns
+the first Jacobian with \code{M_verification = NA} and \code{status = "approximate"}.
+
+For \code{"converged"}, corresponding derivatives \code{x} and \code{y} must differ
+by at most \code{5e-5 + 2e-3 * max(abs(x), abs(y))} on both parameter
+scales. \code{\link[=exact_K_moments]{exact_K_moments()}} checks the moments and can supply them
+from its alternative integration method.
+
+Both score calculations must also agree with five-point differences
+of moments obtained by independent integration. The steps in log
+shape and log rate are 0.004 and 0.002. Estimated uncertainty
+includes the change with step size and propagated integration errors.
+
+For \code{J >= 3}, the derivative of variance with respect to log shape
+at fixed mean must be negative in all three calculations. For the
+independent slope \eqn{s} and uncertainty \eqn{u}, set
+\eqn{T = 0.1(|s| - u)}. Each score slope must differ from \eqn{s}
+by at most \eqn{T - u}, with \eqn{0 < u \le T/10}{0 < u <= T/10}. Both log-scale
+matrices must have the same conditioning classification throughout
+the reference interval for the reciprocal condition number. This
+interval uses singular-value perturbation bounds and the estimated
+numerical errors. At \code{J = 1} and \code{J = 2} the required ranks are zero
+and one, respectively. Neither case identifies both Gamma parameters.
 }
-}
+
 \examples{
-# Compute moments and Jacobian for J=50, a=2, b=1
-result <- moments_with_jacobian(J = 50, a = 2.0, b = 1.0)
-print(result$mean)      # E[K_J]
-print(result$var)       # Var(K_J)
-print(result$jacobian)  # 2x2 Jacobian matrix
-
-# Use in Newton iteration
-target <- c(5.0, 8.0)  # Target (E[K], Var(K))
-current <- c(result$mean, result$var)
-residual <- current - target
-delta <- solve(result$jacobian, -residual)
+z <- moments_with_jacobian(J = 50, a = 2, b = 1)
+c(mean = z$mean, variance = z$var)
+z$derivative_diagnostics$status
+z$conditioning$status
+z$jacobian
+z$jacobian["dM1", "da"]  # Local slope of the mean with respect to shape
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{exact_K_moments}} for moments only,
-\code{\link{score_a}}, \code{\link{score_b}} for score functions
+\code{\link[=exact_K_moments]{exact_K_moments()}}, \code{\link[=score_a]{score_a()}}, \code{\link[=score_b]{score_b()}},
+\code{\link[=verify_jacobian]{verify_jacobian()}}, \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}}.
 }

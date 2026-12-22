@@ -184,14 +184,19 @@ test_that("single-fit captions name status, verification, and estimand", {
   expect_match(a1_alpha$labels$caption, "mode=a1_proxy")
   expect_match(a1_alpha$labels$caption, "status=approximate")
   expect_match(a1_alpha$labels$caption, "verified=no")
+  expect_match(a1_alpha$labels$caption, "scope=initialization_only")
+  expect_match(a1_alpha$labels$caption, "usable=no")
   expect_match(a1_alpha$labels$caption, "estimand=Gamma concentration")
 
   a2_K <- plot_K_prior(.viz18_a2(), show = FALSE)
+  expect_match(a2_K$labels$caption, "scope=fit_only")
+  expect_match(a2_K$labels$caption, "complete=yes")
   expect_match(a2_K$labels$caption, "target estimand=")
   expect_match(a2_K$labels$caption, "achieved estimand=")
 
   legacy_w <- plot_w1_prior(.viz18_legacy(), show = FALSE)
   expect_match(legacy_w$labels$caption, "mode=dual_legacy")
+  expect_match(legacy_w$labels$caption, "scope=history_only")
   expect_match(legacy_w$labels$caption, "deprecated legacy dual fit")
 })
 
@@ -263,9 +268,15 @@ test_that("canonical fit access bypasses poisoned fit accessors", {
       calls <<- calls + 1L
       stop("poison bracket")
     }, envir = environment())
-    expect_s3_class(plot_alpha_prior(.viz18_a2(), show = FALSE), "ggplot")
-    expect_s3_class(plot_K_prior(.viz18_a2(), show = FALSE), "ggplot")
-    expect_s3_class(plot_w1_prior(.viz18_a2(), show = FALSE), "ggplot")
+    fit <- .viz18_a2()
+    for (draw in list(plot_alpha_prior, plot_K_prior, plot_w1_prior)) {
+      expect_null(draw(fit, engine = "base", show = FALSE))
+      if (requireNamespace("ggplot2", quietly = TRUE)) {
+        expect_s3_class(draw(fit, show = FALSE), "ggplot")
+      } else {
+        expect_null(draw(fit, show = FALSE))
+      }
+    }
     expect_identical(calls, 0L)
   })
 })
@@ -326,6 +337,10 @@ test_that("dual summary is hard-constraint or soft-tradeoff specific", {
       .dpprior_compute_summary(a = baseline$a, b = baseline$b, J = J),
       .dpprior_compute_summary(a = current$a, b = current$b, J = J)
     )
+    expect_identical(dual$current$core$schema, "dpprior.result/2")
+    expect_identical(dual$baseline$core$scope, "fit_only")
+    expect_identical(table$data$Dual[table$data$Metric == "Scope"],
+                     as.data.frame(case$fit)$scope)
     expect_true(case$required %in% table$data$Metric)
     expect_false(case$absent %in% table$data$Metric)
   }
@@ -736,6 +751,8 @@ test_that("mixed curve failures create visible gaps without imputation", {
   expect_identical(view$available_points, 2L)
   expect_identical(view$unavailable_points, 1L)
   expect_identical(view$line_data$segment, c(1L, 2L))
+  expect_true(all(view$line_data$approved))
+  expect_false(view$data$approved[view$data$lambda == 0.7])
   expect_null(plot_tradeoff_curve(
     curve, metric = "K_loss", engine = "base", show = FALSE
   ))
@@ -794,4 +811,54 @@ test_that("threshold and fit contracts fail closed", {
     plot_alpha_prior(flat, show = FALSE),
     class = "dpprior_schema_unsupported_error"
   )
+})
+
+test_that("the plot PMF preserves the actual selected and verification engines", {
+  regular <- .dpprior_get_K_pmf(20L, 2, 1, M = 80L)
+  expect_true(regular$verified)
+  expect_false(regular$provenance$is_fallback)
+  recovered <- .dpprior_get_K_pmf(100L, 0.037, 0.037, M = 80L)
+  expect_true(recovered$verified)
+  expect_true(recovered$provenance$is_fallback)
+  expect_identical(recovered$provenance$selected_method, "log-gamma-legendre")
+  expect_identical(recovered$provenance$verification_method, "chebyshev")
+})
+
+test_that("a fresh PMF does not approve an incomplete request", {
+  skip_if_not_installed("ggplot2")
+  testthat::local_mocked_bindings(
+    .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
+  error <- tryCatch(DPprior_fit(20L, 5, 8, method = "A2-MN", M = 80L),
+                    error = identity)
+  expect_s3_class(error, "dpprior_diagnostics_approximation_error")
+  fit <- unserialize(serialize(error$result, NULL))
+  core <- .dpprior_visualization_fit_view(fit)$core
+  expect_identical(core$scope, "incomplete")
+  expect_false(core$usable || core$verified || core$complete)
+  for (type in c("alpha", "K", "w1")) {
+    figure <- plot(fit, type = type, engine = "ggplot2", show = FALSE)
+    expect_match(figure$labels$caption, "scope=incomplete")
+    expect_match(figure$labels$caption, "usable=no")
+  }
+})
+
+test_that("a finite parameter-boundary candidate is drawn separately", {
+  source <- .viz18_a2()
+  limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
+  curve <- compute_tradeoff_curve(
+    20L, list(mu_K = 4, var_K = 8), lambda_seq = c(0.2, 0.5, 1),
+    target = list(metric = "wsb_mean", relation = "target", value = 0.9),
+    M = 80L, M_verify = 160L, log_bounds = limits
+  )
+  view <- .dpprior_visualization_curve_view(curve, "K_loss")
+  boundary <- view$data$scope == "boundary_review"
+  expect_true(any(boundary & view$data$available))
+  expect_false(any(view$data$approved[boundary]))
+  expect_true(all(view$line_data$approved))
+  expect_false(any(view$line_data$lambda %in% view$data$lambda[boundary]))
+  .viz18_null_device(plot_tradeoff_curve(curve, "K_loss", engine = "base"))
+  skip_if_not_installed("ggplot2")
+  p <- plot_tradeoff_curve(curve, "K_loss", show = FALSE)
+  expect_match(p$labels$caption, "boundary_review")
+  expect_silent(.viz18_null_device(print(p)))
 })

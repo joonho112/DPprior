@@ -1,45 +1,30 @@
 % Please edit documentation in R/00_constants.R
 \name{softmax}
 \alias{softmax}
-\title{Numerically Stable Softmax}
+\title{Convert log weights to probabilities}
 \usage{
 softmax(x)
 }
 \arguments{
-\item{x}{Numeric vector of log-odds or arbitrary real values.}
+\item{x}{Nonempty numeric vector of log weights.}
 }
 \value{
-Numeric vector of probabilities summing to 1.
+A probability vector proportional to \eqn{\exp(x_i)}{exp(x_i)}.
+If any entries are \code{Inf}, they share all the mass equally.
+Otherwise a nonfinite maximum, including a vector of only
+\code{-Inf} values, raises an error.
 }
 \description{
-Computes the softmax transformation of a numeric vector, returning
-a probability vector that sums to 1.
-}
-\details{
-The softmax function is defined as:
-\deqn{p_i = \frac{\exp(x_i)}{\sum_j \exp(x_j)}}
-
-This implementation subtracts the maximum value before exponentiating
-to ensure numerical stability for extreme inputs.
-
-Special cases:
-\itemize{
-\item If \code{x} contains \code{Inf} values, the probability mass is
-split uniformly across all \code{Inf} entries.
-\item Empty vector throws an error.
-}
+Subtract the largest log weight before exponentiation to avoid
+overflow. Adding a constant to every finite log weight leaves the
+probabilities unchanged.
 }
 \examples{
 \dontrun{
-softmax(c(1, 2, 3))
-sum(softmax(c(1, 2, 3)))
-
-# Works with extreme values
-softmax(c(1000, 1001, 1002))
-
-# Inf handling
-softmax(c(1, Inf, Inf))
-
+DPprior:::softmax(c(1, 2, 3))
+sum(DPprior:::softmax(c(1, 2, 3)))
+DPprior:::softmax(c(1000, 1001, 1002))
+DPprior:::softmax(c(1, Inf, Inf))
 }
 }
 \keyword{internal}

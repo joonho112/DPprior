@@ -1,7 +1,7 @@
 % Please edit documentation in R/13_error_bounds.R
 \name{find_a1_threshold_J}
 \alias{find_a1_threshold_J}
-\title{Find Threshold J for A1 Adequacy}
+\title{Find the first sample size tested that meets both A1 error targets}
 \usage{
 find_a1_threshold_J(
   a,
@@ -19,57 +19,57 @@ find_a1_threshold_J(
 )
 }
 \arguments{
-\item{a, b}{Numeric; Gamma hyperparameters.}
+\item{a, b}{Positive finite Gamma shape and rate, respectively.}
 
-\item{target_error}{Numeric; target relative error for mean (default: 5\%).}
+\item{target_error}{Positive relative error limit for the mean, expressed
+as a fraction. The default \code{0.05} allows errors below five percent.}
 
-\item{target_var_error}{Numeric; target relative error for variance
-(default: 2 * target_error).}
+\item{target_var_error}{Positive relative error limit for the variance,
+also a fraction. \code{NULL} sets it to twice \code{target_error}.}
 
-\item{J_min, J_max}{Integer; search range for J.}
+\item{J_min, J_max}{First sample size and upper limit, integers satisfying
+\eqn{1 \le J_{\min} \le J_{\max} \le 500}{1 <= J_min <= J_max <= 500}.}
 
-\item{step}{Integer; step size for search.}
+\item{step}{Positive integer increment in sample size.}
 
-\item{M}{Selected quadrature order for every exact-moment evaluation.}
+\item{M}{Gauss-Laguerre order for the integrated moments, from 1 to 512.}
 
-\item{M_verify}{Optional independent verification order.}
+\item{M_verify}{Optional second order from \code{max(2*M, M+40)} to 512.}
 
-\item{abs_tol, rel_tol}{Non-negative quadrature comparison tolerances.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances for
+comparing quadrature results.}
 
-\item{strict}{Logical; require every scanned exact-moment result to be
-verified.}
+\item{strict}{If \code{TRUE}, supply \code{M_verify}. The function stops if the
+integrated moments fail verification at any sample size examined.}
 }
 \value{
-Integer; minimum scanned J achieving target accuracy, or NA if not
-found. A \code{"threshold_metadata"} attribute records every scan point
-and whether the conclusion is verified or provisional.
+The first integer tested that meets both targets, or \code{NA_integer_}
+if none does. The \code{"threshold_metadata"} attribute records the results
+in \code{scan}. The conclusion is provisional unless the integrated moments
+passed verification at every sample size examined.
 }
 \description{
-Determines the minimum sample size J for which the A1 approximation
-achieves target accuracy in moment matching.
+Hold the Gamma prior fixed and compare the A1 mean and variance of
+\eqn{K_J} with the corresponding integrated moments. The search uses
+\eqn{c_J = \log J}{c_J = log J} at each sample size.
 }
 \details{
-Searches over J values to find the smallest J where:
-\itemize{
-\item Mean relative error < target_error
-\item Variance relative error < target_var_error
-}
-
-Note: For many parameter combinations, especially with high \eqn{E[\alpha]},
-the A1 approximation may never achieve low errors within practical J ranges.
-In such cases, A2 refinement is recommended.
+The search examines \code{seq(J_min, J_max, by = step)} in order. It divides
+the percentage errors from \code{\link[=a1_moment_error]{a1_moment_error()}} by 100 and stops when both
+fractions are strictly below their limits. The stored errors remain in
+percent. The result makes no claim about skipped or larger sample sizes.
+If no size examined meets both targets, consider refining the fit with A2.
 }
 \examples{
 \dontrun{
-# Find threshold for 5\% mean error
-find_a1_threshold_J(a = 1, b = 2)
-
-# For higher E[alpha], threshold may not exist
-find_a1_threshold_J(a = 2, b = 1)  # Likely returns NA
+# Both searches are provisional without a second quadrature order.
+x <- DPprior:::find_a1_threshold_J(a = 1, b = 2)
+as.integer(x)
+attr(x, "threshold_metadata")$status
+as.integer(DPprior:::find_a1_threshold_J(a = 2, b = 1))
 }
-
 }
 \seealso{
-\code{\link{a1_moment_error}}, \code{\link{DPprior_error_bounds}}
+\code{\link[=a1_moment_error]{a1_moment_error()}}, \code{\link[=DPprior_error_bounds]{DPprior_error_bounds()}}
 }
 \keyword{internal}

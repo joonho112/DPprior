@@ -508,7 +508,7 @@ test_that("verify_jacobian_all completes", {
 
 
 # =============================================================================
-# Phase 4 Independent Jacobian and Conditioning Gates
+# Independent checks of the Jacobian and its conditioning
 # =============================================================================
 
 test_that("J=1 is exact and low-support Jacobians are diagnosed", {
@@ -584,12 +584,16 @@ test_that("score Jacobian meets the independent adaptive release grid", {
       case$J, case$a, case$b
     )
     error <- abs(production$jacobian - reference)
-    budget <- 5e-5 + 2e-3 * abs(reference)
+    budget <- 5e-5 / rep(pmax(c(case$a, case$b), 1), each = 2L) + 2e-3 * abs(reference)
 
     data.frame(
       max_abs = max(error),
       max_scaled_rel = max(error / pmax(abs(reference), 1e-5)),
       max_budget_ratio = max(error / budget),
+      selected_within_budget = all(
+        abs(production$derivative_diagnostics$selected - reference) <= budget
+      ),
+      independently_verified = isTRUE(production$derivative_diagnostics$independent$passed),
       derivative_status = production$derivative_diagnostics$status,
       conditioning_status = production$conditioning$status,
       stringsAsFactors = FALSE
@@ -600,7 +604,11 @@ test_that("score Jacobian meets the independent adaptive release grid", {
   expect_true(all(metrics$max_budget_ratio <= 1))
   expect_lt(max(metrics$max_scaled_rel), 0.002)
   expect_lt(max(metrics$max_abs), 0.08)
-  expect_true(all(metrics$derivative_status == "converged"))
+  # Even if the higher order is accurate, do not certify an inaccurate
+  # selected score rule. This catches J=2, a=.2, b=.1 in this grid.
+  expect_identical(metrics$derivative_status == "converged",
+                   metrics$selected_within_budget)
+  expect_identical(metrics$independently_verified, metrics$selected_within_budget)
   expect_true(all(metrics$conditioning_status[grid$J == 2L] == "singular"))
   expect_true(all(
     metrics$conditioning_status[grid$J > 2L] == "well_conditioned"
@@ -645,7 +653,7 @@ test_that("derivative diagnostics retain order provenance and honest status", {
   expect_identical(refined$derivative_diagnostics$status, "converged")
   expect_equal(
     refined$mean,
-    exact_K_moments(100, 0.1, 0.2, M = 80L)$mean,
+    exact_K_moments(100, 0.1, 0.2, M = 80L, M_verify = 160L, strict = TRUE)$mean,
     tolerance = 1e-12
   )
 
@@ -659,7 +667,7 @@ test_that("derivative diagnostics retain order provenance and honest status", {
   expect_false(ceiling_limited$derivative_diagnostics$full_refinement)
   expect_identical(
     ceiling_limited$derivative_diagnostics$reason,
-    "ceiling_limited_refinement"
+    "verification_unavailable"
   )
 
   verifier <- verify_jacobian(
@@ -712,7 +720,7 @@ test_that("Jacobian moments retain tiny non-degenerate marginal variance", {
   result <- moments_with_jacobian(
     J = 100L, a = 1e-6, b = 1e12, M = 80L
   )
-  reference <- exact_K_moments(
+  reference <- .marginal_moments_fixed(
     J = 100L, a = 1e-6, b = 1e12, M = 80L
   )
 
@@ -764,10 +772,217 @@ test_that("Jacobian public controls fail with typed conditions", {
   pure_relative_at_zero <- verify_jacobian(
     1, 1, 1, abs_tol = 0, rel_tol = 0.005, verbose = FALSE
   )
-  expect_identical(pure_relative_at_zero$status, "approximate")
+  # For J=1 the conditional and marginal laws are both exactly degenerate.
+  expect_identical(pure_relative_at_zero$status, "converged")
+  expect_true(all(pure_relative_at_zero$analytic == 0))
+  expect_true(all(pure_relative_at_zero$numeric == 0))
+  expect_true(all(pure_relative_at_zero$budget_ratio == 0))
   expect_true(all(is.finite(pure_relative_at_zero$budget_ratio)))
   expect_error(
     verify_score_expectation(1, 1, verbose = NA),
     class = "dpprior_control_error"
   )
+})
+
+# Near a fixed-concentration limit, an adaptive integral over (-Inf, Inf)
+# can skip the peak. Integrate the Gamma Laplace transform instead.
+.jacobian_test_laplace <- function(J, a, b) {
+  i <- seq_len(J - 1L)
+  harmonic <- c(0, cumsum(1 / i))
+  # For p_i=alpha/(alpha+i), p_i*p_j=(j*p_j-i*p_i)/(j-i).
+  c2 <- 1 + 2 * i * (harmonic[i] - harmonic[J - i])
+  raw <- function(coeff) {
+    integrand <- function(s) {
+      t <- exp(s)
+      kernel <- drop(exp(-outer(t, i)) %*% (i * coeff))
+      t * (-expm1(-a * log1p(t / b))) * kernel
+    }
+    stats::integrate(integrand, -55, 5, rel.tol = 1e-12, abs.tol = 1e-11)$value
+  }
+  m <- raw(rep(1, J - 1L))
+  c(1 + m, raw(c2) - m^2)
+}
+
+test_that("log-scale Jacobians are checked on both sides of the research CV cutoff", {
+  cases <- list(
+    c(50, 14408.961317393358, 12224.031663930095, 5, 3.2225),
+    c(100, 9704.5882439956076, 7001.9346139945837, 6.5, 4.5245),
+    c(50, 0.052633287609862918, 0.0090498701428254266, 5, 90),
+    c(50, 0.0037740625857248977, 0.00012637090391940121, 2, 38.4)
+  )
+  for (case in cases) {
+    J <- case[1L]
+    pars <- case[2:3]
+    result <- moments_with_jacobian(J, pars[1L], pars[2L], M = 160L)
+    d <- result$derivative_diagnostics
+    expect_true(d$moment_verification$passed)
+    expect_equal(c(result$mean, result$var), case[4:5], tolerance = 1e-8)
+    finite_difference <- function(h) {
+      vapply(1:2, function(k) {
+        f <- function(j) {
+          p <- pars
+          p[k] <- p[k] * exp(j * h)
+          .jacobian_test_laplace(J, p[1L], p[2L])
+        }
+        (f(-2) - 8*f(-1) + 8*f(1) - f(2)) / (12*h)
+      }, numeric(2L))
+    }
+    reference <- finite_difference(0.001)
+    expect_lt(max(abs(reference - finite_difference(0.002))), 1e-7)
+    budget <- rep(pmin(1, pars), each = 2L) * 5e-5 + 2e-3 * abs(reference)
+    selected <- d$selected %*% diag(pars)
+    refined <- d$verification %*% diag(pars)
+    score_ok <- all(abs(selected-reference) <= budget & abs(refined-reference) <= budget)
+    expect_identical(d$status == "converged", score_ok)
+    if (pars[1L] > 9000) {
+      expect_true(score_ok)
+      expect_true(d$independent$passed)
+      expect_lt(max(abs(refined-reference)), 1e-6)
+    } else {
+      expect_false(score_ok)
+      expect_identical(d$status, "approximate")
+    }
+  }
+})
+
+test_that("equal quadrature orders' outcomes alone cannot certify a score", {
+  x <- moments_with_jacobian(50, 0.052633287609862918, 0.0090498701428254266, 160L)
+  d <- x$derivative_diagnostics
+  expect_lte(d$max_budget_ratio, 1)
+  expect_false(d$independent$selected$passed)
+  expect_true(d$independent$refined$passed)
+  expect_identical(d$reason, "independent_derivative_disagreement")
+  expect_identical(d$status, "approximate")
+})
+
+test_that("fixed-mean slopes and reciprocal condition grades agree with independent references", {
+  # Finite Gamma derivatives from differentiated Laplace integrals, also
+  # checked by an independent central-moment expansion for large shapes.
+  cases <- rbind(
+    c(50, 3e6, 3e6, -2.6903228193565985e-6, 3.125079893388411e-7),
+    c(50, 1e7, 1e7, -8.070969188393009e-7, 9.375245870435054e-8),
+    c(50, 1906507.9900213243, 1617428.7301036259, -5.330763516966167e-6, 5.638370480060421e-7),
+    c(50, 1e8, 1e8, -8.070969470089123e-8, 9.375248258111194e-9),
+    c(50, 5e8, 5e8, -1.6141938990257556e-8, 1.875049694069818e-9),
+    c(50, 7e8, 7e8, -1.1529956424167608e-8, 1.3393212122155628e-9),
+    c(50, 1e9, 1e9, -8.070969498258735e-9, 9.375248496878828e-10),
+    c(50, 2e9, 2e9, -4.0354847499118565e-9, 4.687624255071849e-10),
+    c(50, 1e10, 1e10, -8.070969501075696e-10, 9.375248520755592e-11),
+    c(3, 1e8, 1e8, -1.1764705837946942e-9, 1.2157598431534905e-9),
+    c(3, 2750000, 27500, -1.3749680372858674e-10, 1.2235485289650232e-9),
+    c(3, 2e6, 2e6/12, -8.890005099045469e-9, 1.4526811590092619e-8),
+    c(10, 3e6, 93750, -2.8611204024573913e-7, 9.807849019359350e-8)
+  )
+  for (i in seq_len(nrow(cases))) {
+    J <- cases[i, 1]
+    a <- cases[i, 2]
+    b <- cases[i, 3]
+    s <- cases[i, 4]
+    rc <- cases[i, 5]
+    grade <- if (rc <= sqrt(.Machine$double.eps)) "ill_conditioned" else "well_conditioned"
+    v <- moments_with_jacobian(J, a, b)
+    d <- v$derivative_diagnostics
+    g <- d$independent
+    if (i <= 3L) expect_identical(d$status, "converged")
+    if (d$status == "converged") {
+      expect_true(g$passed && v$conditioning$verified)
+      expect_identical(v$conditioning$status, grade)
+      expect_lte(g$rcond_interval$lower, rc)
+      expect_gte(g$rcond_interval$upper, rc)
+      for (checked in list(g$selected, g$refined)) {
+        expect_lte(abs(checked$profile_sensitivity / s - 1), .10)
+        expect_true(checked$condition_passed && checked$profile_passed)
+      }
+    } else {
+      expect_identical(d$status, "approximate")
+      expect_false(v$conditioning$verified)
+      expect_identical(v$conditioning$status, "unverified")
+      expect_identical(v$conditioning$solver$status, "unverified")
+      expect_true(is.character(v$conditioning$solver$computed_status))
+    }
+    # The verifier's own default is M=200, independent of the M=80 above.
+    w <- verify_jacobian(J, a, b, verbose = FALSE)
+    if (w$pass) {
+      x <- w$analytic %*% diag(c(a, b))
+      slope <- x[2, 1] - x[1, 1] / x[1, 2] * x[2, 2]
+      expect_lte(abs(slope / s - 1), .10)
+      expect_identical(w$conditioning$status, grade)
+    } else {
+      expect_identical(w$conditioning$status, "unverified")
+      expect_false(w$conditioning$verified)
+    }
+  }
+})
+
+test_that("the grade test catches a small slope change across a condition threshold", {
+  J <- 3L
+  a <- 3e6
+  b <- 375000
+  g <- moments_with_jacobian(J, a, b)$derivative_diagnostics$independent
+  ref <- g$reference %*% diag(1 / c(a, b))
+  changed <- ref
+  changed[2, 1] <- changed[2, 1] + .055 * g$profile_sensitivity / a
+  for (order in c("selected", "verification")) {
+    z <- list(selected = ref, verification = ref)
+    z[[order]] <- changed
+    x <- .dp_jacobian_check(J, a, b, z)
+    bad <- if (order == "selected") x$selected else x$refined
+    good <- if (order == "selected") x$refined else x$selected
+    expect_identical(x$rcond_interval$status, "ill_conditioned")
+    expect_true(bad$profile_passed && bad$sign_agreement)
+    expect_identical(bad$computed_status, "well_conditioned")
+    expect_false(bad$condition_passed)
+    expect_false(x$passed)
+    expect_true(good$passed)
+  }
+})
+
+test_that("ambiguous condition intervals and missing orders cannot certify conditioning", {
+  for (threshold in c(1e-12, sqrt(.Machine$double.eps))) {
+    band <- .jacobian_rcond_interval(diag(c(1, threshold)), matrix(threshold / 100, 2, 2))
+    expect_lt(band$lower, threshold)
+    expect_gt(band$upper, threshold)
+    expect_identical(band$status, "unresolved")
+  }
+  unknown <- .jacobian_rcond_interval(diag(2), matrix(2, 2, 2))
+  expect_identical(unknown$status, "unresolved")
+  v <- moments_with_jacobian(50L, 1, 1, M = 257L)
+  expect_identical(v$conditioning$status, "unverified")
+  expect_identical(v$conditioning$raw$status, "unverified")
+  expect_identical(v$conditioning$computed_status, "well_conditioned")
+  expect_false(v$conditioning$verified)
+})
+
+test_that("score noise cannot create a second direction for Bernoulli support", {
+  normal <- moments_with_jacobian(2L, 1, 1)
+  expect_identical(normal$derivative_diagnostics$status, "converged")
+  expect_identical(normal$conditioning$status, "singular")
+  expect_identical(normal$conditioning$solver$rank, 1L)
+
+  # At a=b=1 the mean derivative is nonzero. A perturbation orthogonal
+  # to the exact proportionality can be tiny in components yet full rank.
+  d <- normal$derivative_diagnostics
+  for (order in c("selected", "verification")) {
+    injected <- d
+    injected[[order]][2, 1] <- injected[[order]][2, 1] + 1e-9
+    g <- .dp_jacobian_check(2L, 1, 1, injected)
+    bad <- if (order == "selected") g$selected else g$refined
+    expect_true(all(bad$difference + g$error <= g$tolerance))
+    expect_false(bad$condition_passed)
+    expect_false(g$passed)
+  }
+  for (a in c(1e8, 1e9, 1e10)) {
+    z <- moments_with_jacobian(2L, a, a)
+    if (z$derivative_diagnostics$status == "converged") {
+      expect_identical(z$conditioning$solver$rank, 1L)
+      expect_identical(z$conditioning$status, "singular")
+    } else {
+      expect_false(z$conditioning$verified)
+      if (z$conditioning$solver$rank != 1L) {
+        expect_identical(z$conditioning$status, "unverified")
+      }
+    }
+    w <- verify_jacobian(2L, a, a, verbose = FALSE)
+    if (w$conditioning$solver$rank != 1L) expect_false(w$pass)
+  }
 })

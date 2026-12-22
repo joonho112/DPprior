@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{verify_pmf_marginal_properties}
 \alias{verify_pmf_marginal_properties}
-\title{Verify Marginal PMF Properties}
+\title{Check the marginal count probabilities}
 \usage{
 verify_pmf_marginal_properties(
   J,
@@ -14,31 +14,32 @@ verify_pmf_marginal_properties(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter of Gamma prior.}
+\item{logS}{Log Stirling table from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M}{Number of quadrature nodes, by default 80.}
 
-\item{M}{Integer; number of quadrature nodes.}
+\item{tol}{Absolute tolerance, by default \code{1e-10}.}
 
-\item{tol}{Numeric; tolerance for comparisons.}
-
-\item{verbose}{Logical; if TRUE, print results.}
+\item{verbose}{If \code{TRUE}, print the comparisons.}
 }
 \value{
-Logical; TRUE if all verifications pass.
+Invisibly, \code{TRUE} if all comparisons pass and \code{FALSE} otherwise.
+Agreement at one order cannot establish integration accuracy.
 }
 \description{
-Verifies that the marginal PMF satisfies basic probability properties.
+Check that the probabilities sum to one, that count zero has no
+mass and that no probability is negative. Also check that the
+cumulative probabilities are nondecreasing and end at one.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-verify_pmf_marginal_properties(50, 1.5, 0.5, logS)
-
+DPprior:::verify_pmf_marginal_properties(50, 1.5, 0.5, logS)
 }
 }
 \keyword{internal}

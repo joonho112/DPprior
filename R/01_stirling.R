@@ -44,12 +44,17 @@
 })
 
 
-#' Inspect the Session-local Stirling Cache
+#' Inspect the Stirling table retained in this session
 #'
-#' Internal diagnostic helper used to audit cache provenance and memory.
+#' [compute_log_stirling()] keeps the largest table computed so far.
+#' A request for the same or a smaller size uses its leading rows
+#' and columns. A larger request replaces the table.
 #'
-#' @return A list containing the cache policy, largest cached J, hit/miss
-#'   counts, and retained bytes.
+#' @return A list with the storage rule (`policy`), largest size
+#'   (`max_J`), counts of requests served from the table (`hits`)
+#'   or requiring a new table (`misses`), and the number of tables
+#'   (`entries`) and their size in `bytes`. An empty cache has
+#'   `entries = 0` and `max_J = -1`.
 #'
 #' @keywords internal
 .stirling_cache_info <- function() {
@@ -68,11 +73,13 @@
 }
 
 
-#' Clear the Session-local Stirling Cache
+#' Discard the Stirling table for this session
 #'
-#' Internal testing and benchmarking helper.
+#' Reset the stored table and both request counters before timing a
+#' fresh call to [compute_log_stirling()]. Previously returned matrices
+#' remain available to their callers.
 #'
-#' @return Invisibly returns \code{TRUE}.
+#' @return `TRUE`, invisibly.
 #'
 #' @keywords internal
 .clear_stirling_cache <- function() {
@@ -84,60 +91,50 @@
 }
 
 
-#' Compute Log Stirling Numbers (First Kind, Unsigned)
+#' Tabulate unsigned Stirling numbers of the first kind on the log scale
 #'
-#' Computes the logarithm of unsigned Stirling numbers of the first kind
-#' \eqn{|s(J,k)|} for all \eqn{J} from 0 to \code{J_max} and \eqn{k} from 0 to
-#' \eqn{J}. Uses log-space recursion to prevent numerical overflow.
+#' The number \eqn{|s(J,k)|} counts permutations of \eqn{J} elements
+#' with exactly \eqn{k} disjoint cycles. These numbers enter the
+#' distribution of the number of occupied clusters at a fixed
+#' concentration parameter. The table includes all sizes from zero
+#' through `J_max`.
 #'
-#' @param J_max Maximum J value (non-negative integer, at most 500).
-#'
-#' @return A lower triangular matrix of dimension \code{(J_max+1) x (J_max+1)}.
-#'   Entry \code{[J+1, k+1]} contains \eqn{\log|s(J,k)|} (using R's 1-based indexing).
-#'   Invalid entries (k > J or k < 1 when J >= 1) contain \code{-Inf}.
+#' @param J_max Largest size to include, an integer from 0 to 500.
 #'
 #' @details
-#' The unsigned Stirling numbers of the first kind \eqn{|s(J,k)|} count the
-#' number of permutations of \eqn{J} elements into exactly \eqn{k} disjoint
-#' cycles.
+#' Write \eqn{L_{J,k} = \log |s(J,k)|}{L_(J,k) = log |s(J,k)|}. For \eqn{1 \le k < J}{1 <= k < J}, the
+#' recursion adds two counts on the log scale using [logsumexp()].
+#' \deqn{L_{J,k} = \mathrm{logsumexp}\left(
+#'   L_{J-1,k-1}, \log(J-1) + L_{J-1,k}\right).}{L_(J,k) = logsumexp(L_(J-1,k-1), log(J-1) + L_(J-1,k)).}
 #'
-#' Uses the log-space recurrence relation:
-#' \deqn{L_{J,k} = \text{logsumexp}(L_{J-1,k-1}, \log(J-1) + L_{J-1,k})}
+#' Computing a new table takes time and space proportional to the
+#' square of `J_max`. Each session keeps only the largest table
+#' computed so far and reuses it for smaller requests.
 #'
-#' where \eqn{L_{J,k} = \log|s(J,k)|}.
-#'
-#' Boundary conditions:
-#' \itemize{
-#'   \item \eqn{|s(0,0)| = 1} \eqn{\rightarrow} \code{L[1,1] = 0}
-#'   \item \eqn{|s(J,0)| = 0} for \eqn{J \geq 1} \eqn{\rightarrow} \code{L[J+1,1] = -Inf}
-#'   \item \eqn{|s(J,J)| = 1} for all \eqn{J} \eqn{\rightarrow} \code{L[J+1,J+1] = 0}
-#' }
-#'
-#' Complexity: O(\code{J_max}^2) time and space. The largest table computed in
-#' a session is cached internally and reused for all smaller requests. The
-#' bounded cache retains at most one matrix.
+#' @return A numeric matrix with `J_max + 1` rows and as many columns.
+#'   Entry `[J + 1, k + 1]` gives the natural logarithm of the count.
+#'   The first row represents `J = 0` and the first column represents
+#'   `k = 0`. The diagonal, including `[1, 1]`, is zero because each
+#'   count is one. Counts above the diagonal and below the first
+#'   entry of the first column are zero, represented by `-Inf`.
 #'
 #' @examples
-#' # Compute Stirling numbers up to J=10
-#' logS <- compute_log_stirling(10)
-#'
-#' # Access |s(4,2)| = 11
-#' exp(logS[5, 3])
-#'
-#' # Access |s(5,3)| = 35
-#' exp(logS[6, 4])
+#' logS <- compute_log_stirling(5)
+#' exp(logS[5, 3])                # 11 permutations of 4 elements with 2 cycles
+#' exp(logS[6, 4])                # 35 permutations of 5 elements with 3 cycles
+#' sum(exp(logS[5, ]))            # All 4! permutations
 #'
 #' @references
 #' Antoniak, C. E. (1974). Mixtures of Dirichlet Processes with Applications
 #' to Bayesian Nonparametric Problems. \emph{The Annals of Statistics},
 #' 2(6), 1152-1174.
 #'
-#' @seealso \code{\link{get_log_stirling}} for safe accessor with bounds checking
+#' @seealso [validate_stirling()], [pmf_K_given_alpha()].
 #'
 #' @export
 compute_log_stirling <- function(J_max) {
   # Input validation
-  if (!is.numeric(J_max) || length(J_max) != 1L || !is.finite(J_max) ||
+  if (!.dpprior_is_plain_numeric(J_max) || length(J_max) != 1L || !is.finite(J_max) ||
       J_max != floor(J_max) || J_max < 0L) {
     .dpprior_abort_legacy_numeric(
       "J_max must be a non-negative integer", J_max, "J_max",
@@ -208,30 +205,28 @@ compute_log_stirling <- function(J_max) {
 }
 
 
-#' Get Single Log-Stirling Value with Bounds Checking
+#' Look up a log Stirling number for a cluster count
 #'
-#' Safe accessor for the log-Stirling matrix with automatic bounds checking.
-#' Returns \code{-Inf} for invalid indices (k > J, k < 1).
+#' Use row `J + 1` and column `k + 1` in the table of unsigned Stirling
+#' numbers of the first kind.
 #'
-#' @param J Sample size (non-negative integer).
-#' @param k Number of clusters (integer).
-#' @param logS Pre-computed log-Stirling matrix from \code{\link{compute_log_stirling}}.
+#' @param J Number of units, a nonnegative integer.
+#' @param k Integer count of occupied clusters.
+#' @param logS Square matrix from [compute_log_stirling()].
 #'
-#' @return The value \eqn{\log|s(J,k)|}, or \code{-Inf} if k > J or k < 1.
+#' @return The natural logarithm \eqn{\log |s(J,k)|}{log |s(J,k)|} for `1 <= k <= J`.
+#'   A missing row for such a count raises an error. Other integer
+#'   counts give `-Inf`, including `k = 0` when `J = 0`. The table itself
+#'   stores zero in its first cell.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(10)
-#'
-#' # Valid access
-#' get_log_stirling(4, 2, logS)
-#'
-#' # Invalid access returns -Inf
-#' get_log_stirling(4, 5, logS)
-#' get_log_stirling(4, 0, logS)
-#'
+#' exp(DPprior:::get_log_stirling(4, 2, logS))  # 11
+#' DPprior:::get_log_stirling(4, 5, logS)
+#' DPprior:::get_log_stirling(4, 0, logS)
 #' }
-#' @seealso \code{\link{compute_log_stirling}} for matrix computation
+#' @seealso [compute_log_stirling()].
 #'
 #' @keywords internal
 get_log_stirling <- function(J, k, logS) {
@@ -268,27 +263,30 @@ get_log_stirling <- function(J, k, logS) {
 }
 
 
-#' Validate Stirling Number Computation
+#' Check selected entries in a log Stirling table
 #'
-#' Validates a log-Stirling matrix against known reference values.
-#' Useful for testing and verification.
+#' Compare up to four unsigned Stirling numbers of the first kind
+#' with their known values. A table through `J = 10` includes all
+#' four checks.
 #'
-#' @param logS Pre-computed log-Stirling matrix from \code{\link{compute_log_stirling}}.
-#' @param verbose Logical; if \code{TRUE}, print validation results.
-#'
-#' @return Logical indicating whether all validations passed.
+#' @param logS A matrix returned by [compute_log_stirling()].
+#' @param verbose If `TRUE` (the default), report which checks passed,
+#'   failed, or were skipped.
 #'
 #' @details
-#' Checks against known values:
-#' \itemize{
-#'   \item \eqn{|s(4,2)| = 11}
-#'   \item \eqn{|s(5,3)| = 35}
-#'   \item \eqn{|s(10,5)| = 269325}
-#' }
+#' After exponentiating and rounding each available entry, the function
+#' checks \eqn{|s(4,2)| = 11}, \eqn{|s(5,3)| = 35},
+#' \eqn{|s(6,3)| = 225}, and \eqn{|s(10,5)| = 269325}.
+#'
+#' @return `TRUE` if all entries checked agree. The function skips
+#'   entries beyond the size of the table. For `J_max < 4` it returns
+#'   `TRUE` without checking any entries. An input that is not a square
+#'   matrix returns `FALSE`.
 #'
 #' @examples
 #' logS <- compute_log_stirling(10)
 #' validate_stirling(logS)
+#' validate_stirling(compute_log_stirling(4))  # Only the first check applies
 #'
 #' @export
 validate_stirling <- function(logS, verbose = TRUE) {
@@ -335,31 +333,28 @@ validate_stirling <- function(logS, verbose = TRUE) {
 }
 
 
-#' Verify Row Sum Identity for Stirling Numbers
+#' Check row sums of unsigned Stirling numbers
 #'
-#' Verifies that the row sum of Stirling numbers equals J! for each row.
-#' This is the fundamental identity: \eqn{\sum_{k=1}^{J} |s(J,k)| = J!}
+#' Each permutation of \eqn{J} elements has a unique number of cycles.
+#' Adding the counts over all possible cycle counts therefore gives
+#' \deqn{\sum_{k=1}^{J} |s(J,k)| = J!.}{sum(k=1,...,J) |s(J,k)| = J!.}
+#' The comparison uses [logsumexp_vec()] for the log of the sum and
+#' adds the logarithms of the integers from one to `J` for the log
+#' factorial.
 #'
-#' @param logS Pre-computed log-Stirling matrix from \code{\link{compute_log_stirling}}.
-#' @param J_values Vector of J values to verify (default: 2:10).
-#' @param tolerance Numerical tolerance for comparison (default: 1e-10).
-#' @param verbose Logical; if \code{TRUE}, print verification results.
+#' @param logS Square matrix from [compute_log_stirling()].
+#' @param J_values Positive integer sizes to check, by default `2:10`.
+#' @param tolerance Absolute tolerance on the log scale (default `1e-10`).
+#' @param verbose If `TRUE`, report each comparison and any skipped row.
 #'
-#' @return Logical indicating whether all verifications passed.
-#'
-#' @details
-#' The unsigned Stirling numbers of the first kind satisfy:
-#' \deqn{\sum_{k=1}^{J} |s(J,k)| = J!}
-#'
-#' This identity follows from the fact that \eqn{|s(J,k)|} counts permutations
-#' of J elements with exactly k cycles, and the total number of permutations
-#' is J!.
+#' @return `TRUE` if each absolute difference is strictly less than
+#'   `tolerance`. Sizes beyond the table are skipped. The result is
+#'   also `TRUE` when no rows were checked.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(15)
-#' verify_stirling_row_sum(logS, J_values = 2:10)
-#'
+#' DPprior:::verify_stirling_row_sum(logS, J_values = 2:10)
 #' }
 #' @keywords internal
 verify_stirling_row_sum <- function(logS, J_values = 2:10,
@@ -401,21 +396,23 @@ verify_stirling_row_sum <- function(logS, J_values = 2:10,
 }
 
 
-#' Get Stirling Numbers for a Fixed J
+#' Extract the log Stirling numbers for one sample size
 #'
-#' Returns a vector of \eqn{\log|s(J,k)|} for \eqn{k = 1, \ldots, J}.
+#' Read row `J + 1` of the table, omitting the first column for
+#' zero cycles and any columns beyond `J` cycles.
 #'
-#' @param J Sample size (positive integer).
-#' @param logS Pre-computed log-Stirling matrix from \code{\link{compute_log_stirling}}.
+#' @param J Positive integer size covered by the table.
+#' @param logS Square matrix from [compute_log_stirling()].
 #'
-#' @return Numeric vector of length J containing \eqn{\log|s(J,k)|} for \eqn{k = 1, \ldots, J}.
+#' @return A numeric vector of length `J`. Element `k` contains
+#'   \eqn{\log |s(J,k)|}{log |s(J,k)|} for \eqn{k = 1,\ldots,J}{k = 1,...,J}. An unavailable
+#'   row raises an error.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(10)
-#' log_s_row <- get_stirling_row(5, logS)
-#' exp(log_s_row)
-#'
+#' log_s_row <- DPprior:::get_stirling_row(5, logS)
+#' exp(log_s_row)  # Counts for one through five cycles
 #' }
 #' @keywords internal
 get_stirling_row <- function(J, logS) {

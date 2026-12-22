@@ -915,10 +915,20 @@
 }
 
 
-.dp_sensitivity_fit_cross_bound <- function(fit, record) {
+.dp_sensitivity_fit_cross_bound <- function(fit, record, condition = NULL) {
   fit <- .dp_sensitivity_gate(fit, "fit")
   if (is.null(fit)) return(FALSE)
   raw <- unclass(fit)
+  request <- raw[["request_state", exact = TRUE]]
+  if (!is.null(request)) {
+    # A retained error result cannot be replayed as a successful response.
+    observed <- .dp_sensitivity_condition_summary(condition)
+    error <- request$error
+    if (!identical(request$M_requested, record$request$M) ||
+        !identical(error$class, observed$classes) ||
+        !identical(error$code, observed$code) ||
+        !identical(error$message, observed$message)) return(FALSE)
+  }
   requested <- record$input_provenance$requested_method
   selected <- raw[["method", exact = TRUE]]
   method_ok <- if (identical(requested, "A2-MN")) {
@@ -943,7 +953,7 @@
     selected <- pmf_K_marginal(
       J, parameters[["a", exact = TRUE]], parameters[["b", exact = TRUE]],
       logS, M = M, M_verify = M_verification,
-      abs_tol = 1e-10, rel_tol = 1e-8, strict = FALSE
+      abs_tol = 1e-10, rel_tol = 1e-8, strict = TRUE
     )
     verifier <- attr(
       selected, ".marginal_verification_pmf", exact = TRUE
@@ -1047,9 +1057,9 @@
   )
   conditions$calibration_warnings <- warning_summaries
 
-  if (!is.null(fit) && !.dp_sensitivity_fit_cross_bound(fit, record)) {
+  if (!is.null(fit) && !.dp_sensitivity_fit_cross_bound(fit, record, condition)) {
     contract <- .dp_sensitivity_backend_condition(
-      "Canonical fit did not match the normalized route, method, J, or target",
+      "Canonical fit did not match the scenario request or retained condition",
       result = fit
     )
     evidence <- .dp_sensitivity_failed_evidence(record, contract, conditions)
@@ -1114,6 +1124,10 @@
   }
 
   raw <- unclass(fit)
+  # The /1 evidence table describes the validated numerical producer.
+  # Scenario decisions below also require the parent's effective approval.
+  request <- raw[["request_state", exact = TRUE]]
+  producer <- if (is.null(request)) raw else request$calibration
   selected_method <- raw[["method", exact = TRUE]]
   record$input_provenance$selected_method <- selected_method
   record$input_provenance$is_fallback <-
@@ -1134,8 +1148,13 @@
   }
 
   diagnostic_failure <- NULL
-  if (record$diagnostics_requested && is.null(condition) &&
-      !.dp_sensitivity_native_diagnostics_present(raw)) {
+  if (!is.null(request) &&
+      !identical(request$wrapper$check_diagnostics, record$diagnostics_requested)) {
+    diagnostic_failure <- .dp_sensitivity_diagnostic_condition(
+      "The fit and scenario requested different diagnostic scopes", result = fit
+    )
+  } else if (record$diagnostics_requested && is.null(condition) &&
+             !.dp_sensitivity_native_diagnostics_present(raw)) {
     diagnostic_failure <- .dp_sensitivity_diagnostic_condition(
       "Requested diagnostics were not attached to the canonical fit",
       result = fit
@@ -1146,7 +1165,7 @@
       conditions$calibration <- .dp_sensitivity_condition_summary(condition)
     } else if (identical(condition_code, "fit_diagnostics_approximate") &&
                identical(selected_method, "A1") &&
-               identical(raw[["status", exact = TRUE]], "approximate")) {
+               identical(producer[["status", exact = TRUE]], "approximate")) {
       conditions$diagnostics <- .dp_sensitivity_condition_summary(condition)
     } else if (identical(condition_code, "fit_diagnostics_approximate")) {
       diagnostic_failure <- .dp_sensitivity_diagnostic_condition(
@@ -1178,9 +1197,9 @@
     input_provenance = record$input_provenance,
     weight_target = NULL, target = record$target_projection,
     method = selected_method,
-    status = raw[["status", exact = TRUE]],
-    usable = raw[["usable", exact = TRUE]],
-    verified = raw[["verified", exact = TRUE]],
+    status = producer[["status", exact = TRUE]],
+    usable = producer[["usable", exact = TRUE]],
+    verified = producer[["verified", exact = TRUE]],
     parameters = parameters,
     evaluator = snapshots$evaluator,
     selected_snapshot = snapshots$selected_snapshot,
@@ -1188,7 +1207,8 @@
     condition_evidence = conditions,
     source = "retained_canonical_fit_evidence"
   )
-  list(evidence = evidence, row_failure = !is.null(diagnostic_failure))
+  list(evidence = evidence, row_failure = !is.null(diagnostic_failure),
+       parent_ready = .dp_parent_ready(fit))
 }
 
 
@@ -1201,6 +1221,16 @@
 
 
 .dp_sensitivity_interval_masses <- function(pmf, interval) {
+  # Sum in the original scale, then divide by the same full-support sum.
+  # A valid floating-point PMF may sum to 1 + epsilon. Do not repair an
+  # invalid distribution or truncate a visibly out-of-range probability.
+  total <- sum(pmf)
+  if (!length(pmf) || any(!is.finite(pmf)) || any(pmf < 0) ||
+      abs(total - 1) > .TOL_PMF_SUM) {
+    .dpprior_abort_invalid("Invalid sensitivity PMF for interval evaluation.",
+      "dpprior_numerical_error", "pmf", pmf, "nonnegative unit mass",
+      "invalid_interval_distribution")
+  }
   support <- seq_along(pmf)
   inside <- support >= interval[["lower", exact = TRUE]] &
     support <= interval[["upper", exact = TRUE]]
@@ -1208,7 +1238,7 @@
     coverage = sum(pmf[inside]),
     lower_tail = sum(pmf[support < interval[["lower", exact = TRUE]]]),
     upper_tail = sum(pmf[support > interval[["upper", exact = TRUE]]])
-  )
+  ) / total
 }
 
 
@@ -1511,13 +1541,12 @@
     interval <- .dp_sensitivity_interval_audit(one_evidence)
     row_status <- .dp_sensitivity_worse_status(
       one_evidence$status,
+      if (!is.null(one_evidence$parameters) && !isTRUE(execution$parent_ready))
+        "approximate" else character(),
       if (!is.null(interval$status)) interval$status else character(),
       if (isTRUE(execution$row_failure)) "failed" else character()
     )
     row_usable <- if (row_status %in% c("converged", "boundary")) {
-      isTRUE(one_evidence$usable) &&
-        (is.null(interval$status) || isTRUE(interval$usable))
-    } else if (identical(row_status, "approximate")) {
       isTRUE(one_evidence$usable) &&
         (is.null(interval$status) || isTRUE(interval$usable))
     } else {
@@ -1712,22 +1741,24 @@
 }
 
 
-#' Run a canonical elicitation-sensitivity grid
+#' Compare priors across elicitation scenarios
 #'
-#' This internal API normalizes all scenarios before the first calibration,
-#' evaluates actual `DPprior_fit()` routes, and returns one canonical
-#' `dpprior.result/1` sensitivity object.  It describes prior-input
-#' sensitivity only; posterior robustness requires a simulation study.
+#' Check all scenarios before fitting any of them. Each fit uses the same
+#' number of units. The comparisons describe how a change in the inputs
+#' affects the prior. They do not measure sensitivity of a posterior analysis.
 #'
-#' @param J Common positive integer sample size.
-#' @param scenarios Non-empty list of named scenario lists, or a data frame.
-#' @param method Optional common A2-MN, A1, or A2-KL method.
-#' @param M Common selected quadrature order in 10:256.
-#' @param check_diagnostics Whether fresh diagnostic metrics are requested.
-#' @param weight_thresholds Fixed c(0.5, 0.9) output thresholds.
-#' @param .fit_fun Internal canonical fit adapter.
-#' @param .key_fun Internal deterministic scenario-key adapter.
-#' @return A canonical dpprior.result/1 sensitivity object.
+#' @param J Common number of units, an integer from 1 to 500.
+#' @param scenarios A nonempty list of named input lists or a data frame
+#'   with one row per scenario.
+#' @param method Common fitting method (`"A2-MN"`, `"A1"` or `"A2-KL"`),
+#'   or `NULL` to leave the choice to individual scenarios and their defaults.
+#' @param M Common quadrature order, an integer from 10 to 256.
+#' @param check_diagnostics If `TRUE`, request diagnostics for the fits.
+#' @param weight_thresholds The two cutoffs 0.5 and 0.9 for weight probabilities.
+#' @param .fit_fun Function to fit one scenario. Defaults to [DPprior_fit()].
+#' @param .key_fun Function that identifies a scenario from its standardized inputs.
+#' @return A `dpprior_elicitation_sensitivity` object with inputs, outcomes and prior summaries
+#'   for the scenarios.
 #' @keywords internal
 .dpprior_run_elicitation_sensitivity <- function(
     J, scenarios, method = NULL, M = .QUAD_NODES_DEFAULT,

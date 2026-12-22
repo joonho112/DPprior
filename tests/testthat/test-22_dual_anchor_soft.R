@@ -80,7 +80,19 @@
     c("DPprior_dual_soft", "DPprior_fit", "dpprior_result", "list")
   )
   raw <- unclass(x)
-  expect_identical(names(raw), c(.soft22_spine, "tradeoff"))
+  expect_identical(names(raw), c(.soft22_spine, "tradeoff", "origin"))
+  expect_identical(raw$schema, list(name = "dpprior.result", version = 2L))
+  origin <- raw$origin
+  parent <- unclass(origin$parent)
+  expect_identical(origin$original_schema, list(name = "dpprior.result", version = 1L))
+  expect_identical(origin$input_schema, parent$schema)
+  expect_true(origin$ready)
+  expect_identical(raw$computation$resources$parent_contract, list(
+    mode = parent$mode, input_schema = parent$schema, status = parent$status,
+    ready = TRUE, request = parent[["request_state"]][["wrapper"]]
+  ))
+  expect_identical(raw$provenance$input_fit,
+                   .dpprior_v2_canonical_input_fit_reference(parent, parent$target$K))
   expect_identical(raw[["object_type", exact = TRUE]], "fit")
   expect_identical(raw[["mode", exact = TRUE]], "dual_soft")
   expect_identical(raw[["method", exact = TRUE]], "dual-soft")
@@ -111,6 +123,7 @@ test_that("lambda one is an exact canonical no-optimizer endpoint", {
       control = list(.optim_fun = never_call)
     )
     raw <- .soft22_expect_canonical(result, "converged")
+    expect_identical(raw$origin$parent, fit)
     expect_true(raw[["usable", exact = TRUE]])
     expect_true(raw[["verified", exact = TRUE]])
     expect_identical(
@@ -455,8 +468,11 @@ test_that("boundary status is verified only with bound-aware KKT evidence", {
     log_bounds = log_bounds, allow_approximate = TRUE
   )
   raw <- .soft22_expect_canonical(result, "boundary")
-  expect_true(raw[["usable", exact = TRUE]])
-  expect_true(raw[["verified", exact = TRUE]])
+  expect_false(raw$usable)
+  expect_false(raw$verified)
+  expect_identical(.dp_effective_state(raw)$scope, "boundary_review")
+  expect_true(raw$origin$calculation$usable)
+  expect_true(raw$origin$calculation$verified)
   computation <- unclass(raw[["computation", exact = TRUE]])
   termination <- unclass(computation[["termination", exact = TRUE]])
   expect_identical(termination[["code", exact = TRUE]], "boundary")
@@ -745,6 +761,18 @@ test_that("serialization is lossless and canonical mutations fail typed", {
   expect_identical(roundtrip, result)
   .soft22_expect_canonical(roundtrip, "converged")
 
+  expect_identical(roundtrip$origin$parent, .soft22_mn_fit())
+  # Even a separately verified fit cannot replace the actual parent.
+  changed <- roundtrip
+  changed$origin$parent <- .soft22_kl_fit()
+  expect_error(.dpprior_validate_result_v1(changed), class = "dpprior_schema_error")
+  changed <- roundtrip
+  changed$origin$ready <- FALSE
+  expect_error(.dpprior_validate_result_v1(changed), class = "dpprior_schema_error")
+  changed <- roundtrip
+  changed$computation$resources$parent_contract <- NULL
+  expect_error(.dpprior_validate_result_v1(changed), class = "dpprior_schema_error")
+
   loss_mutation <- unserialize(serialize(result, NULL))
   loss_raw <- unclass(loss_mutation)
   tradeoff <- unclass(loss_raw[["tradeoff", exact = TRUE]])
@@ -1019,6 +1047,46 @@ test_that("curve rejects forged canonical science and bypasses S3 accessors", {
 })
 
 
+test_that("curve points retain the exact input fit, even on backend failure", {
+  for (case in c("downgrade", "replace_parent")) {
+    supplied <- returned <- NULL
+    changed <- function(fit, target, lambda, ...) {
+      supplied <<- fit
+      point <- DPprior_dual_soft(fit, target, lambda, ...)
+      if (case == "downgrade") {
+        point$schema <- point$origin$original_schema
+        point$origin <- NULL
+        point$computation$resources$parent_contract <- NULL
+      } else {
+        # Inert compatibility data do not change the scientific snapshots.
+        # The returned parent is nonetheless a different record.
+        point$origin$parent$compatibility$views$legacy_v2$numerical_candidate$a <- 999
+      }
+      returned <<- point
+      point
+    }
+    curve <- compute_tradeoff_curve(
+      20L, list(mu_K = 4, var_K = 8), lambda_seq = 1,
+      M = 80L, M_verify = 160L, target = .soft22_tail_target(),
+      control = list(.fit_fun = changed)
+    )
+    # Check the injected result outside the callback so a test or backend
+    # error during injection cannot count as the expected rejection.
+    expect_s3_class(supplied, "DPprior_fit")
+    expect_true(returned$verified)
+    expect_false(identical(returned$origin$parent, supplied))
+    expect_identical(returned$parameters, supplied$parameters)
+    expect_identical(curve[["condition_code"]], "dual_soft_backend_contract")
+    point <- attr(curve, "fits")[[1L]]
+    .soft22_expect_canonical(point, "failed")
+    expect_false(point$usable)
+    expect_false(point$verified)
+    expect_identical(point$origin$parent, supplied)
+    expect_identical(attr(curve, "conditions")[[1L]]$result, point)
+  }
+})
+
+
 test_that("curve public controls and lambda policy remain fail closed", {
   common <- list(
     J = 20L, K_target = list(mu_K = 4, var_K = 8),
@@ -1070,4 +1138,186 @@ test_that("curve public controls and lambda policy remain fail closed", {
   expect_identical(legacy[["mode"]], rep("dual_soft", 2L))
   expect_identical(legacy[["metric"]], rep("wsb_tail", 2L))
   expect_false(any(legacy[["lambda"]] == 0))
+})
+
+
+test_that("soft order aliases retain the original positions and verification", {
+  fit <- DPprior_a2_newton(20L, 4, 8, M = 160L, M_verify = 320L)
+  target <- .soft22_tail_target()
+  endpoint <- function(...) DPprior_dual_soft(fit, target, 1, ...)
+  named <- endpoint(M_fit = 160L, M_verify = 320L)
+  reference <- .soft22_scientific_core(named)
+  expect_true(named$verified && named$usable)
+  expect_identical(named$verification$settings$M_fit, 160L)
+  expect_identical(named$verification$settings$M_verify, 320L)
+  expect_identical(names(formals(DPprior_dual_soft))[5:6], c("M_fit", "M_verify"))
+  expect_silent(alternative <- endpoint(M = 160L))
+  expect_silent(positional <- endpoint(
+    100L, 160L, 320L, .LOG_BOUNDS_DEFAULT, list(), FALSE, NULL
+  ))
+  expect_silent(mixed <- endpoint(M = 160L, M_verify = 320L))
+  expect_silent(skipped <- endpoint(100L, , 320L, M = 160L))
+  notes <- list()
+  old <- withCallingHandlers(
+    endpoint(M_f = 160L, M_v = 320L),
+    dpprior_deprecated_warning = function(w) {
+      notes[[length(notes) + 1L]] <<- w
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_length(notes, 1L)
+  expect_identical(notes[[1L]]$argument, c("M_f", "M_v"))
+  expect_identical(notes[[1L]]$expected, c("M_fit", "M_verify"))
+  for (value in list(alternative, positional, mixed, skipped, old)) {
+    expect_identical(.soft22_scientific_core(value), reference)
+    expect_identical(value$origin$parent, fit)
+  }
+})
+
+
+test_that("soft order collisions are rejected before evaluating arguments", {
+  forwarded <- function(...) DPprior_dual_soft(stop("fit forced"), NULL, 1, ...)
+  conflicts <- list(
+    .soft22_capture(forwarded(M_fit = 160L, M = 160L)),
+    .soft22_capture(forwarded(M = 320L, M_fit = 160L)),
+    .soft22_capture(forwarded(100L, 80L, M = 80L)),
+    .soft22_capture(forwarded(100L, 80L, M_fit = 160L)),
+    .soft22_capture(forwarded(M_f = stop("forced"), M = 80L)),
+    .soft22_capture(forwarded(M_f = 80L, M_fit = 80L)),
+    .soft22_capture(forwarded(M_v = 160L, M_verify = 160L)),
+    .soft22_capture(forwarded(100L, 80L, 160L, M_v = 160L))
+  )
+  for (err in conflicts) {
+    expect_s3_class(err, "dpprior_conflicting_input")
+    expect_s3_class(err, "dpprior_dual_control_error")
+    expect_identical(err$code, "dual_duplicate_order")
+    expect_null(err$result)
+  }
+  for (err in list(.soft22_capture(forwarded(M_fi = 80L)),
+                   .soft22_capture(forwarded(M_ve = 160L)))) {
+    expect_s3_class(err, "dpprior_dual_control_error")
+    expect_identical(err$code, "dual_unknown_order")
+  }
+  # Repeating exactly the same formal is rejected by R before function entry.
+  expect_error(forwarded(M = 80L, M = 80L))
+})
+
+test_that("the worked soft decision uses point identity independent of row order", {
+  target <- list(metric = "wsb_tail", relation = "target", threshold = .5, value = .25)
+  curve <- compute_tradeoff_curve(
+    J = 50L, K_target = list(mu_K = 5, var_K = 10), target = target,
+    lambda_seq = c(.4, 1, .3), M = 160L, M_verify = 320L, verbose = FALSE
+  )
+  fits <- attr(curve, "fits")
+  expect_identical(names(fits), curve$point_id)
+  expect_identical(anyDuplicated(curve$point_id), 0L)
+  expect_false("selected" %in% names(curve))
+  chosen <- function(rows) {
+    ok <- which(rows$usable & rows$verified & rows$achieved_weight <= .40 + 1e-10)
+    rows$point_id[ok[which.max(rows$lambda[ok])]]
+  }
+  id <- chosen(curve)
+  expect_identical(id, chosen(curve[3:1, ]))
+  expect_identical(id, curve$point_id[curve$lambda == .3])
+  expect_identical(fits[[id]]$tradeoff$lambda, .3)
+  expect_gt(curve$achieved_weight[curve$lambda == .4], .40 + 1e-10)
+  expect_identical(.dp_effective_state(fits[[id]])$scope, "verified")
+  expect_identical(fits[[id]]$parameters$a, curve$a[curve$point_id == id])
+})
+
+test_that("soft losses prefer a successful exit only at the exact minimum", {
+  pick <- .dpprior_soft_minimum_index
+  expect_identical(pick(c(1, 1), c(FALSE, TRUE)), 2L)
+  expect_identical(pick(c(1, 1), c(FALSE, FALSE)), 1L)
+  expect_identical(pick(c(1, 1), c(TRUE, TRUE)), 1L)
+  expect_identical(pick(c(1, 1 + .Machine$double.eps), c(FALSE, TRUE)), 1L)
+  expect_identical(pick(c(1, 0.5), c(TRUE, FALSE)), 2L)
+})
+
+test_that("the mixed mean recovers on an exact soft optimizer tie", {
+  fit <- DPprior_fit(50L, 5, 10, M = 160L)
+  target <- list(metric = "wsb_mean", relation = "target", value = .35)
+  for (m in c(80L, 160L)) {
+    result <- DPprior_dual_soft(fit, target, .5, M_fit = m, M_verify = 2L * m)
+    expect_identical(result$status, "converged")
+    expect_true(result$verified && result$usable)
+    expect_equal(result$parameters$a, 1.6933243, tolerance = 1e-4)
+    expect_equal(result$parameters$b, 1.1953498, tolerance = 1e-4)
+  }
+
+  # Force the tie on platforms where the primary optimizer succeeds.
+  tied <- function(par, fn, method, ...) {
+    eta <- log(c(1.693324298158024, 1.195349799538949))
+    list(par = eta, value = fn(eta),
+         convergence = if (method == "L-BFGS-B") 52L else 0L)
+  }
+  result <- DPprior_dual_soft(
+    fit, target, .5, M_fit = 80L, M_verify = 160L,
+    control = list(.optim_fun = tied)
+  )
+  raw <- .soft22_expect_canonical(unserialize(serialize(result, NULL)), "converged")
+  x <- raw$computation
+  expect_true(raw$verified && raw$usable)
+  expect_identical(vapply(x$attempts, `[[`, integer(1), "exit_code"), c(52L, 0L))
+  expect_identical(x$candidate_evaluations[[1L]]$fresh_objective,
+                   x$candidate_evaluations[[2L]]$fresh_objective)
+  expect_identical(x$selected_candidate_id, "candidate-002")
+  expect_identical(x$selected_attempt_id, "attempt-002")
+  expect_true(x$fallback$used)
+  expect_identical(x$fallback$selected_attempt_id, "attempt-002")
+  expect_identical(x$termination$source, "fallback_optimizer")
+  expect_false(x$candidate_evaluations[[1L]]$decision_eligible)
+  expect_true(x$candidate_evaluations[[2L]]$decision_eligible)
+  changed <- result
+  changed$computation$attempts[[2L]]$exit_code <- 52L
+  expect_error(.dpprior_validate_result_v1(changed), class = "dpprior_schema_error")
+})
+
+test_that("soft scalar labels preserve the K-only endpoint and verification", {
+  base <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
+  target <- list(metric = c(m = "wsb_tail"), relation = c(r = "target"),
+                 threshold = c(t = .5), value = c(v = .25))
+  for (lambda in c(.7, 1)) {
+    x <- DPprior_dual_soft(base, lapply(target, unname), lambda,
+                           M_fit = 160L, M_verify = 320L)
+    y <- DPprior_dual_soft(
+      base, target, c(weight = lambda), M_fit = 160L, M_verify = 320L,
+      control = list(verification_abs_tol = c(tol = 1e-8))
+    )
+    expect_identical(x$parameters, y$parameters)
+    expect_identical(x$target, y$target)
+    expect_identical(y$tradeoff$endpoint, lambda == 1)
+    expect_true(x$usable && y$usable && y$verified)
+  }
+  target$threshold <- structure(c(t = .5), units = "u")
+  expect_error(DPprior_dual_soft(base, target, .7),
+               class = "dpprior_dual_metric_error")
+})
+
+test_that("aliases in a curve remain the original request in every fit", {
+  run <- function(target) {
+    compute_tradeoff_curve(50L, list(mu_K = 5, var_K = 10),
+      target = target, lambda_seq = c(.3, 1), M = 160L, M_verify = 320L)
+  }
+  for (alias in c("<=", ">=", "prob")) {
+    input <- if (alias == "prob") {
+      list(metric = "wsb_quantile", prob = c(p = .5), relation = "target", value = .25)
+    } else {
+      list(metric = "wsb_tail", threshold = c(t = .5), relation = alias, value = .25)
+    }
+    canonical <- lapply(input, unname)
+    if (alias == "prob") names(canonical)[2L] <- "probability" else
+      canonical$relation <- if (alias == "<=") "at_most" else "at_least"
+    x <- run(input)
+    y <- run(canonical)
+    expect_true(all(x$verified & x$usable & y$verified & y$usable))
+    expect_identical(x$point_id, y$point_id)
+    expect_identical(x$a, y$a)
+    expect_identical(x$b, y$b)
+    for (fit in attr(x, "fits")) {
+      expect_identical(fit$target$weight$request$relation, input$relation)
+      expect_identical(fit$target$weight$provenance$probability_alias_used,
+                       alias == "prob")
+    }
+  }
 })

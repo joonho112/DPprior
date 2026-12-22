@@ -1,18 +1,27 @@
 % Please edit documentation in R/13_error_bounds.R
 \name{print.DPprior_error_bounds}
 \alias{print.DPprior_error_bounds}
-\title{Print Method for DPprior_error_bounds Objects}
+\title{Print the A1 moment errors and bounds}
 \usage{
 \method{print}{DPprior_error_bounds}(x, ...)
 }
 \arguments{
-\item{x}{An object of class "DPprior_error_bounds".}
+\item{x}{A result from \code{\link[=DPprior_error_bounds]{DPprior_error_bounds()}}.}
 
-\item{...}{Additional arguments (ignored).}
+\item{...}{Ignored.}
 }
 \value{
-Invisibly returns the input object.
+The original object \code{x}, invisibly. Use its stored values
+for calculations that need more digits.
 }
 \description{
-Displays a formatted summary of the A1 approximation error analysis.
+Display the moment errors as percentages, the total variation bounds
+and the result of the search over sample sizes. The conditional row
+uses the tabulated concentration closest to the prior mean, when
+available. Use \code{\link[=summary.DPprior_error_bounds]{summary.DPprior_error_bounds()}} to see the actual
+concentrations.
+}
+\examples{
+x <- DPprior_error_bounds(50, 1.6, 1.2)
+print(x)
 }

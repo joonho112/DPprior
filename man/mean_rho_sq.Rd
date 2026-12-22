@@ -1,21 +1,27 @@
 % Please edit documentation in R/09_weights_rho.R
 \name{mean_rho_sq}
 \alias{mean_rho_sq}
-\title{Marginal Second Moment of rho}
+\title{Prior second moment of the probability of sharing a cluster}
 \usage{
 mean_rho_sq(a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of the Gamma prior on alpha (a > 0).}
+\item{a}{Positive, finite shape of the Gamma prior on concentration.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on alpha (b > 0).}
+\item{b}{Positive, finite rate of the Gamma prior.}
 
-\item{M}{Integer; number of quadrature nodes. Default is 80.}
+\item{M}{Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+The default is 80.}
 }
 \value{
-Numeric; \code{E(rho^2 | a, b)}.
+One second moment, \eqn{E(\rho^2)}{E(rho^2)}. The calculation adds
+the prior variance to the square of the prior mean. It raises an
+error if either moment cannot be verified.
 }
 \description{
-Computes \code{E(rho^2 | a, b)} by mixing \code{E(rho^2 | alpha)} over alpha ~ Gamma(a, b).
+Average the squared probability \eqn{\rho^2}{rho^2} over the Dirichlet
+process weights and the Gamma prior on the concentration. For
+given weights, \eqn{\rho}{rho} is the probability that two independent
+draws share a cluster.
 }
 \keyword{internal}

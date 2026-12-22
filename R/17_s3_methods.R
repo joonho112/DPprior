@@ -42,7 +42,7 @@
 
 
 # Gate every fit-like S3 consumer before it reads fit fields. Only validated
-# dpprior.result/1 fits proceed, through an unclassed exact-name view.
+# canonical fits proceed through an unclassed exact-name view.
 .dpprior_s3_fit_gate <- function(x) {
   validated <- .dpprior_require_schema(
     x, kind = "fit", allow_legacy = FALSE
@@ -84,35 +84,65 @@
   )
 
   candidate_available <- !is.null(parameters) && !is.null(achieved_K)
-  status <- raw[["status", exact = TRUE]]
-  usable <- raw[["usable", exact = TRUE]]
-  verified <- raw[["verified", exact = TRUE]]
+  state <- .dp_effective_state(raw)
+  recorded <- raw[["request_state"]][["calibration"]]
+  if (is.null(recorded)) recorded <- raw[["origin"]][["calculation"]]
+  if (is.null(recorded)) recorded <- raw[["boundary_review"]][["calculation"]]
+  if (is.null(recorded)) recorded <- raw
+  mode <- raw[["mode"]]
+  status <- state$status
+  usable <- state$usable
+  verified <- state$verified
+  active <- identical(mode, "dual_hard") && identical(status, "boundary") &&
+    isTRUE(raw[["constraint"]][["active"]]) && identical(state$scope, "sensitivity_only")
+  converged <- (identical(status, "converged") || active) &&
+    isTRUE(state$complete) && isTRUE(usable) && isTRUE(verified)
+  scaling <- if (identical(mode, "a1_proxy")) {
+    computation[["scaling"]][["used"]][["method"]]
+  }
+  if (is.null(scaling)) scaling <- NA_character_
+  # A dual solver may have accepted a candidate before the independent
+  # count check rejected its moments. Preserve both decisions on display.
+  verification_note <- NULL
+  if (identical(state$scope, "blocked") &&
+      identical(raw[["origin"]][["independent_K"]][["passed"]], FALSE)) {
+    boundary <- termination[["boundary_reason"]]
+    verification_note <- paste0(
+      "The recorded flags precede the independent K check.\n",
+      "K moment verification failed (", raw[["verification"]][["reason"]], "). ",
+      "Do not use the reported moments.",
+      if (identical(boundary, "declared_log_parameter_boundary"))
+        paste0("\nSearch boundary: ", boundary, ".")
+    )
+  }
   message <- raw[["message", exact = TRUE]]
   guidance <- if (!candidate_available && migrated) {
-    paste(
-      message,
-      "Public candidate values are unavailable or quarantined; refit with",
-      "the current API before plotting or any decision-readiness claim."
-    )
+    "The legacy candidate is quarantined. Refit with the current API."
   } else if (!candidate_available) {
-    paste(
-      message,
-      "No public candidate is available; inspect the canonical status and",
-      "rerun calibration with admissible inputs before plotting."
-    )
-  } else if (migrated &&
-             (!identical(status, "converged") || !isTRUE(verified))) {
-    paste(
-      message,
-      "This retained approximate candidate is not decision-ready; refit with",
-      "the current API."
-    )
-  } else if (!identical(status, "converged") || !isTRUE(verified)) {
-    paste(
-      message,
-      "This canonical candidate is not decision-ready; inspect status and",
-      "verification evidence before use."
-    )
+    paste("No public candidate is available. Review the recorded condition",
+          "before rerunning calibration.", message)
+  } else if (migrated) {
+    "Retained for review. Refit with the current API before reuse."
+  } else if (active && converged) {
+    "Verified active hard constraint. Use for sensitivity analysis only."
+  } else if (identical(state$scope, "sensitivity_only") && converged) {
+    "Verified hard constraint. Use for sensitivity analysis only."
+  } else if (identical(state$scope, "history_only")) {
+    if (mode %in% c("dual_soft", "dual_hard") && is.null(raw[["origin"]])) {
+      "Historical result. Parent request history is unknown. Refit before reuse."
+    } else {
+      "Historical result. Refit with the current API before reuse."
+    }
+  } else if (identical(state$scope, "initialization_only")) {
+    "A1 approximation. Use for initialization only."
+  } else if (identical(state$scope, "boundary_review")) {
+    "The solution reached a search boundary. Review the parameter limits before use."
+  } else if (identical(state$scope, "incomplete")) {
+    "The request is incomplete. Review the failed checks before refitting."
+  } else if (identical(state$scope, "fit_only")) {
+    "Only the calibration was requested. Assess diagnostics separately."
+  } else if (!converged) {
+    "This candidate is not approved for use. Inspect the verification record."
   } else {
     message
   }
@@ -126,13 +156,21 @@
   }
 
   list(
-    schema = .DPPRIOR_RESULT_SCHEMA_V1,
+    schema = .dpprior_upgrade_schema_label(raw[["schema", exact = TRUE]]),
     mode = raw[["mode", exact = TRUE]],
     method = raw[["method", exact = TRUE]],
     J = raw[["J", exact = TRUE]],
     status = status,
     usable = usable,
     verified = verified,
+    complete = state$complete,
+    scope = state$scope,
+    converged = converged,
+    scaling = scaling,
+    recorded_status = recorded[["status"]],
+    recorded_usable = recorded[["usable"]],
+    recorded_verified = recorded[["verified"]],
+    verification_note = verification_note,
     message = message,
     guidance = guidance,
     migrated = migrated,
@@ -227,6 +265,8 @@
     status = view[["status", exact = TRUE]],
     usable = view[["usable", exact = TRUE]],
     verified = view[["verified", exact = TRUE]],
+    complete = view[["complete"]],
+    scope = view[["scope"]],
     action = "refit_with_current_API",
     upgrade_action = if (isTRUE(view[["migrated", exact = TRUE]])) {
       paste(
@@ -240,41 +280,79 @@
 }
 
 
-#' Print Method for DPprior_fit Objects
+.dpprior_print_fit_state <- function(view) {
+  yes_no <- function(x) if (isTRUE(x)) "yes" else "no"
+  cat(sprintf("Status: %s; usable: %s; verified: %s\n",
+              view[["status"]], yes_no(view[["usable"]]), yes_no(view[["verified"]])))
+  if (is.null(view[["scope"]])) {
+    cat("Archived summary. Reopen the original fit to assess its scope.\n\n")
+    return(invisible(NULL))
+  }
+  cat(sprintf("Scope: %s; complete: %s\n",
+              view[["scope"]], yes_no(view[["complete"]])))
+  if (!identical(view[["status"]], view[["recorded_status"]]) ||
+      !identical(view[["verified"]], view[["recorded_verified"]]) ||
+      !identical(view[["usable"]], view[["recorded_usable"]]) ||
+      identical(view[["scope"]], "history_only")) {
+    cat(sprintf("Recorded calculation: %s; usable: %s; verified: %s\n",
+                view[["recorded_status"]], yes_no(view[["recorded_usable"]]),
+                yes_no(view[["recorded_verified"]])))
+  }
+  if (!is.null(view[["verification_note"]])) cat(view[["verification_note"]], "\n", sep = "")
+  cat("\n")
+}
+
+
+#' Print the target and fitted prior
 #'
-#' Prints the canonical schema, mode, method, decision fields, target, and
-#' available candidate evidence. Migrated or failed objects without a public
-#' candidate are labelled explicitly rather than exposing quarantined values.
+#' Compare the target mean and variance of the cluster count with the
+#' values reported by the fit. For a fit with a weight target, the
+#' output also compares the target and fitted weight summaries.
 #'
-#' @param x A \code{DPprior_fit} object.
-#' @param digits Integer; number of significant digits for display.
-#'   Default is 4.
-#' @param ... Additional arguments (currently unused).
+#' @param x A `DPprior_fit` object.
+#' @param digits Decimal places for the Gamma shape and rate, by default
+#'   four. The fitted count moments use two more decimal places. The
+#'   target moments always use four.
+#' @param ... Unused.
 #'
-#' @return Invisibly returns \code{x}.
+#' @details
+#' Read the scope and status before using a parameter pair. A fit can
+#' retain values for inspection even when the numerical checks fail.
+#' The method checks the fit before printing it and gives guidance when
+#' the parameters are unavailable. For an old fit that needs conversion,
+#' keep the original file and see [upgrade_DPprior_object()].
 #'
-#' @details The method first validates the complete \code{dpprior.result/1}
-#' object. Printed convergence language is derived from \code{status},
-#' \code{usable}, and \code{verified}; compatibility aliases and optimizer exit
-#' codes are never treated as verification.
+#' For calculations, use the stored `x$parameters$a` (shape) and
+#' `x$parameters$b` (rate). Changing `digits` affects only the display.
+#'
+#' @return `x`, invisibly.
 #'
 #' @examples
-#' # Create a fit object
 #' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-#' print(fit)
+#' print(fit, digits = 2)
+#' fit$parameters$a / fit$parameters$b  # Prior mean of alpha
 #'
-#' # With custom digits
-#' print(fit, digits = 6)
-#'
-#' @seealso \code{\link{summary.DPprior_fit}}, \code{\link{plot.DPprior_fit}},
-#'   \code{\link{DPprior_fit}}
+#' @seealso [as.data.frame.DPprior_fit()] for the scope of a fit,
+#'   [summary.DPprior_fit()], [plot.DPprior_fit()], [DPprior_fit()].
 #'
 #' @method print DPprior_fit
 #' @export
 print.DPprior_fit <- function(x, digits = 4, ...) {
 
   original <- x
-  gate <- .dpprior_s3_fit_gate(x)
+  gate <- tryCatch(.dpprior_s3_fit_gate(x), dpprior_legacy_object_error = function(e) {
+    if (identical(e[["code"]], "legacy_dual_read_only")) {
+      cat("DPprior legacy dual fit. Automatic conversion is unavailable.\n",
+          "Keep the original file and inspect it in an isolated DPprior 1.1.0 environment.\n",
+          sep = "")
+    } else if (identical(e[["code"]], "legacy_upgrade_required")) {
+      cat("DPprior legacy fit. No values have been validated.\n",
+          "Inspect upgrade_DPprior_object(x, verify = TRUE) and keep the original file.\n",
+          sep = "")
+    } else stop(e)
+    NULL
+  })
+  if (is.null(gate)) return(invisible(original))
   view <- .dpprior_s3_fit_canonical_view(gate[["raw", exact = TRUE]])
     cat("DPprior Prior Elicitation Result\n")
     cat(strrep("=", 45), "\n\n")
@@ -282,10 +360,7 @@ print.DPprior_fit <- function(x, digits = 4, ...) {
     cat(sprintf("Method: %s (mode: %s)\n",
                 view[["method", exact = TRUE]],
                 view[["mode", exact = TRUE]]))
-    cat(sprintf("Status: %s; usable: %s; verified: %s\n\n",
-                view[["status", exact = TRUE]],
-                if (isTRUE(view[["usable", exact = TRUE]])) "yes" else "no",
-                if (isTRUE(view[["verified", exact = TRUE]])) "yes" else "no"))
+    .dpprior_print_fit_state(view)
     cat(sprintf("Target (J = %d):\n", view[["J", exact = TRUE]]))
     cat(sprintf("  E[K_J]   = %.4f\n",
                 view[["target_mean", exact = TRUE]]))
@@ -339,43 +414,54 @@ print.DPprior_fit <- function(x, digits = 4, ...) {
 # S3 Method: summary.DPprior_fit()
 # =============================================================================
 
-#' Summary Method for DPprior_fit Objects
+#' Compare the requested and fitted cluster counts
 #'
-#' Produces a status-aware summary from validated canonical fields, including
-#' candidate availability, Gamma parameters, target-versus-achieved evidence,
-#' and any attached diagnostics.
+#' Summarize the Gamma prior for the concentration parameter and the
+#' discrepancies between target and fitted moments of the number of
+#' occupied clusters.
 #'
-#' @param object A \code{DPprior_fit} object.
-#' @param print_output Logical; if \code{TRUE} (default), prints the summary
-#'   to the console. If \code{FALSE}, returns the summary list silently.
-#' @param ... Additional arguments (currently unused).
+#' @param object A `DPprior_fit` object.
+#' @param print_output Print the summary? Set to `FALSE` to collect the
+#'   results silently.
+#' @param ... Unused.
 #'
-#' @return An object of class \code{"summary.DPprior_fit"} containing:
-#'   \itemize{
-#'     \item \code{schema}, \code{mode}, \code{method}, \code{status},
-#'       \code{usable}, and \code{verified};
-#'     \item \code{candidate_available}, \code{gamma_prior}, and derived
-#'       \code{alpha_summary};
-#'     \item canonical \code{target}, \code{achieved}, \code{weight}, and
-#'       \code{errors} views;
-#'     \item \code{message}, \code{guidance}, \code{iterations}, and attached
-#'       \code{diagnostics}.
-#'   }
+#' @details
+#' The method checks the fit before extracting values. Check `scope`
+#' before interpreting the comparison. In particular, A1 reports
+#' moments under the approximation used to obtain starting values.
+#' A close match there need not hold for the specified number of units.
 #'
-#' @details The complete input is schema-validated before summarization. A
-#' migrated result without a public candidate remains visibly unavailable;
-#' quarantined compatibility evidence is not promoted into the summary.
+#' @return A list of class `summary.DPprior_fit`, returned invisibly.
+#'   Its main components are
+#'
+#'   * `target` gives the requested `mu_K` and `var_K` when supplied and
+#'     otherwise the moments implied by the target. `var_K_used` is the
+#'     variance used for fitting.
+#'   * `achieved` gives the fitted moments and, when available, the
+#'     largest absolute moment residual. `errors` gives absolute errors
+#'     relative to the moments used for fitting, in the original units
+#'     and as percentages of positive target values.
+#'   * `gamma_prior` contains shape `a` and rate `b`. `alpha_summary`
+#'     contains the mean, variance, standard deviation, and coefficient
+#'     of variation of the concentration parameter. If `candidate_available`
+#'     is false, these values are `NA`, even for a converted fit.
+#'   * `weight` identifies the quantity compared and gives its target
+#'     and fitted values, when applicable. `diagnostics` contains any
+#'     checks stored with the fit.
+#'   * `schema`, `mode`, `method`, and `iterations` describe the calculation.
+#'     Read `status`, `complete`, `verified`, and `usable` in light of
+#'     `scope`, `message`, and `guidance`.
 #'
 #' @examples
-#' # Create a fit object
-#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8, check_diagnostics = TRUE)
-#' summary(fit)
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' s <- summary(fit, print_output = FALSE)
+#' s$scope
+#' c(target = s$target$var_K_used, fitted = s$achieved$var_K)
+#' s$errors$var_K_abs
 #'
-#' # Store summary without printing
-#' summ <- summary(fit, print_output = FALSE)
-#' str(summ)
-#'
-#' @seealso \code{\link{print.DPprior_fit}}, \code{\link{DPprior_diagnostics}}
+#' @seealso For printed summaries, see [print.DPprior_fit()] and
+#'   [print.summary.DPprior_fit()]. Use [as.data.frame.DPprior_fit()] for a
+#'   single row and [DPprior_diagnostics()] for prior implications.
 #'
 #' @method summary DPprior_fit
 #' @export
@@ -451,15 +537,19 @@ summary.DPprior_fit <- function(object, print_output = TRUE, ...) {
           NA_real_
         }
       ),
-      scaling = list(J = view[["J", exact = TRUE]]),
-      converged = identical(view[["status", exact = TRUE]], "converged") &&
-        isTRUE(view[["usable", exact = TRUE]]) &&
-        isTRUE(view[["verified", exact = TRUE]]),
+      scaling = list(J = view[["J"]], method = view[["scaling"]]),
+      converged = view[["converged"]],
       iterations = view[["iterations", exact = TRUE]],
       diagnostics = view[["diagnostics", exact = TRUE]],
       trace = NULL,
-      dual_anchor = view[["legacy", exact = TRUE]]
+      dual_anchor = view[["legacy", exact = TRUE]],
+      complete = view[["complete"]],
+      scope = view[["scope"]],
+      recorded_status = view[["recorded_status"]],
+      recorded_usable = view[["recorded_usable"]],
+      recorded_verified = view[["recorded_verified"]]
     )
+    result[["verification_note"]] <- view[["verification_note"]]
     class(result) <- "summary.DPprior_fit"
     if (isTRUE(print_output)) {
       print(result)
@@ -468,14 +558,25 @@ summary.DPprior_fit <- function(object, print_output = TRUE, ...) {
 }
 
 
-#' Print Method for summary.DPprior_fit
+#' Print a fit summary with optional diagnostics
 #'
-#' @param x A \code{summary.DPprior_fit} object.
-#' @param diagnostics Logical; if TRUE, print full diagnostics. Default is FALSE.
-#' @param max_trace Integer; maximum number of trace rows to display. Default is 10.
-#' @param ... Additional arguments (currently unused).
+#' A fit with prior diagnostics includes checks on the cluster count
+#' and the weights. When those checks were omitted, the summary can
+#' still contain details of the numerical method.
 #'
-#' @return Invisibly returns \code{x}.
+#' @param x A summary returned by [summary.DPprior_fit()].
+#' @param diagnostics If `TRUE`, also print any diagnostics in `x`.
+#'   The default is `FALSE`. This option does not run new checks.
+#' @param max_trace Retained for compatibility. No trace is printed.
+#' @param ... Unused.
+#'
+#' @return `x`, invisibly.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' s <- summary(fit, print_output = FALSE)
+#' print(s)
+#' names(s$diagnostics)  # Inspect what diagnostics = TRUE would print
 #'
 #' @method print summary.DPprior_fit
 #' @export
@@ -489,10 +590,7 @@ print.summary.DPprior_fit <- function(x, diagnostics = FALSE, max_trace = 10L, .
                 x[["scaling", exact = TRUE]][["J", exact = TRUE]]))
     cat(sprintf("Method: %s (mode: %s)\n",
                 x[["method", exact = TRUE]], x[["mode", exact = TRUE]]))
-    cat(sprintf("Status: %s; usable: %s; verified: %s\n\n",
-                x[["status", exact = TRUE]],
-                if (isTRUE(x[["usable", exact = TRUE]])) "yes" else "no",
-                if (isTRUE(x[["verified", exact = TRUE]])) "yes" else "no"))
+    .dpprior_print_fit_state(x)
 
     target <- x[["target", exact = TRUE]]
     cat("Canonical K_J target:\n")
@@ -567,32 +665,55 @@ print.summary.DPprior_fit <- function(x, diagnostics = FALSE, max_trace = 10L, .
 }
 
 
-#' Coerce a canonical DPprior fit to a data frame
+#' Tabulate one fit and its scope
 #'
-#' Returns a one-row, status-aware public view of a canonical
-#' \code{dpprior.result/1} fit. The method validates the complete object before
-#' extracting any value; it never repairs a result or reads unregistered flat
-#' fields as scientific evidence.
+#' Put the target, fitted moments, and checks in one row. The method
+#' validates the fit before extracting values and leaves the fit unchanged.
 #'
-#' @param x A canonical \code{DPprior_fit} object.
-#' @param row.names Optional row names.
-#' @param optional Retained for the data-frame S3 signature; it does not alter
-#'   the canonical column contract.
-#' @param ... Additional arguments, currently unused.
+#' @param x A `DPprior_fit` object.
+#' @param row.names Optional name for the single row.
+#' @param optional Ignored. Column names are fixed.
+#' @param ... Unused.
 #'
-#' @return A one-row data frame containing schema, mode, method, status,
-#'   \code{usable}, \code{verified}, candidate availability, Gamma parameters,
-#'   canonical target and achieved K moments, any named weight target evidence,
-#'   and status guidance. Parameter columns are \code{NA} when the canonical
-#'   result has no public candidate.
+#' @details
+#' For a new count fit with diagnostics, look for `scope = "verified"`
+#' and `TRUE` in `complete`, `verified`, and `usable`. These indicate
+#' whether the request was completed, the numerical checks passed, and
+#' the result can be used within its scope. Also judge whether the
+#' implied prior makes sense for the study.
+#'
+#' All three can be true under `"fit_only"`. In that case diagnostics
+#' were omitted. Repeat [DPprior_fit()] with `check_diagnostics = TRUE`
+#' to include them. An A1 approximation supplies starting values only.
+#' A verified hard constraint allows sensitivity analysis only. An
+#' active constraint can count as convergence. A numerical search
+#' boundary calls for review of the parameter limits. Refit a
+#' `"history_only"` result before reuse.
+#'
+#' @return A one-row data frame.
+#'
+#'   * `scope`, `complete`, `verified`, `usable`, `status`, `message`,
+#'     and `guidance` describe the current result. `recorded_status`,
+#'     `recorded_verified`, and `recorded_usable` refer to the original
+#'     calculation, which can precede further checks.
+#'   * `J` is the number of units. Compare `mu_K` and `var_K`, the
+#'     target moments used, with `achieved_mu_K` and `achieved_var_K`.
+#'     For A1 these last two describe the approximation.
+#'   * `candidate_available` indicates whether a parameter pair is
+#'     available. With no pair, Gamma shape `a`, rate `b`, the mean
+#'     `mean_alpha`, and coefficient of variation `cv_alpha` are `NA`.
+#'   * `weight_metric` identifies the quantity measured by
+#'     `weight_target_value` and `weight_achieved_value`, if applicable.
+#'   * `schema` and `migrated` identify the format and whether the fit
+#'     was converted. `mode`, `method`, `converged`, and `iterations`
+#'     describe the calculation. `scaling` gives the A1 scaling method.
 #'
 #' @examples
-#' fit <- DPprior_fit(
-#'   J = 50, mu_K = 5, var_K = 8, check_diagnostics = FALSE
-#' )
-#' as.data.frame(fit)
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8, check_diagnostics = FALSE)
+#' as.data.frame(fit)[c("scope", "complete", "verified", "usable")]
 #'
-#' @seealso \code{\link{DPprior_fit}}, \code{\link{summary.DPprior_fit}}
+#' @seealso [DPprior_fit()], [summary.DPprior_fit()].
+#'
 #' @method as.data.frame DPprior_fit
 #' @export
 as.data.frame.DPprior_fit <- function(x, row.names = NULL,
@@ -629,10 +750,8 @@ as.data.frame.DPprior_fit <- function(x, row.names = NULL,
     } else {
       NA_real_
     },
-    scaling = NA_character_,
-    converged = identical(view[["status", exact = TRUE]], "converged") &&
-      isTRUE(view[["usable", exact = TRUE]]) &&
-      isTRUE(view[["verified", exact = TRUE]]),
+    scaling = view[["scaling"]],
+    converged = view[["converged"]],
     iterations = if (is.null(view[["iterations", exact = TRUE]])) {
       NA_integer_
     } else {
@@ -640,6 +759,11 @@ as.data.frame.DPprior_fit <- function(x, row.names = NULL,
     },
     message = view[["message", exact = TRUE]],
     guidance = view[["guidance", exact = TRUE]],
+    complete = view[["complete"]],
+    scope = view[["scope"]],
+    recorded_status = view[["recorded_status"]],
+    recorded_usable = view[["recorded_usable"]],
+    recorded_verified = view[["recorded_verified"]],
     stringsAsFactors = FALSE,
     row.names = row.names,
     check.names = FALSE
@@ -651,128 +775,60 @@ as.data.frame.DPprior_fit <- function(x, row.names = NULL,
 # S3 Method: plot.DPprior_fit()
 # =============================================================================
 
-#' Plot Method for DPprior_fit Objects
+#' Plot a fitted prior or compare it with the original count fit
 #'
-#' Creates visualizations of a prior elicitation result. Multiple plot types
-#' are available, including individual distribution plots and comprehensive
-#' dashboards.
+#' Examine the prior for the concentration parameter, the implied
+#' number of occupied clusters, and the population weight of the
+#' component containing a randomly drawn unit.
 #'
-#' @param x A \code{DPprior_fit} object.
-#' @param type Character; the type of plot to create:
-#'   \describe{
-#'     \item{"auto"}{(Default) Automatically selects the appropriate plot type.
-#'       Uses \code{"dual"} for current hard and soft dual fits. A1, A2, and
-#'       retained legacy fits use the descriptive single-fit dashboard.}
-#'     \item{"dashboard"}{4-panel dashboard showing alpha, K, the first
-#'       size-biased weight \eqn{W_{SB}}, and summary.}
-#'     \item{"alpha"}{Prior density of the concentration parameter alpha.}
-#'     \item{"K"}{Prior PMF of the number of clusters \eqn{K_J}.}
-#'     \item{"w1"}{Prior density of the first size-biased DP weight
-#'       \eqn{W_{SB}}.}
-#'     \item{"dual"}{Authoritative K-only comparison for current hard or soft
-#'       dual fits. Legacy fits raise a typed lineage-unavailable condition.}
-#'     \item{"comparison"}{Same as "dual".}
-#'   }
-#' @param engine Character; graphics engine to use:
-#'   \code{"ggplot2"} (default) or \code{"base"}.
-#' @param ... Additional arguments passed to the underlying plot functions.
-#'   Common options include:
-#'   \describe{
-#'     \item{base_size}{Base font size (default: 11)}
-#'     \item{ci_level}{Credible interval level for alpha plot (default: 0.95)}
-#'     \item{title}{Optional title for the dashboard}
-#'     \item{show}{If TRUE, display the plot; if FALSE, return silently}
-#'   }
+#' @param x A `DPprior_fit` object with an available parameter pair.
+#' @param type Which distributions to show.
 #'
-#' @return Depends on the plot type and engine:
-#'   \itemize{
-#'     \item For ggplot2: Returns a ggplot object or gtable (for dashboards)
-#'     \item For base: Returns invisible(NULL)
-#'   }
+#'   * `"auto"` (default) compares a current hard or soft fit with its
+#'     original count fit. For A1, A2, and retained legacy fits it
+#'     shows the single-fit dashboard.
+#'   * `"dashboard"` shows all three distributions and a summary table.
+#'   * `"alpha"` shows the Gamma density, mean, and central prior interval.
+#'   * `"K"` shows probabilities for the cluster count. With ggplot2
+#'     the plot marks the target and fitted means. Use `show_cdf = TRUE`
+#'     to add the cumulative probabilities, scaled to the tallest bar.
+#'     The base plot always draws this curve and omits the mean lines.
+#'   * `"w1"` shows the first size-biased weight and the probabilities
+#'     that it exceeds the two specified thresholds. Shading begins at
+#'     the lower threshold. The largest weight has a different distribution.
+#'   * `"dual"` and `"comparison"` compare a current hard or soft fit
+#'     with its original count fit. The ggplot2 display has three
+#'     distributions and a table. Base graphics draws the concentration
+#'     and weight densities and gives the count comparison in text.
+#'
+#' @param engine Use `"ggplot2"` (default) or `"base"`. If ggplot2 is
+#'   unavailable the method uses base graphics.
+#' @param ... Arguments to the selected plotting function. Use `show = FALSE`
+#'   to skip drawing. For `"alpha"` and `"dashboard"`, `ci_level` sets
+#'   the prior probability in the central interval (default 0.95). The
+#'   label `CI` refers to this prior interval. The dashboard and
+#'   comparison accept `title`. The ggplot2 font size
+#'   `base_size` defaults to 10 for comparisons and 11 otherwise.
 #'
 #' @details
-#' The \code{"auto"} type is recommended for most use cases. It automatically
-#' uses an authoritative comparison only for current hard or soft calibration.
-#' Retained legacy results remain available as status-labelled descriptive
-#' single-fit plots; no compatibility initialization is used as comparison
-#' science.
+#' Check the scope of the fit before interpreting a plot. A retained
+#' legacy fit can be inspected on its own. Requesting a comparison
+#' without the original count fit raises an error. The starting values
+#' for an older calculation cannot establish that comparison.
 #'
-#' For dual-anchor fits, the comparison dashboard shows:
-#' \itemize{
-#'   \item Alpha prior: K-only vs Dual-anchor
-#'   \item K distribution comparison
-#'   \item \eqn{W_{SB}} distribution comparison with named tail thresholds
-#'   \item Summary comparison table
-#' }
-#'
-#' @section Plot Type Details:
-#' \describe{
-#'   \item{dashboard}{
-#'     A 2x2 grid showing:
-#'     (A) Alpha prior density with CI
-#'     (B) \eqn{K_J} prior PMF with mode and mean
-#'     (C) first size-biased weight density with threshold shading
-#'     (D) Summary statistics table
-#'   }
-#'   \item{alpha}{
-#'     Gamma(a, b) density with:
-#'     - Mean line (dashed)
-#'     - Credible interval (shaded region)
-#'     - Annotation with moments and CI
-#'   }
-#'   \item{K}{
-#'     Bar plot of \eqn{P(K_J = k)} with:
-#'     - Target mean line
-#'     - Achieved mean line
-#'     - Optional CDF overlay
-#'   }
-#'   \item{w1}{
-#'     Density plot with:
-#'     - Explicit threshold-region shading for \eqn{W_{SB}}
-#'     - Threshold lines
-#'     - Estimand-labelled exceedance probabilities
-#'   }
-#' }
+#' @return With ggplot2, a `ggplot` for one distribution or a `gtable`
+#'   for multiple panels. If the panels cannot be combined, the method
+#'   returns their plots as an invisible list. Base graphics returns
+#'   `NULL` invisibly.
 #'
 #' @examples
-#' # Create a fit object
 #' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' plot(fit, type = "K", engine = "base")
+#' plot(fit, type = "w1", thresholds = c(0.5, 0.8), engine = "base")
 #'
-#' # Auto-detect best plot type
-#' plot(fit)
-#'
-#' # Specific plot types
-#' plot(fit, type = "alpha")
-#' plot(fit, type = "K")
-#' plot(fit, type = "w1")
-#' plot(fit, type = "dashboard")
-#'
-#' # With custom options
-#' plot(fit, type = "dashboard", title = "My Prior Analysis")
-#'
-#' # Current soft dual comparison
-#' fit_K <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
-#' fit_dual <- DPprior_dual_soft(
-#'   fit_K,
-#'   target = list(
-#'     metric = "wsb_tail", relation = "target",
-#'     threshold = 0.5, value = 0.3
-#'   ),
-#'   lambda = 0.5
-#' )
-#' plot(fit_dual)  # Auto-selects dual comparison
-#' plot(fit_dual, type = "comparison")  # Explicit
-#'
-#' # Retained legacy results use a descriptive single-fit dashboard.
-#' fit_legacy <- suppressWarnings(DPprior_dual(
-#'   fit_K, list(prob = list(threshold = 0.5, value = 0.3))
-#' ))
-#' plot(fit_legacy)
-#' try(plot(fit_legacy, type = "comparison")) # typed lineage unavailable
-#'
-#' @seealso \code{\link{plot_prior_dashboard}}, \code{\link{plot_alpha_prior}},
-#'   \code{\link{plot_K_prior}}, \code{\link{plot_w1_prior}},
-#'   \code{\link{plot_dual_comparison}}
+#' @seealso [plot_prior_dashboard()] combines the panels from
+#'   [plot_alpha_prior()], [plot_K_prior()] and [plot_w1_prior()] with a
+#'   summary table. For two fits, see [plot_dual_comparison()].
 #'
 #' @method plot DPprior_fit
 #' @export
@@ -839,14 +895,15 @@ plot.DPprior_fit <- function(x, type = c("auto", "dashboard", "alpha", "K", "w1"
 # Helper Functions for S3 Methods
 # =============================================================================
 
-#' Check whether a fit uses a dual-anchor mode
+#' Identify a fit that uses both count and weight information
 #'
-#' Schema-validates a DPprior_fit object and recognizes current hard, current
-#' soft, and retained legacy dual modes.
+#' The check covers hard and soft constraints and the older dual method.
+#' An object of class `DPprior_fit` must pass the checks for the S3 methods
+#' before the function reads its mode.
 #'
-#' @param fit A DPprior_fit object.
-#' @return Logical; TRUE if dual-anchor fit with valid structure.
-#'
+#' @param fit Object to inspect.
+#' @return `TRUE` for a fit in one of the three modes and `FALSE` for other
+#'   fits or objects outside the class. A malformed fit can raise an error.
 #' @keywords internal
 .dpprior_is_dual <- function(fit) {
   if (!inherits(fit, "DPprior_fit")) return(FALSE)
@@ -861,18 +918,18 @@ plot.DPprior_fit <- function(x, type = c("auto", "dashboard", "alpha", "K", "w1"
 # Verification Function
 # =============================================================================
 
-#' Verify S3 Methods Module
+#' Check the methods for a count fit
 #'
-#' Runs comprehensive verification tests for the S3 methods module.
+#' Fit a mean of 4 and variance of 8 for 20 units. Check the result format,
+#' printed output, summary, conversion to a data frame, fit type and
+#' preparation of a base R plot of the prior for the concentration parameter.
 #'
-#' @param verbose Logical; if TRUE, print detailed test output.
-#'
-#' @return Invisibly returns TRUE if all tests pass.
+#' @param verbose If `TRUE`, print the outcome of each check.
+#' @return An invisible logical value, `TRUE` if all six checks pass.
 #'
 #' @examples
 #' \dontrun{
-#' verify_s3_methods()
-#'
+#' DPprior:::verify_s3_methods()
 #' }
 #' @keywords internal
 verify_s3_methods <- function(verbose = TRUE) {
@@ -888,19 +945,19 @@ verify_s3_methods <- function(verbose = TRUE) {
     }, error = function(error) FALSE),
     print = tryCatch({
       output <- capture.output(print(fit))
-      any(grepl("Schema: dpprior.result/1", output, fixed = TRUE))
+      any(grepl("Schema: dpprior.result/2", output, fixed = TRUE))
     }, error = function(error) FALSE),
     summary = tryCatch({
       result <- summary(fit, print_output = FALSE)
       output <- capture.output(print(result))
       inherits(result, "summary.DPprior_fit") &&
-        identical(result[["schema", exact = TRUE]], .DPPRIOR_RESULT_SCHEMA_V1) &&
+        identical(result[["schema", exact = TRUE]], .DPPRIOR_RESULT_SCHEMA_V2) &&
         any(grepl("Canonical K_J target", output, fixed = TRUE))
     }, error = function(error) FALSE),
     data_frame = tryCatch({
       result <- as.data.frame(fit)
       identical(nrow(result), 1L) &&
-        identical(result[["schema", exact = TRUE]], .DPPRIOR_RESULT_SCHEMA_V1)
+        identical(result[["schema", exact = TRUE]], .DPPRIOR_RESULT_SCHEMA_V2)
     }, error = function(error) FALSE),
     mode = tryCatch(!.dpprior_is_dual(fit), error = function(error) FALSE),
     plot = tryCatch({

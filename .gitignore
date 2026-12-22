@@ -16,6 +16,7 @@
 
 # Local development workspaces
 /dev/
+/diagnosis-book/
 /scratch/
 /paper/
 /log/

@@ -47,40 +47,38 @@
   )
 }
 
-#' Compute Scaling Constant for A1 Mapping
+#' Scale for the Poisson approximation to the cluster count
 #'
-#' Computes the scaling constant \eqn{c_J} used in the A1 closed-form mapping.
-#' Three variants are supported based on asymptotic approximations.
+#' The first unit occupies one cluster. In the A1 approximation, the
+#' number of additional clusters among `J` units is Poisson with mean
+#' \eqn{\alpha c_J}{alpha c_J} at concentration \eqn{\alpha}{alpha}. This function computes
+#' the multiplier \eqn{c_J} used by [DPprior_a1()].
 #'
-#' @param J Integer; number of items/sites (must be >= 2).
-#' @param scaling Character; one of "log", "harmonic", or "digamma".
-#' @param mu_K Numeric; target mean of K (required for "digamma" scaling).
+#' @param J Number of units to cluster, an integer of at least 2.
+#' @param scaling Use `"log"` (the default), `"harmonic"` or `"digamma"`.
+#' @param mu_K Target mean number of occupied clusters, strictly between
+#'   1 and `J`. Required only for `"digamma"` and otherwise ignored.
 #'
-#' @return Numeric scalar; the scaling constant \eqn{c_J}.
+#' @return A single number, \eqn{c_J}.
 #'
 #' @details
-#' The scaling constant appears in the Poisson proxy:
-#' \deqn{K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
+#' The default uses \eqn{\log J}{log J}, the leading term for large \eqn{J}.
+#' The harmonic choice uses
+#' \eqn{H_{J-1}=\sum_{i=1}^{J-1}1/i=\psi(J)+\gamma}{H_(J-1) = sum(i=1,...,J-1) 1/i = psi(J) + gamma}, where \eqn{\psi}{psi}
+#' is the digamma function and \eqn{\gamma}{gamma} is Euler's constant.
 #'
-#' Available variants:
-#' \describe{
-#'   \item{log}{\eqn{c_J = \log(J)}, the asymptotic leading term (default)}
-#'   \item{harmonic}{\eqn{c_J = H_{J-1} = \psi(J) + \gamma}, improves
-#'     accuracy for small/moderate J}
-#'   \item{digamma}{\eqn{c_J = \psi(\tilde{\alpha} + J) - \psi(\tilde{\alpha})}
-#'     where \eqn{\tilde{\alpha} = (\mu_K - 1)/\log(J)}, a local correction}
-#' }
+#' The digamma choice uses
+#' \eqn{\psi(\tilde{\alpha}+J)-\psi(\tilde{\alpha})}{psi(alpha_tilde+J) - psi(alpha_tilde)}, with
+#' \eqn{\tilde{\alpha}=(\mu_K-1)/\log J}{alpha_tilde = (mu_K-1)/log J}. Values of \eqn{\tilde{\alpha}}{alpha_tilde}
+#' below machine precision are set to `.Machine$double.eps`.
 #'
-#' @seealso \code{\link{DPprior_a1}} for the main elicitation function
+#' For fixed count targets, changing the multiplier changes the initial
+#' Gamma rate and leaves the shape unchanged. Compare the resulting
+#' count moments at the intended `J` with [exact_K_moments()].
 #'
 #' @examples
-#' # Default log scaling
-#' compute_scaling_constant(50, "log")
-#'
-#' # Harmonic scaling (better for moderate J)
+#' compute_scaling_constant(50)
 #' compute_scaling_constant(50, "harmonic")
-#'
-#' # Digamma scaling (requires mu_K)
 #' compute_scaling_constant(50, "digamma", mu_K = 5)
 #'
 #' @export
@@ -1002,95 +1000,101 @@ compute_scaling_constant <- function(J, scaling = c("log", "harmonic", "digamma"
   )
 }
 
-#' A1 Closed-Form Prior Elicitation
+#' Initial Gamma parameters from an approximate cluster count model
 #'
-#' Maps target beliefs about the number of clusters \eqn{(\mu_K, \sigma^2_K)}
-#' to Gamma hyperprior parameters \eqn{(a, b)} using the A1 closed-form
-#' approximation based on Negative Binomial moment matching.
+#' Calculate starting values for the shape and rate of a Gamma prior on
+#' the Dirichlet process concentration. A1 matches the mean and variance
+#' of an approximate count distribution. Use [DPprior_a2_newton()] to
+#' match the moments for the actual number of units and check the fit.
 #'
-#' @param J Integer; number of items/sites (must be >= 2).
-#' @param mu_K Numeric; target prior mean of \eqn{K_J} (must satisfy \eqn{1 < \mu_K < J}).
-#' @param var_K Numeric; target prior variance of \eqn{K_J} (must be > 0).
-#' @param scaling Character; scaling constant method: "log" (default),
-#'   "harmonic", or "digamma".
-#' @param epsilon Numeric; preferred numerical-interior buffer and near-boundary
-#'   tolerance. The buffer is adaptively capped in narrow feasible domains and
-#'   floored at local floating-point spacing. A target is changed only when an
-#'   explicit projection is requested. Default is
-#'   \code{.TOL_PROJECTION_BUFFER} (1e-6).
-#' @param projection Character; A1 target-projection policy. The default
-#'   \code{"error"} never changes the requested target. Set
-#'   \code{"nearest"} to explicitly opt into projection of an A1-infeasible
-#'   variance to the nearest numerically interior A1 target. The original and
-#'   projected targets, distance, and policy are retained in the result.
-#'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_fit} object.
-#'   Gamma shape and rate are in \code{parameters}; the immutable canonical
-#'   target is in \code{target$K}; proxy achievements and residuals are in
-#'   \code{achieved} and \code{residuals}. The \code{proxy},
-#'   \code{computation}, \code{verification}, and \code{provenance} records
-#'   retain the closed-form formula, scaling, projection, and algebraic
-#'   round-trip evidence. A1 is always labelled \code{status = "approximate"},
-#'   \code{usable = TRUE}, and \code{verified = FALSE}: its proxy identity is
-#'   not finite-design verification. Registered flat aliases are migration
-#'   views and are not authoritative scientific fields.
+#' @param J Number of units to cluster, an integer of at least 2.
+#'   With two units no variance satisfies both bounds below. The
+#'   subsequent fit with [DPprior_a2_newton()] allows at most 500 units.
+#' @param mu_K Target mean number of occupied clusters, a single number
+#'   strictly between 1 and `J`.
+#' @param var_K Target variance of the cluster count, a single finite,
+#'   positive number. It must be at most `(mu_K - 1) * (J - mu_K)`.
+#'   To use A1 without projection it must also exceed `mu_K - 1`.
+#'   When `mu_K >= J - 1`, no variance satisfies both bounds,
+#'   even with `projection = "nearest"`.
+#' @param scaling Choice of multiplier for the Poisson mean. See
+#'   [compute_scaling_constant()] for `"log"` (the default),
+#'   `"harmonic"` and `"digamma"`.
+#' @param epsilon Positive, finite number controlling the size of a
+#'   projection and the check for proximity to either bound. The
+#'   default is `1e-6`. See Details.
+#' @param projection With `"error"` (the default), the function stops
+#'   if the variance is at or below `mu_K - 1`. With `"nearest"`,
+#'   it raises such a variance to a value just above that bound and
+#'   issues one projection warning. The mean stays fixed. Neither
+#'   option can correct a variance above the upper bound.
 #'
 #' @details
-#' ## Theory (TSMM Stage 1)
+#' Let \eqn{K_J} be the number of occupied clusters. In the first
+#' stage of two-stage moment matching, we approximate the number
+#' beyond the first by
+#' \deqn{K_J-1\mid\alpha \approx \mathrm{Poisson}(\alpha c_J).}{K_J - 1 given alpha is approximately Poisson(alpha * c_J).}
+#' With Gamma shape \eqn{a} and rate \eqn{b} for \eqn{\alpha}{alpha}, this
+#' gives a negative binomial distribution for \eqn{K_J-1} with size
+#' \eqn{a} and probability \eqn{b/(b+c_J)}.
 #'
-#' The A1 method uses a shifted Negative Binomial approximation:
-#' \deqn{K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
+#' Write \eqn{m=\mu_K-1}{m=mu_K-1} and \eqn{D=\sigma_K^2-m}{D=sigma_K^2-m}, where \eqn{\sigma_K^2}{sigma_K^2}
+#' is the variance after any requested projection. Matching the two
+#' moments gives
+#' \deqn{a=m^2/D,\qquad b=m c_J/D.}{a = m^2/D, b = m*c_J/D.}
+#' These formulas require \eqn{D>0}. A smaller variance may still be
+#' possible under the Dirichlet process for the given `J`. When
+#' [DPprior_a2_newton()] adjusts a variance to obtain starting values,
+#' it retains the original target for the numerical fit.
 #'
-#' With \eqn{\alpha \sim \text{Gamma}(a, b)}, the marginal becomes:
-#' \deqn{K_J - 1 \approx \text{NegBin}(a, b/(b + c_J))}
+#' For example, `DPprior_a1(50, 5, 3, projection = "nearest")` warns
+#' that the variance changes from 3 to 4.000017. The preferred increase
+#' above \eqn{m} is \eqn{\epsilon(1+m^2)}{epsilon * (1+m^2)}. The function caps this amount
+#' at half the available gap, allowing for numerical precision. It stops
+#' if no representable variance lies above \eqn{m} and at or below the
+#' upper bound. A variance already in this range is left unchanged.
 #'
-#' ## Inverse Formulas (Theorem 1)
+#' If your inputs come from a named numeric vector, extract each
+#' value with `[[`. For example, use `x[["mean"]]` or `unname(x["mean"])`
+#' for `mu_K`. In version 3.0.0 a name on `J`, `mu_K` or `var_K` can cause
+#' a direct call to `DPprior_a1()` to fail.
 #'
-#' Let \eqn{m = \mu_K - 1} (shifted mean) and \eqn{D = \sigma^2_K - m}.
-#' If \eqn{D > 0} (overdispersion):
-#' \deqn{a = m^2 / D, \quad b = m \cdot c_J / D}
+#' @return A `DPprior_fit` object (`dpprior.result/1`). Read the initial
+#'   shape and rate in `parameters$a` and `parameters$b`. The original
+#'   and used targets are in `target$K$request` and `target$K$used`.
+#'   The projection rule, change and distance are in `proxy$projection`.
+#'   See `computation$scaling` for the multiplier used. Older names
+#'   such as `cJ` remain available for compatibility.
 #'
-#' If \eqn{D \leq 0}, the target is infeasible for A1. The default is a typed
-#' error. Projection occurs only with \code{projection = "nearest"} and emits
-#' exactly one typed projection warning.
-#'
-#' ## Feasibility
-#'
-#' The NegBin model requires overdispersion: \eqn{\sigma^2_K > \mu_K - 1}.
-#' High-confidence specifications (low variance) may violate this constraint
-#' under the A1 proxy, even though they may be feasible under the exact DP.
+#'   The moments in `achieved$K` and the differences in `residuals$K`
+#'   refer to the approximation. The check in `proxy$mapping_verification`
+#'   substitutes the parameters back into the approximate formulas.
+#'   A stored `usable` value of `TRUE` applies only to that calculation.
+#'   In `as.data.frame()` the scope is `"initialization_only"`, the
+#'   status is `"approximate"` and both `verified` and `usable` are
+#'   `FALSE`. Use [exact_K_moments()] to see what the initial parameters
+#'   imply at the given `J`.
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
-#'
-#' @seealso
-#' \code{\link{vif_to_variance}} for VIF conversion,
-#' \code{\link{confidence_to_vif}} for confidence mapping,
-#' \code{\link{print.DPprior_fit}} for print method
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @examples
-#' # Basic usage with moment targets
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-#' print(fit)
+#' initial <- DPprior_a1(J = 50, mu_K = 5, var_K = 10)
+#' as.data.frame(initial)[c("scope", "status", "verified", "usable")]
 #'
-#' # Using VIF specification
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, 2))
+#' # How close are the moments for 50 units to the targets of 5 and 10?
+#' pars <- initial$parameters
+#' actual <- exact_K_moments(50, a = pars$a, b = pars$b, M = 160)
+#' initial$achieved$K[c("mean", "variance")]
+#' actual[c("mean", "var")]
 #'
-#' # Using confidence-based specification
-#' vif <- confidence_to_vif("medium")
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, vif))
-#'
-#' # Explicit projection of an A1-infeasible variance
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = 3,
-#'                   projection = "nearest")
-#'
-#' # Compare scaling methods
-#' fit_log <- DPprior_a1(50, 5, 8, scaling = "log")
-#' fit_harm <- DPprior_a1(50, 5, 8, scaling = "harmonic")
-#'
-#' @family elicitation
-#'
+#' @seealso [vif_to_variance()], [confidence_to_vif()], [cv_alpha_to_variance()],
+#'   [print.DPprior_fit()]
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_a1 <- function(J, mu_K, var_K,
                        scaling = c("log", "harmonic", "digamma"),
@@ -1231,38 +1235,32 @@ DPprior_a1 <- function(J, mu_K, var_K,
 # VIF (Variance Inflation Factor) Utilities
 # =============================================================================
 
-#' Convert Variance Inflation Factor to Variance
+#' Set the count variance as a multiple of the shifted mean
 #'
-#' Converts a Variance Inflation Factor (VIF) specification to the actual
-#' variance of \eqn{K_J}.
+#' The variance inflation factor (VIF) expresses the target variance
+#' of the number of occupied clusters relative to the expected number
+#' of clusters beyond the first.
 #'
-#' @param mu_K Numeric; target prior mean of \eqn{K_J}.
-#' @param vif Numeric; Variance Inflation Factor (must be >= 1 for A1 feasibility).
+#' @param mu_K One or more finite target means, each greater than one.
+#' @param vif One or more finite variance inflation factors, each at
+#'   least one. Smaller factors are rejected.
 #'
-#' @return Numeric; variance of \eqn{K_J} computed as \eqn{(\mu_K - 1) \times \text{VIF}}.
+#' @return A numeric vector of target variances, `(mu_K - 1) * vif`.
+#'   R recycles the shorter vector in the usual way.
 #'
 #' @details
-#' The VIF is defined as:
-#' \deqn{\text{VIF} = \frac{\sigma^2_K}{\mu_K - 1}}
-#'
-#' Interpretation:
-#' \describe{
-#'   \item{VIF = 1}{Poisson variance (exact boundary for A1)}
-#'   \item{VIF > 1}{Overdispersion (required for A1 feasibility)}
-#'   \item{VIF < 1}{Underdispersion (infeasible for A1, not allowed)}
-#' }
-#'
-#' @seealso
-#' \code{\link{confidence_to_vif}} for mapping confidence levels to VIF,
-#' \code{\link{cv_alpha_to_variance}} for CV-based specification
+#' A factor of one gives the Poisson variance for the shifted count
+#' \eqn{K_J-1}. This function accepts one, but [DPprior_a1()] requires
+#' a factor strictly greater than one to use the target unchanged.
+#' Because the conversion takes no design size, it cannot check the
+#' upper bound on the variance for a given number of units.
 #'
 #' @examples
-#' # VIF = 2 means variance is twice the Poisson variance
-#' vif_to_variance(mu_K = 5, vif = 2)  # Returns 8
+#' # For an expected five clusters, the shifted mean is four.
+#' vif_to_variance(5, c(1, 2))
+#' DPprior_a1(50, 5, var_K = vif_to_variance(5, 2))$parameters
 #'
-#' # Use with DPprior_a1
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, 2))
-#'
+#' @seealso [confidence_to_vif()], [cv_alpha_to_variance()]
 #' @export
 vif_to_variance <- function(mu_K, vif) {
   if (!.dpprior_is_plain_numeric(mu_K) || !.dpprior_is_plain_numeric(vif)) {
@@ -1313,37 +1311,29 @@ vif_to_variance <- function(mu_K, vif) {
 }
 
 
-#' Map a Qualitative Confidence Level to a Variance Inflation Factor (VIF)
+#' Choose a variance inflation factor for the cluster count
 #'
-#' Maps intuitive confidence levels to VIF values for easy prior specification.
+#' Express uncertainty about the number of occupied clusters using
+#' one of three confidence levels. At a fixed target mean, higher
+#' confidence gives a smaller target variance.
 #'
-#' @param confidence Character; one of "low", "medium", or "high".
+#' @param confidence One of `"low"`, `"medium"` or `"high"`. This
+#'   function defaults to `"low"`. When given only a mean and design
+#'   size, [DPprior_fit()] uses `"medium"`.
 #'
-#' @return Numeric; VIF value (5.0 for low, 2.5 for medium, 1.5 for high).
-#'
-#' @details
-#' The mapping is:
-#' \describe{
-#'   \item{low}{VIF = 5.0; high uncertainty about \eqn{K_J}}
-#'   \item{medium}{VIF = 2.5; moderate uncertainty}
-#'   \item{high}{VIF = 1.5; high confidence (near Poisson boundary)}
-#' }
-#'
-#' Higher confidence implies lower variance, which corresponds to lower VIF.
-#' The "high" setting (VIF = 1.5) is close to the A1 feasibility boundary.
-#'
-#' @seealso \code{\link{vif_to_variance}} for converting VIF to variance
+#' @return One variance inflation factor, 5 for low confidence, 2.5
+#'   for medium and 1.5 for high. Multiply the expected count beyond
+#'   the first by this factor to obtain the target variance. Of the
+#'   three choices, high confidence is closest to the A1 boundary of
+#'   one.
 #'
 #' @examples
-#' # Get VIF for medium confidence
-#' vif <- confidence_to_vif("medium")  # Returns 2.5
+#' # What variances do these choices imply for an expected five clusters?
+#' levels <- c("low", "medium", "high")
+#' factors <- vapply(levels, confidence_to_vif, numeric(1))
+#' vif_to_variance(5, factors)
 #'
-#' # Complete workflow
-#' mu_K <- 5
-#' vif <- confidence_to_vif("low")
-#' var_K <- vif_to_variance(mu_K, vif)
-#' fit <- DPprior_a1(J = 50, mu_K = mu_K, var_K = var_K)
-#'
+#' @seealso [vif_to_variance()], [DPprior_a1()]
 #' @export
 confidence_to_vif <- function(confidence = c("low", "medium", "high")) {
   confidence <- .dpprior_a1_match_arg(
@@ -1360,33 +1350,42 @@ confidence_to_vif <- function(confidence = c("low", "medium", "high")) {
 }
 
 
-#' Convert CV(alpha) to Variance
+#' Count variance implied by the prior variation in concentration
 #'
-#' Converts a coefficient of variation specification for \eqn{\alpha} to
-#' the implied variance of \eqn{K_J} under the A1 approximation.
+#' Use the A1 approximation to convert the coefficient of variation
+#' of the Dirichlet process concentration \eqn{\alpha}{alpha} into a target
+#' variance for the number of occupied clusters.
 #'
-#' @param mu_K Numeric; target prior mean of \eqn{K_J}.
-#' @param cv_alpha Numeric; target coefficient of variation for \eqn{\alpha}.
+#' @param mu_K One or more finite target means of the cluster count,
+#'   each greater than one.
+#' @param cv_alpha One or more positive, finite ratios of the prior
+#'   standard deviation of \eqn{\alpha}{alpha} to its prior mean.
 #'
-#' @return Numeric; implied variance of \eqn{K_J}.
+#' @return A numeric vector of approximate count variances. R recycles
+#'   the shorter input in the usual way. The conversion does not check
+#'   feasibility for a particular number of units.
 #'
 #' @details
-#' Under the A1 approximation:
-#' \deqn{\text{CV}(\alpha) = 1/\sqrt{a} = \frac{\sqrt{\sigma^2_K - m}}{m}}
+#' For Gamma shape \eqn{a}, \eqn{\mathrm{CV}(\alpha)=1/\sqrt{a}}{CV(alpha) = 1/sqrt(a)}.
+#' With \eqn{m=\mu_K-1}{m=mu_K-1}, A1 gives
+#' \eqn{\mathrm{CV}(\alpha)=\sqrt{\sigma_K^2-m}/m}{CV(alpha) = sqrt(sigma_K^2-m)/m}. Solving for the
+#' count variance gives
+#' \deqn{\sigma_K^2=m+\{m\,\mathrm{CV}(\alpha)\}^2.}{sigma_K^2 = m + (m * CV(alpha))^2.}
 #'
-#' where \eqn{m = \mu_K - 1}. Inverting:
-#' \deqn{\sigma^2_K = m + (\text{CV}(\alpha) \cdot m)^2 = m(1 + \text{CV}(\alpha)^2 \cdot m)}
-#'
-#' @seealso \code{\link{vif_to_variance}} for VIF-based specification
+#' The `cv_K` argument of [DPprior_target_K()] concerns the count
+#' itself. With that specification the variance is `(mu_K * cv_K)^2`.
+#' For a target mean of five, a coefficient of variation of 0.5 for
+#' the concentration gives an A1 variance of 8. The same coefficient
+#' for the count gives a variance of 6.25.
 #'
 #' @examples
-#' # CV(alpha) = 0.5 means moderate prior concentration
-#' var_K <- cv_alpha_to_variance(mu_K = 5, cv_alpha = 0.5)
+#' v <- cv_alpha_to_variance(mu_K = 5, cv_alpha = 0.5)
+#' v
+#' initial <- DPprior_a1(50, 5, var_K = v)
+#' 1 / sqrt(initial$parameters$a)
+#' DPprior_target_K(50, mu_K = 5, cv_K = 0.5)$implied$variance
 #'
-#' # Verify round-trip
-#' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = var_K)
-#' 1 / sqrt(fit$parameters$a)  # Should be approximately 0.5
-#'
+#' @seealso [vif_to_variance()], [DPprior_a1()]
 #' @export
 cv_alpha_to_variance <- function(mu_K, cv_alpha) {
   if (!.dpprior_is_plain_numeric(mu_K) ||
@@ -1442,107 +1441,36 @@ cv_alpha_to_variance <- function(mu_K, cv_alpha) {
 
 
 # =============================================================================
-# S3 Methods for DPprior_fit
-# =============================================================================
-# Note: summary.DPprior_fit is defined in R/17_s3_methods.R (canonical location)
-
-# Historical runtime definition retained for source-order compatibility.
-# R/17_s3_methods.R owns the public S3 implementation and its documentation.
-as.data.frame.DPprior_fit <- function(x, row.names = NULL, optional = FALSE, ...) {
-  if (inherits(x, "dpprior_result")) {
-    .dpprior_validate_result_v1(x)
-    raw <- unclass(x)
-    target_K <- raw[["target", exact = TRUE]][["K", exact = TRUE]]
-    requested <- target_K[["request", exact = TRUE]]
-    requested_mean <- if ("mu_K" %in% names(requested)) {
-      requested[["mu_K", exact = TRUE]]
-    } else {
-      requested[["mean", exact = TRUE]]
-    }
-    requested_variance <- if ("var_K" %in% names(requested)) {
-      requested[["var_K", exact = TRUE]]
-    } else {
-      requested[["variance", exact = TRUE]]
-    }
-    parameters <- raw[["parameters", exact = TRUE]]
-    scaling_record <- raw[["computation", exact = TRUE]][[
-      "scaling", exact = TRUE
-    ]]
-    scaling_method <- scaling_record[["used", exact = TRUE]][[
-      "method", exact = TRUE
-    ]]
-    iterations <- raw[["computation", exact = TRUE]][[
-      "termination", exact = TRUE
-    ]][["iterations", exact = TRUE]]
-    if (is.null(iterations) && identical(raw[["mode", exact = TRUE]],
-                                         "a1_proxy")) {
-      iterations <- 0L
-    }
-    return(data.frame(
-      method = raw[["method", exact = TRUE]],
-      status = raw[["status", exact = TRUE]],
-      a = parameters[["a", exact = TRUE]],
-      b = parameters[["b", exact = TRUE]],
-      J = raw[["J", exact = TRUE]],
-      mu_K = requested_mean,
-      var_K = requested_variance,
-      mean_alpha = parameters[["a", exact = TRUE]] /
-        parameters[["b", exact = TRUE]],
-      cv_alpha = 1 / sqrt(parameters[["a", exact = TRUE]]),
-      scaling = scaling_method,
-      converged = raw[["status", exact = TRUE]] %in%
-        c("converged", "boundary") &&
-        isTRUE(raw[["usable", exact = TRUE]]) &&
-        isTRUE(raw[["verified", exact = TRUE]]),
-      iterations = iterations,
-      stringsAsFactors = FALSE,
-      row.names = row.names
-    ))
-  }
-  data.frame(
-    method = x$method,
-    status = x$status,
-    a = x$a,
-    b = x$b,
-    J = x$J,
-    mu_K = x$target$mu_K,
-    var_K = x$target$var_K,
-    mean_alpha = x$a / x$b,
-    cv_alpha = 1 / sqrt(x$a),
-    scaling = if (!is.null(x$scaling)) x$scaling else NA_character_,
-    converged = x$converged,
-    iterations = x$iterations,
-    stringsAsFactors = FALSE,
-    row.names = row.names
-  )
-}
-
-
-# =============================================================================
 # Verification Functions
 # =============================================================================
 
-#' Verify A1 Mapping via Round-Trip
+#' Recover the approximate count moments from an A1 fit
 #'
-#' Tests the A1 mapping by computing the forward model (NegBin moments)
-#' from the derived \eqn{(a, b)} parameters and comparing to targets.
+#' Use the fitted Gamma shape \eqn{a}, rate \eqn{b}, and recorded
+#' scale \eqn{c_J} to reconstruct the moments of the A1 approximation.
+#' If the variance was adjusted, the comparison uses the adjusted
+#' target.
 #'
-#' @param fit A \code{DPprior_fit} object from \code{DPprior_a1}.
-#' @param tol Numeric; tolerance for relative error comparison.
-#' @param verbose Logical; if TRUE, print verification details.
-#'
-#' @return Logical; TRUE if round-trip succeeds within tolerance.
+#' @param fit A fit from [DPprior_a1()]. A different method prompts
+#'   a warning and may lack the required scaling information.
+#' @param tol Relative tolerance for each target (default `1e-8`).
+#' @param verbose If `TRUE`, print the targets, recovered values,
+#'   and relative errors.
 #'
 #' @details
-#' Under the A1 NegBin approximation:
-#' \deqn{K_J - 1 \sim \text{NegBin}(a, p)}
-#' where \eqn{p = b/(b + c_J)}.
+#' Under A1, \eqn{K_J - 1} has a negative binomial distribution with
+#' size \eqn{a} and probability \eqn{p = b/(b+c_J)}. The implied mean
+#' of \eqn{K_J} is \eqn{1+a(1-p)/p} and its variance is
+#' \eqn{a(1-p)/p^2}. Agreement checks the algebra of the approximation.
+#' Use [exact_K_moments()] to assess the same parameters at finite `J`.
+#'
+#' @return A logical value, returned invisibly. Both absolute relative
+#'   errors must be strictly below `tol` for `TRUE`.
 #'
 #' @examples
 #' \dontrun{
 #' fit <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-#' verify_a1_roundtrip(fit)
-#'
+#' DPprior:::verify_a1_roundtrip(fit)
 #' }
 #' @keywords internal
 verify_a1_roundtrip <- function(fit, tol = 1e-8, verbose = TRUE) {
@@ -1618,18 +1546,23 @@ verify_a1_roundtrip <- function(fit, tol = 1e-8, verbose = TRUE) {
 }
 
 
-#' Run All Module 10 Verification Tests
+#' Check the A1 starting values and variance conversions
 #'
-#' Comprehensive verification suite for the A1 closed-form mapping module.
+#' Check for positive Gamma parameters, an explicit adjustment of an
+#' infeasible variance, and recovery of the approximate count moments
+#' at four targets. Also check the variance conversions and whether
+#' the fit records A1 as an approximation. The three choices of scale
+#' are displayed for comparison without a numerical pass criterion.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE`, print the results and scaling comparison.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @return `TRUE` invisibly if all checks pass for these cases,
+#'   otherwise `FALSE` invisibly. The checks concern the approximate
+#'   starting values. They do not verify the finite-sample moments.
 #'
 #' @examples
 #' \dontrun{
-#' verify_a1_mapping_all()
-#'
+#' DPprior:::verify_a1_mapping_all()
 #' }
 #' @keywords internal
 verify_a1_mapping_all <- function(verbose = TRUE) {

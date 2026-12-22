@@ -1,12 +1,12 @@
 % Please edit documentation in R/00_constants.R
 \name{.EULER_GAMMA}
 \alias{.EULER_GAMMA}
-\title{Euler-Mascheroni Constant}
+\title{Euler's constant in the harmonic sum}
 \usage{
 .EULER_GAMMA
 }
 \description{
-The Euler-Mascheroni constant (gamma), approximately 0.5772.
-Used in harmonic sum approximations and asymptotic expansions.
+Adding this constant (about 0.577216) to the digamma function at
+\code{J} gives the sum of the first \code{J - 1} reciprocal integers.
 }
 \keyword{internal}

@@ -1,7 +1,7 @@
 % Please edit documentation in R/05_moments_marginal.R
 \name{exact_K_moments}
 \alias{exact_K_moments}
-\title{Marginal Moments of K_J under Gamma Prior}
+\title{Mean and variance of the cluster count under a Gamma prior}
 \usage{
 exact_K_moments(
   J,
@@ -15,98 +15,73 @@ exact_K_moments(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (positive integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional integer quadrature order at least
-\code{max(2*M, M+40)} and no greater than 512. When supplied, the
-selected-order moments are compared with a fresh higher-order computation.
-When omitted, the result is explicitly marked as an unverified
-approximation. For \code{M > 256}, no admissible verification order exists;
-only omitted \code{M_verify} with \code{strict = FALSE} is allowed.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative absolute and relative tolerances used
-for selected-versus-verification comparisons.}
-
-\item{strict}{Logical; if \code{TRUE}, require higher-order verification and
-raise a typed convergence error when it is absent or fails.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-A named list with components:
-\describe{
-\item{\code{mean}}{Marginal mean \eqn{E[K_J | a, b]}}
-\item{\code{var}}{Marginal variance \eqn{Var(K_J | a, b)}}
-\item{\code{sd}}{Marginal standard deviation}
-\item{\code{cv}}{Coefficient of variation (sd/mean)}
-\item{\code{status}}{Either \code{"converged"} after successful
-higher-order verification or \code{"approximate"}.}
-\item{\code{decomposition}}{Within-alpha and between-alpha components
-of the law of total variance.}
-\item{\code{quadrature}}{Selected/verification order, tolerances,
-discrepancies, and node-rule provenance.}
-}
+A list with \code{mean}, \code{var}, \code{sd} and \code{cv} (standard deviation
+divided by the mean). In \code{decomposition}, \code{within_alpha} and
+\code{between_alpha} give the two terms in the variance.
+The \code{status} is \code{"converged"} after successful verification and
+\code{"approximate"} otherwise. See \code{quadrature} for the integration
+method, node counts, discrepancies, tolerances and checks.
 }
 \description{
-Computes the marginal mean \eqn{E[K_J]} and variance \eqn{Var(K_J)}
-when the DP concentration parameter follows a Gamma(a, b) prior.
+Average over the concentration parameter to find the prior mean and
+variance of \eqn{K_J}, the number of clusters occupied by \code{J} units.
+The calculation uses the finite-sample distribution. The integration
+is numerical.
 }
 \details{
-Uses Gauss-Laguerre quadrature to numerically evaluate:
-\deqn{M_1(a,b) = E_{\alpha \sim \Gamma(a,b)}[\mu_J(\alpha)]}
-\deqn{V(a,b) = E[v_J(\alpha)] + E[\mu_J(\alpha)^2] - M_1^2}
+Write \eqn{\mu_J(\alpha)}{mu_J(alpha)} and \eqn{v_J(\alpha)}{v_J(alpha)} for the mean and
+variance at a fixed concentration, as in \code{\link[=moments_K_given_alpha]{moments_K_given_alpha()}}.
+The mean under the prior is \eqn{E[\mu_J(\alpha)]}{E[mu_J(alpha)]}, which lies between
+1 and \code{J}. The variance has two parts,
+\deqn{\mathrm{Var}(K_J) = E[v_J(\alpha)] +
+       \mathrm{Var}[\mu_J(\alpha)].}{Var(K_J) = E[v_J(alpha)] + Var[mu_J(alpha)].}
+The second term measures how much the conditional mean varies across
+values of \eqn{\alpha}{alpha}. Adding it can bring the variance above the
+mean. In the example both priors give \eqn{E[\alpha]=2}{E[alpha]=2}, but only the
+more dispersed prior gives a count variance above the count mean.
 
-where \eqn{\mu_J(\alpha)} and \eqn{v_J(\alpha)} are the conditional
-mean and variance from Module 03.
-
-The Law of Total Variance decomposes the marginal variance into:
-\itemize{
-\item Within-alpha variance: \eqn{E[v_J(\alpha)]}
-\item Between-alpha variance: \eqn{Var(\mu_J(\alpha))}
-}
-
-The function name is retained for compatibility. The returned values use a
-fixed Gauss--Laguerre rule and are therefore numerical approximations.
-Supply \code{M_verify} to obtain an explicit higher-order agreement check;
-the selected-order result is always returned and is never silently replaced.
-The quadrature metadata reports the required verification order and whether
-that order is available under the 512-node implementation ceiling.
-
-\strong{Key properties:}
-\itemize{
-\item The mean is bounded: \eqn{1 \leq E[K_J] \leq J}
-\item Gamma mixing adds the non-negative between-\eqn{\alpha} component
-to the average conditional variance; this identity alone does not imply
-a universal marginal variance-to-mean ratio
-\item The marginal variance equals the average conditional variance plus
-the non-negative between-\eqn{\alpha} variance of the conditional mean
-}
+With \code{M_verify} the function compares two Gauss-Laguerre rules and
+checks both against integration over log concentration. Agreement
+between the two orders alone can miss an error common to both.
+If necessary, the calculation can use a separate integral checked
+by a second integration method. For \code{M > 256} no second order is
+available. In that case leave \code{M_verify} unset and \code{strict = FALSE}.
 }
 \examples{
-# Example: J=50, Gamma(1.5, 0.5) prior
-result <- exact_K_moments(50, 1.5, 0.5)
-print(result)
-
-# Verify the law-of-total-variance decomposition
-sum(unlist(result$decomposition)) - result$var
-
-# Verify mean bounds
-1 <= result$mean && result$mean <= 50  # TRUE
+wide <- exact_K_moments(50, 1.5, 0.75, M_verify = 160, strict = TRUE)
+narrow <- exact_K_moments(50, 20, 10, M_verify = 160, strict = TRUE)
+c(wide = wide$var / wide$mean, narrow = narrow$var / narrow$mean)
+wide$decomposition
+sum(unlist(wide$decomposition)) - wide$var
 
 }
 \references{
-Antoniak, C. E. (1974). Mixtures of Dirichlet Processes.
-\emph{The Annals of Statistics}, 2(6), 1152-1174.
+Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+to Bayesian nonparametric problems. \emph{The Annals of Statistics},
+2(6), 1152--1174. \doi{10.1214/aos/1176342871}
 }
 \seealso{
-\code{\link{K_moments}} for convenience wrapper,
-\code{\link{mean_K_given_alpha}}, \code{\link{var_K_given_alpha}}
+\code{\link[=K_moments]{K_moments()}}, \code{\link[=pmf_K_marginal]{pmf_K_marginal()}}, \code{\link[=mean_K_given_alpha]{mean_K_given_alpha()}},
+\code{\link[=var_K_given_alpha]{var_K_given_alpha()}}. For the conditional count distribution,
+see Antoniak (1974, p. 1161).
 
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=K_moments]{K_moments()}},
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=mode_K_marginal]{mode_K_marginal()}},
@@ -114,4 +89,5 @@ Other marginal_K:
 \code{\link[=quantile_K_marginal]{quantile_K_marginal()}},
 \code{\link[=summary_K_marginal]{summary_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

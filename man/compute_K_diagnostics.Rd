@@ -1,7 +1,7 @@
 % Please edit documentation in R/14_diagnostics.R
 \name{compute_K_diagnostics}
 \alias{compute_K_diagnostics}
-\title{K Distribution Diagnostics}
+\title{Check the prior distribution of the occupied cluster count}
 \usage{
 compute_K_diagnostics(
   J,
@@ -14,20 +14,26 @@ compute_K_diagnostics(
 )
 }
 \arguments{
-\item{J}{Integer sample size.}
+\item{J}{Number of units to cluster, from 1 to 500.}
 
-\item{a, b}{Numeric Gamma hyperparameters.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{M}{Selected quadrature order.}
+\item{M}{Number of quadrature nodes, by default 80.}
 
-\item{M_verify}{Optional verification order.}
+\item{M_verify}{Optional second order. The default is
+\code{max(2 * M, M + 40)} when this is at most 512.}
 
-\item{abs_tol, rel_tol}{Comparison tolerances.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for the numerical checks.}
 }
 \value{
-A canonical K_J diagnostic component.
+A list of count moments, discrete summaries and probabilities
+on \code{support = 1:J}. See \code{verification} for the moment, probability
+and discrete checks and \code{residuals} for numerical discrepancies.
+Read \code{status} and \code{verified} before interpreting the summaries.
 }
 \description{
-K Distribution Diagnostics
+Compare numerical calculations of the moments and probabilities.
+Check the mode, median and other integer quantiles separately.
 }
 \keyword{internal}

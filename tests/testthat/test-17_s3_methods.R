@@ -114,16 +114,21 @@ test_that("print, summary, and data-frame methods expose canonical authority", {
     printed <- capture.output(visible <- withVisible(print(fit)))
     expect_false(visible$visible)
     expect_identical(visible$value, fit)
-    expect_true(any(grepl("Schema: dpprior.result/1", printed, fixed = TRUE)))
+    expected <- "dpprior.result/2"
+    state <- .dp_effective_state(raw)
+    expect_true(any(grepl(paste("Schema:", expected), printed, fixed = TRUE)))
     expect_true(any(grepl(raw[["mode", exact = TRUE]], printed, fixed = TRUE)))
     expect_true(any(grepl(raw[["status", exact = TRUE]], printed, fixed = TRUE)))
 
     summary <- summary(fit, print_output = FALSE)
     expect_s3_class(summary, "summary.DPprior_fit")
-    expect_identical(summary$schema, "dpprior.result/1")
+    expect_identical(summary$schema, expected)
     expect_identical(summary$mode, raw[["mode", exact = TRUE]])
     expect_identical(summary$status, raw[["status", exact = TRUE]])
-    expect_identical(summary$verified, raw[["verified", exact = TRUE]])
+    expect_identical(summary$verified, state$verified)
+    expect_identical(summary$complete, state$complete)
+    expect_identical(summary$scope, state$scope)
+    expect_true(any(grepl(paste("Scope:", state$scope), printed, fixed = TRUE)))
     expect_identical(
       summary$gamma_prior,
       unclass(raw[["parameters", exact = TRUE]])[c("a", "b")]
@@ -131,10 +136,14 @@ test_that("print, summary, and data-frame methods expose canonical authority", {
 
     frame <- as.data.frame(fit)
     expect_identical(nrow(frame), 1L)
-    expect_identical(frame$schema, "dpprior.result/1")
+    expect_identical(frame$schema, expected)
     expect_identical(frame$mode, raw[["mode", exact = TRUE]])
     expect_identical(frame$status, raw[["status", exact = TRUE]])
-    expect_identical(frame$verified, raw[["verified", exact = TRUE]])
+    expect_identical(frame$verified, state$verified)
+    expect_identical(frame$complete, state$complete)
+    expect_identical(frame$scope, state$scope)
+    expect_identical(frame$usable, state$usable)
+    expect_identical(frame$converged, summary$converged)
   }
 })
 
@@ -270,4 +279,75 @@ test_that("dual detection is canonical mode detection", {
   expect_true(.dpprior_is_dual(.s3_17_soft()))
   expect_true(.dpprior_is_dual(.s3_17_legacy()))
   expect_false(.dpprior_is_dual(list(dual_anchor = list(init = list()))))
+})
+
+test_that("A1 keeps its scaling and the original calculation is separate", {
+  for (scaling in c("log", "harmonic", "digamma")) {
+    x <- DPprior_a1(50L, 5, 8, scaling = scaling)
+    tab <- as.data.frame(x)
+    info <- summary(x, print_output = FALSE)
+    expect_identical(tab$scaling, scaling)
+    expect_identical(info$scaling$method, scaling)
+    expect_identical(tab$scope, "initialization_only")
+    expect_true(tab$complete)
+    expect_true(tab$recorded_usable)
+    expect_false(tab$usable)
+    expect_false(info$converged)
+  }
+  expect_true(verify_s3_methods(verbose = FALSE))
+})
+
+test_that("a verified active inequality succeeds for sensitivity analysis", {
+  x <- unserialize(serialize(.s3_17_hard(), NULL))
+  tab <- as.data.frame(x)
+  expect_identical(tab$status, "boundary")
+  expect_identical(tab$scope, "sensitivity_only")
+  expect_true(tab$converged && tab$verified && tab$usable && tab$complete)
+  expect_match(tab$guidance, "active hard constraint", fixed = TRUE)
+  expect_true(summary(x, print_output = FALSE)$converged)
+  expect_output(print(x), "sensitivity analysis only")
+  expect_output(summary(x), "sensitivity analysis only")
+})
+
+test_that("a failed diagnostic request cannot borrow calibration approval", {
+  testthat::local_mocked_bindings(
+    .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
+  condition <- tryCatch(
+    DPprior_fit(20L, 5, 8, method = "A2-MN", M = 80L, check_diagnostics = TRUE),
+    error = identity
+  )
+  expect_s3_class(condition, "dpprior_diagnostics_approximation_error")
+  x <- unserialize(serialize(condition$result, NULL))
+  tab <- as.data.frame(x)
+  expect_identical(tab$scope, "incomplete")
+  expect_true(tab$recorded_verified)
+  expect_false(tab$complete || tab$usable || tab$verified || tab$converged)
+  expect_output(print(x), "Scope: incomplete")
+  expect_output(summary(x), "Scope: incomplete")
+})
+
+test_that("a search boundary retains the calculation and requires review", {
+  source <- .s3_17_a2()
+  limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
+  soft <- DPprior_dual_soft(
+    source, list(metric = "wsb_mean", relation = "target", value = 0.9),
+    lambda = 0.2, M_fit = 80L, M_verify = 160L,
+    log_bounds = limits, allow_approximate = TRUE
+  )
+  target <- exact_K_moments(50L, exp(-15), 1, M = 80L)
+  direct <- DPprior_a2_newton(
+    50L, target$mean, target$var, a0 = exp(-15), b0 = 1,
+    max_iter = 1L, use_fallback = FALSE, M = 80L, verbose = FALSE
+  )
+  for (x in list(soft, direct)) {
+    tab <- as.data.frame(unserialize(serialize(x, NULL)))
+    expect_identical(tab$status, "boundary")
+    expect_identical(tab$scope, "boundary_review")
+    expect_true(tab$complete)
+    expect_true(tab$recorded_verified)
+    expect_false(tab$usable || tab$verified || tab$converged)
+    expect_output(print(x), "Scope: boundary_review")
+    expect_output(summary(x), "search boundary")
+    expect_identical(.dpprior_visualization_fit_view(x)$core$scope, tab$scope)
+  }
 })

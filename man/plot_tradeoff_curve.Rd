@@ -1,7 +1,7 @@
 % Please edit documentation in R/18_visualization.R
 \name{plot_tradeoff_curve}
 \alias{plot_tradeoff_curve}
-\title{Plot Trade-off Curve}
+\title{Plot a fitted quantity against the weight on the cluster count loss}
 \usage{
 plot_tradeoff_curve(
   tradeoff_data,
@@ -14,44 +14,67 @@ plot_tradeoff_curve(
 )
 }
 \arguments{
-\item{tradeoff_data}{Data frame from compute_tradeoff_curve().}
+\item{tradeoff_data}{The complete \code{dpprior_tradeoff_curve} returned
+by \code{\link[=compute_tradeoff_curve]{compute_tradeoff_curve()}}. Keep the original rows and the
+saved fits and conditions attached to the object.}
 
-\item{metric}{Which metric to plot on y-axis: \code{"w1_prob_gt_50"}
-(default), \code{"E_w1"}, \code{"K_loss"}, \code{"mu_K"}, or
-\code{"var_K"}. The two legacy column names refer specifically to
-\eqn{W_{SB}}, the first size-biased DP weight.}
+\item{metric}{Quantity on the vertical axis. The default
+\code{"w1_prob_gt_50"} gives the probability that the first size-biased
+weight exceeds 0.5. Use \code{"E_w1"} for its mean, \code{"K_loss"} for the
+scaled loss in the count moments, or \code{"mu_K"} and \code{"var_K"} for
+the fitted mean and variance of the count.}
 
-\item{target_value}{Optional target value to mark with horizontal line.}
+\item{target_value}{Optional horizontal reference line in the units
+of \code{metric}. Adding the line does not change any fit.}
 
-\item{engine}{"ggplot2" (default) or "base".}
+\item{engine}{Use \code{"ggplot2"} (the default) or \code{"base"}. If ggplot2
+is unavailable the function uses base graphics.}
 
-\item{base_size}{Base font size.}
+\item{base_size}{Base font size in points for ggplot2.}
 
-\item{title}{Optional title.}
+\item{title}{Optional plot title.}
 
-\item{show}{If TRUE, print the plot.}
+\item{show}{If \code{TRUE} (the default), draw the plot.}
 }
 \value{
-A ggplot object or invisible(NULL).
+With ggplot2, a \code{ggplot} object. Set \code{show = FALSE} to
+modify it before printing. Base graphics return \code{NULL} invisibly
+and draw nothing if \code{show = FALSE}.
 }
 \description{
-Visualizes the Pareto trade-off between K_J fit and weight constraint
-across different lambda values.
+Each point corresponds to a requested value of \eqn{\lambda}{lambda}.
+Moving to the right gives more weight to matching the count moments.
+At \eqn{\lambda=1}{lambda=1} the fit uses only the count target.
+}
+\details{
+A cross marks a finite value for which the fit is incomplete,
+unverified or unusable. Inspect \code{status} and the scope of that fit
+before interpreting the value. A missing value leaves a gap. Lines
+join consecutive points only when both values are available and
+both fits are complete, verified and usable. The function stops
+if the requested quantity is unavailable for every fit.
+
+In ggplot2, diamonds highlight the smallest requested \eqn{\lambda}{lambda},
+0.5 and 1 when they belong to the grid and pass these checks. They
+do not indicate a preferred fit. The weight probability always uses
+a threshold of 0.5. If the target used another threshold, check
+\code{achieved_weight} in \code{tradeoff_data} before adding a reference line.
 }
 \examples{
-curve <- compute_tradeoff_curve(
-  J = 50,
-  K_target = list(mu_K = 5, var_K = 8),
-  w1_target = list(prob = list(threshold = 0.5, value = 0.25)),
-  lambda_seq = seq(0.1, 1, by = 0.1)
+goal <- list(metric = "wsb_tail", threshold = 0.5,
+             relation = "target", value = 0.30)
+path <- compute_tradeoff_curve(
+  J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
+  lambda_seq = c(0.25, 0.5, 0.75, 1)
 )
-plot_tradeoff_curve(curve, target_value = 0.25)
+path[c("lambda", "status", "verified", "usable", "mu_K", "achieved_weight")]
+p <- plot_tradeoff_curve(path, target_value = 0.30, base_size = 10)
 
 }
 \seealso{
-\code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+\code{\link[=DPprior_dual_soft]{DPprior_dual_soft()}}, \code{\link[=plot.DPprior_fit]{plot.DPprior_fit()}}
 
-Other visualization:
+Other plots:
 \code{\link[=DPprior_colors]{DPprior_colors()}},
 \code{\link[=plot_K_prior]{plot_K_prior()}},
 \code{\link[=plot_alpha_prior]{plot_alpha_prior()}},
@@ -62,4 +85,5 @@ Other visualization:
 \code{\link[=plot_w1_prior]{plot_w1_prior()}},
 \code{\link[=theme_DPprior]{theme_DPprior()}}
 }
+\concept{plots}
 \concept{visualization}

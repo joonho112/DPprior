@@ -1,45 +1,72 @@
 % Please edit documentation in R/24_schema_upgrade.R
 \name{upgrade_DPprior_object}
 \alias{upgrade_DPprior_object}
-\title{Upgrade a serialized DPprior object conservatively}
+\title{Check a saved DPprior object or convert a version 1.1 result}
 \usage{
 upgrade_DPprior_object(x, verify = TRUE, M_verify = NULL, allow_legacy = FALSE)
 }
 \arguments{
-\item{x}{A canonical object, or an exactly recognized DPprior 1.1 fit or
-diagnostics object.}
+\item{x}{A saved result, count target or weight target in a supported
+format, or a fit or diagnostics object from DPprior 1.1.}
 
-\item{verify}{Logical. For fits, record a fresh fixed-candidate numerical
-audit without changing the candidate or scientific status. Diagnostics
-migration requires \code{TRUE} and recomputes all metrics from \code{a}, \code{b}, and
-\code{J}.}
+\item{verify}{For a 1.1 fit, check the stored parameter values without
+fitting a new prior. For 1.1 diagnostics, \code{TRUE} is required to
+recompute the diagnostics from the shape, rate and number of units.}
 
-\item{M_verify}{Optional current verifier order used only for the fresh
-migration audit or diagnostics recomputation.}
+\item{M_verify}{Optional quadrature order for these new calculations.}
 
-\item{allow_legacy}{Logical. When \code{TRUE}, only migrated A1 and retained
-legacy Dual-Anchor fits may be usable approximations. It never makes an
-A2, hard, or soft result decision-ready.}
+\item{allow_legacy}{If \code{TRUE}, conversion can set \code{recorded_usable}
+in \code{as.data.frame(fit)} to \code{TRUE} for a 1.1 A1 approximation
+without attached diagnostics. The achieved count moments must
+be available from the saved fit or from recomputation. The
+\code{usable} column remains \code{FALSE}.}
 }
 \value{
-A validated canonical object. Current \code{dpprior.result/1},
-\code{dpprior.target/1}, and \code{dpprior.weight-target/1} inputs are
-returned after validation. An exactly recognized 1.1 object is converted
-conservatively and retains explicit migration and quarantine evidence;
-it is never promoted to a verified current calibration merely because a
-fixed-candidate audit succeeds. The input is not modified.
+The checked object or a converted fit or diagnostics object.
+The function leaves \code{x} unchanged. If it cannot recognize, validate
+or convert the object, it signals an error. An unsupported format
+gives a \code{dpprior_serialization_error}.
 }
 \description{
-Converts an exactly recognized DPprior 1.1 fit or diagnostics object into
-the canonical result schema. A migrated fit never inherits the former
-\code{success} or \code{converged} claim: it remains approximate and unverified because
-v1.1 did not serialize candidate-selection and independent-verifier lineage.
+Use this function to inspect a previous analysis. Keep the original
+binary file, the call that produced it, and the R and package versions.
+For a new analysis, rerun the call with the current package and check
+the fit again.
 }
 \details{
-Objects that are not exactly recognized fail closed with a typed
-serialization condition. Refit with the current API when decision-ready
-calibration is required; compatibility views are not scientific fields.
+The function checks results marked \code{dpprior.result/1} or
+\code{dpprior.result/2} and targets marked \code{dpprior.target/1} or
+\code{dpprior.weight-target/1}. It returns valid objects in these formats
+unchanged. For a fit from 2.0.0, read \code{as.data.frame(fit)$scope}.
+A fit recorded as converged can have scope \code{"history_only"}. An
+incomplete fit remains unsuitable for use.
+
+For version 1.1, pass the whole fit when available. A separate
+diagnostics object can fail conversion even when recomputation
+succeeds. Inspect 1.1 dual-anchor fits in the original environment.
+
+Every converted 1.1 fit remains an unverified approximation. In
+\code{as.data.frame(fit)}, \code{scope} is \code{"history_only"} and \code{complete},
+\code{verified} and \code{usable} are all \code{FALSE}. A fresh calculation can
+check a stored parameter pair without establishing how it was
+chosen. For A2-MN and A2-KL, the converted fit has \code{parameters = NULL}
+and \code{\link[=DPprior_diagnostics]{DPprior_diagnostics()}} cannot use it. The same holds for an
+A1 fit without saved count moments if \code{verify = FALSE}. Diagnostics
+on a retained A1 pair have scope \code{"conditional_only"}.
+Refit from the original
+targets and run the diagnostics on the new fit.
+
+When moving an analysis between systems, save the object with
+\code{saveRDS()} in binary form. Text conversion can round a stored quantity.
+Even when \code{readRDS()} succeeds, a numerical check on another system
+can fail. Leave the original unchanged, refit from the original inputs,
+and compare the results before using them.
+}
+\examples{
+target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)
+identical(upgrade_DPprior_object(target), target)
+
 }
 \seealso{
-\code{\link{DPprior_fit}}, \code{\link{DPprior_target_K}}
+\code{\link[=DPprior_fit]{DPprior_fit()}}, \code{\link[=DPprior_target_K]{DPprior_target_K()}}
 }

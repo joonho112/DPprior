@@ -1,4 +1,3 @@
-
 S3method(as.data.frame,DPprior_diagnostics)
 S3method(as.data.frame,DPprior_fit)
 S3method(plot,DPprior_fit)

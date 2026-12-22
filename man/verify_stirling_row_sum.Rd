@@ -1,7 +1,7 @@
 % Please edit documentation in R/01_stirling.R
 \name{verify_stirling_row_sum}
 \alias{verify_stirling_row_sum}
-\title{Verify Row Sum Identity for Stirling Numbers}
+\title{Check row sums of unsigned Stirling numbers}
 \usage{
 verify_stirling_row_sum(
   logS,
@@ -11,34 +11,31 @@ verify_stirling_row_sum(
 )
 }
 \arguments{
-\item{logS}{Pre-computed log-Stirling matrix from \code{\link{compute_log_stirling}}.}
+\item{logS}{Square matrix from \code{\link[=compute_log_stirling]{compute_log_stirling()}}.}
 
-\item{J_values}{Vector of J values to verify (default: 2:10).}
+\item{J_values}{Positive integer sizes to check, by default \code{2:10}.}
 
-\item{tolerance}{Numerical tolerance for comparison (default: 1e-10).}
+\item{tolerance}{Absolute tolerance on the log scale (default \code{1e-10}).}
 
-\item{verbose}{Logical; if \code{TRUE}, print verification results.}
+\item{verbose}{If \code{TRUE}, report each comparison and any skipped row.}
 }
 \value{
-Logical indicating whether all verifications passed.
+\code{TRUE} if each absolute difference is strictly less than
+\code{tolerance}. Sizes beyond the table are skipped. The result is
+also \code{TRUE} when no rows were checked.
 }
 \description{
-Verifies that the row sum of Stirling numbers equals J! for each row.
-This is the fundamental identity: \eqn{\sum_{k=1}^{J} |s(J,k)| = J!}
-}
-\details{
-The unsigned Stirling numbers of the first kind satisfy:
-\deqn{\sum_{k=1}^{J} |s(J,k)| = J!}
-
-This identity follows from the fact that \eqn{|s(J,k)|} counts permutations
-of J elements with exactly k cycles, and the total number of permutations
-is J!.
+Each permutation of \eqn{J} elements has a unique number of cycles.
+Adding the counts over all possible cycle counts therefore gives
+\deqn{\sum_{k=1}^{J} |s(J,k)| = J!.}{sum(k=1,...,J) |s(J,k)| = J!.}
+The comparison uses \code{\link[=logsumexp_vec]{logsumexp_vec()}} for the log of the sum and
+adds the logarithms of the integers from one to \code{J} for the log
+factorial.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(15)
-verify_stirling_row_sum(logS, J_values = 2:10)
-
+DPprior:::verify_stirling_row_sum(logS, J_values = 2:10)
 }
 }
 \keyword{internal}

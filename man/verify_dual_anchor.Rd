@@ -1,17 +1,19 @@
 % Please edit documentation in R/15_dual_anchor.R
 \name{verify_dual_anchor}
 \alias{verify_dual_anchor}
-\title{Verify the retained legacy adapter}
+\title{Check the earlier equality loss in a 50-unit example}
 \usage{
 verify_dual_anchor(verbose = TRUE)
 }
 \arguments{
-\item{verbose}{Print a short result.}
+\item{verbose}{If \code{TRUE}, print a confirmation.}
 }
 \value{
-Invisibly \code{TRUE}.
+\code{TRUE} invisibly. A failed check raises an error.
 }
 \description{
-Verify the retained legacy adapter
+Verify that the recorded fit retains the original count target
+and remains an unverified approximation even when the original
+calculation succeeded.
 }
 \keyword{internal}

@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{pmf_K_marginal}
 \alias{pmf_K_marginal}
-\title{Marginal PMF of K_J under Gamma Hyperprior}
+\title{Prior probabilities for the number of occupied clusters}
 \usage{
 pmf_K_marginal(
   J,
@@ -16,95 +16,69 @@ pmf_K_marginal(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (positive integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{logS}{Log Stirling numbers from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix from
-\code{\link{compute_log_stirling}}.}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional independent quadrature order satisfying the
-package verification rule (at least \code{max(2*M, M+40)}, within the
-supported ceiling).}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative absolute and relative tolerances for the
-selected-versus-verification L1 discrepancy and PMF/direct-moment audits.}
-
-\item{strict}{Logical; require successful higher-order verification when
-\code{TRUE}; otherwise return the selected PMF with explicit approximation
-metadata.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-Numeric vector of length \eqn{J+1} containing
-\eqn{P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J}.
-Entry \code{[1]} corresponds to \eqn{k=0} and always equals 0.
-The vector sums to 1 and carries a \code{"marginal_metadata"} attribute
-describing support, normalization, quadrature, verification status, and
-the absence of support truncation.
+A numeric vector of length \code{J + 1} whose entries sum to one.
+Entry \code{k + 1} gives the probability of \code{k} clusters. The first
+entry is zero. All counts from 1 through \code{J} are included.
+The \code{"marginal_metadata"} attribute reports the integration method,
+normalization and checks. Look for \code{status = "converged"}.
+Without successful verification, a returned result is marked
+\code{"approximate"}. An unsuccessful check can also give a warning.
 }
 \description{
-Computes \eqn{P(K_J = k \mid a, b)} for \eqn{k = 0, 1, \ldots, J} when
-\eqn{\alpha \sim \mathrm{Gamma}(a, b)} (shape-rate parameterization).
+Find the probability of each possible cluster count among \code{J} units,
+averaging over a Gamma prior for the concentration parameter.
+Use \code{\link[=pmf_K_given_alpha]{pmf_K_given_alpha()}} to hold the concentration fixed instead.
 }
 \details{
-Uses Gauss-Laguerre quadrature to numerically evaluate:
-\deqn{P(K_J = k \mid a, b) = \int_0^\infty P(K_J = k \mid \alpha) \cdot g_{a,b}(\alpha) d\alpha}
-\deqn{\approx \sum_{m=1}^M \tilde{w}_m \cdot P(K_J = k \mid \alpha_m)}
+Let \eqn{g_{a,b}}{g_(a,b)} be the Gamma density. The probability of \eqn{k}
+occupied clusters is
+\deqn{\Pr(K_J=k) = \int_0^\infty \Pr(K_J=k \mid \alpha)
+       g_{a,b}(\alpha)\,d\alpha.}{Pr(K_J=k) = integral(0,Inf) Pr(K_J=k | alpha) * g_(a,b)(alpha) d alpha.}
+The integrand uses the count distribution in Antoniak (1974, p. 1161).
+The numerical calculation combines conditional probabilities on the
+log scale using the nodes and weights of \code{\link[=build_gamma_quadrature]{build_gamma_quadrature()}}.
 
-where \eqn{P(K_J = k \mid \alpha)} is the Antoniak distribution from Module 04
-and \eqn{(\alpha_m, \tilde{w}_m)} are the transformed quadrature nodes and
-normalized weights from Module 02.
-
-\strong{Implementation:} All mixing is performed in log-space for numerical
-stability. This is critical for large J or extreme parameter values.
-A \code{"converged"} result additionally requires higher-order PMF L1
-agreement and PMF-versus-direct-moment agreement at both quadrature orders.
-
-\strong{Key properties:}
-\itemize{
-\item \eqn{P(K_J = 0) = 0} always (at least one cluster exists)
-\item The PMF sums to 1
-\item Moments from the PMF match \code{exact_K_moments()} within numerical tolerance
-\item Mode is typically near \eqn{E[K_J]} but may differ
-}
+Supplying \code{M_verify} requests checks on the distribution as well as
+its moments. The checks compare the two orders, including the sum of
+absolute probability differences, and use a separate integral over
+log concentration. A replacement integral must pass an independent
+check. See \code{\link[=exact_K_moments]{exact_K_moments()}} for the limits on these calculations.
 }
 \examples{
-# Pre-compute Stirling numbers
 logS <- compute_log_stirling(50)
-
-# Compute marginal PMF for J=50, Gamma(1.5, 0.5) prior
-pmf <- pmf_K_marginal(50, 1.5, 0.5, logS)
-
-# Verify normalization
-sum(pmf)
-
-# Most likely number of clusters
-which.max(pmf) - 1
-
-# Compare mean with exact_K_moments
-k_vals <- 0:50
-mean_pmf <- sum(k_vals * pmf)
-exact <- exact_K_moments(50, 1.5, 0.5)
-abs(mean_pmf - exact$mean)
+p <- pmf_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+attr(p, "marginal_metadata")[c("status", "engine")]
+# Compare the mean computed from the probabilities with direct integration.
+m <- exact_K_moments(50, 1.5, 0.5, M_verify = 160, strict = TRUE)
+c(from_pmf = sum((0:50) * p), direct = m$mean)
 
 }
 \references{
-Antoniak, C. E. (1974). Mixtures of Dirichlet Processes with Applications
-to Bayesian Nonparametric Problems. \emph{The Annals of Statistics},
-2(6), 1152-1174.
+Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+to Bayesian nonparametric problems. \emph{The Annals of Statistics},
+2(6), 1152--1174. \doi{10.1214/aos/1176342871}
 }
 \seealso{
-\code{\link{log_pmf_K_marginal}} for log-scale computation,
-\code{\link{pmf_K_given_alpha}} for conditional PMF,
-\code{\link{exact_K_moments}} for marginal moments,
-\code{\link{cdf_K_marginal}}, \code{\link{quantile_K_marginal}},
-\code{\link{mode_K_marginal}}, \code{\link{summary_K_marginal}}
-
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=K_moments]{K_moments()}},
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=exact_K_moments]{exact_K_moments()}},
@@ -112,4 +86,5 @@ Other marginal_K:
 \code{\link[=quantile_K_marginal]{quantile_K_marginal()}},
 \code{\link[=summary_K_marginal]{summary_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

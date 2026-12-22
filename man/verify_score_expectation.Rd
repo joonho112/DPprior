@@ -1,7 +1,7 @@
 % Please edit documentation in R/07_jacobian.R
 \name{verify_score_expectation}
 \alias{verify_score_expectation}
-\title{Verify Score Function Zero Expectation Property}
+\title{Check the mean of each Gamma score under quadrature}
 \usage{
 verify_score_expectation(
   a,
@@ -12,54 +12,42 @@ verify_score_expectation(
 )
 }
 \arguments{
-\item{a}{Numeric; shape parameter.}
+\item{a}{Positive, finite Gamma shape.}
 
-\item{b}{Numeric; rate parameter.}
+\item{b}{Positive, finite Gamma rate.}
 
-\item{M}{Integer; number of quadrature nodes.}
+\item{M}{Number of nodes, an integer from 1 to 512 (default 200).}
 
-\item{verbose}{Logical; if TRUE, print results.}
+\item{verbose}{If \code{TRUE}, print both estimated expectations.}
 
-\item{tolerance}{Non-negative absolute tolerance for the raw quadrature
-expectation of each score.}
+\item{tolerance}{Nonnegative absolute tolerance for each expectation
+(default \code{1e-3}).}
 }
 \value{
-A named list with components:
-\describe{
-\item{\code{E_score_a}}{Expectation of \eqn{s_a}}
-\item{\code{E_score_b}}{Expectation of \eqn{s_b}}
-\item{\code{status}}{\code{converged} when both raw score expectations
-meet \code{tolerance}; otherwise \code{approximate}.}
-\item{\code{abs_error}}{Named absolute raw score-expectation errors.}
-\item{\code{passed}}{Compatibility logical equal to
-\code{status == "converged"}.}
-}
+A list, returned invisibly. \code{E_score_a} and \code{E_score_b} are
+the two estimates. \code{abs_error} gives their distances from zero.
+The list records \code{M} and \code{tolerance}. If both errors are finite
+and at most \code{tolerance}, \code{passed} is true and \code{status} is
+\code{"converged"}. Otherwise \code{status} is \code{"approximate"}.
 }
 \description{
-Verifies the fundamental property that \eqn{E[s_\theta(\alpha)] = 0}
-for both score functions.
+Both scores satisfy \eqn{E[s_\theta(\alpha)] = 0}{E[s_theta(alpha)] = 0}. The rate score is
+linear in \eqn{\alpha}{alpha}, so its integral is usually close to zero.
+For small shapes, the logarithm in the shape score can leave a
+substantial discrepancy even at high orders.
 }
 \details{
-This is a fundamental property of score functions. Due to quadrature
-approximation error, the computed expectations may not be exactly zero.
-
-\strong{Expected behavior:}
-\itemize{
-\item \code{E[s_b]} should be very close to zero (typically < 1e-14)
-because s_b is linear in alpha.
-\item \code{E[s_a]} can show material error for small shape because the
-\code{log(alpha)} singularity converges slowly under a finite rule.
-}
-
-The production Jacobian uses an exact zero-limit control variate, so raw
-score-expectation error is reported rather than silently added to every
-derivative. Release tests use adaptive log-Gamma integration as an
-independent score-identity reference.
+This check integrates the scores alone. \code{\link[=moments_with_jacobian]{moments_with_jacobian()}}
+subtracts the limiting conditional moments at zero concentration
+before multiplying by the scores. It checks those derivatives
+separately. The package tests also compare with adaptive integration
+over log concentration.
 }
 \examples{
 \dontrun{
-verify_score_expectation(a = 2.0, b = 1.0, verbose = TRUE)
-
+s <- DPprior:::verify_score_expectation(a = 2, b = 1)
+s$abs_error
+s$status
 }
 }
 \keyword{internal}

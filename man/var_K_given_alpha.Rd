@@ -1,56 +1,48 @@
 % Please edit documentation in R/03_moments_conditional.R
 \name{var_K_given_alpha}
 \alias{var_K_given_alpha}
-\title{Conditional Variance of K_J Given Alpha}
+\title{Variance of the number of occupied clusters at a fixed concentration}
 \usage{
 var_K_given_alpha(J, alpha)
 }
 \arguments{
-\item{J}{Sample size (integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Concentration parameter (positive numeric, vectorized).}
+\item{alpha}{One or more finite, positive concentration parameters.}
 }
 \value{
-Numeric vector of conditional variances (same length as \code{alpha}).
+A numeric vector of conditional variances, one for each
+value of \code{alpha} in the order supplied.
 }
 \description{
-Computes \eqn{\mathrm{Var}(K_J \mid \alpha)} under a Dirichlet process prior.
+Compute the variance of the cluster count \eqn{K_J} under a
+Dirichlet process prior with concentration parameter \code{alpha}.
 }
 \details{
-The classical trigamma closed form is:
-\deqn{v_J(\alpha) = \mu_J(\alpha) - \alpha^2\{\psi_1(\alpha) - \psi_1(\alpha+J)\}}
-where \eqn{\psi_1(\cdot)} is the trigamma function.
+At fixed \eqn{\alpha}{alpha}, the indicators that successive units start
+new clusters are independent. Summing their variances gives
+\deqn{v_J(\alpha) = \sum_{i=1}^{J}\frac{\alpha(i-1)}{(\alpha+i-1)^2}
+= \mu_J(\alpha)-\alpha^2\{\psi_1(\alpha)-\psi_1(\alpha+J)\},}{v_J(alpha) = sum(i=1,...,J) alpha*(i-1)/(alpha+i-1)^2 = mu_J(alpha) - alpha^2 * [psi_1(alpha)-psi_1(alpha+J)],}
+where \eqn{\mu_J(\alpha)}{mu_J(alpha)} is the conditional mean and \eqn{\psi_1}{psi_1}
+is the trigamma function. The calculation uses nonnegative ratios
+in the sum to avoid losing precision at small or large \code{alpha}.
 
-This is equivalent to the direct summation:
-\deqn{v_J(\alpha) = \sum_{i=1}^{J} \frac{\alpha(i-1)}{(\alpha + i - 1)^2}}
-
-\strong{Key property:} \eqn{0 \leq v_J(\alpha) < \mu_J(\alpha)} for all
-\eqn{\alpha > 0}. The lower inequality is strict when \code{J > 1}; at
-\code{J = 1}, \eqn{K_J=1} deterministically and the variance is zero.
-
-\strong{Limiting behavior:}
-\itemize{
-\item \eqn{\alpha \to 0^+}: \eqn{v_J(\alpha) \to 0}
-\item \eqn{\alpha \to \infty}: \eqn{v_J(\alpha) \to 0}
-}
-
-The implementation evaluates each Bernoulli variance contribution as a
-non-negative ratio term. It remains stable at both small and large
-\code{alpha} without clipping cancellation artifacts to zero.
+The variance is less than the conditional mean. It is positive
+for \code{J > 1} and zero for \code{J = 1}. It approaches zero both as
+\eqn{\alpha}{alpha} approaches zero from above and as it increases without
+bound. When \eqn{\alpha}{alpha} is random, the variation in the conditional
+mean also contributes to the variance. See \code{\link[=exact_K_moments]{exact_K_moments()}}.
 }
 \examples{
-var_K_given_alpha(50, 2.0)
-var_K_given_alpha(50, c(0.5, 1, 2, 5))
-
-# Verify underdispersion
-J <- 50; alpha <- 2.0
-mean_K_given_alpha(J, alpha) > var_K_given_alpha(J, alpha)  # TRUE
+alpha <- c(0.5, 1, 2, 5)
+v <- var_K_given_alpha(50, alpha)
+v
+v < mean_K_given_alpha(50, alpha)
+var_K_given_alpha(1, alpha)
 
 }
 \seealso{
-\code{\link{mean_K_given_alpha}}, \code{\link{moments_K_given_alpha}}
-
-Other conditional_K:
+Other conditional counts:
 \code{\link[=cdf_K_given_alpha]{cdf_K_given_alpha()}},
 \code{\link[=cv_K_given_alpha]{cv_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
@@ -61,4 +53,5 @@ Other conditional_K:
 \code{\link[=pmf_K_given_alpha]{pmf_K_given_alpha()}},
 \code{\link[=quantile_K_given_alpha]{quantile_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

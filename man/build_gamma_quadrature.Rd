@@ -1,60 +1,53 @@
 % Please edit documentation in R/02_quadrature.R
 \name{build_gamma_quadrature}
 \alias{build_gamma_quadrature}
-\title{Build Quadrature for Gamma(a, b) Integration}
+\title{Construct a quadrature rule for a Gamma distribution}
 \usage{
 build_gamma_quadrature(a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of Gamma distribution (must be > 0).}
+\item{a}{Positive, finite Gamma shape. The calculation requires
+\code{a - 1} to be distinguishable from -1 in floating-point arithmetic.}
 
-\item{b}{Numeric; rate parameter of Gamma distribution (must be > 0).}
+\item{b}{Positive, finite Gamma rate. The scale is \code{1 / b}.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M}{Number of nodes, an integer from 1 to 512 (default 80).}
 }
 \value{
-A list with components:
-\describe{
-\item{\code{a}}{Shape parameter.}
-\item{\code{b}}{Rate parameter.}
-\item{\code{alpha_nodes}}{Numeric vector of transformed nodes
-\eqn{\alpha_m = x_m / b} on the \eqn{\alpha} scale.}
-\item{\code{weights_normalized}}{Numeric vector of normalized weights
-that sum to 1.}
-}
-The list also carries a \code{quadrature_metadata} attribute with the
-selected \code{M}, Gamma parameterization, node-cache provenance, and
-normalization method. List component names are unchanged.
+A list with the supplied shape \code{a} and rate \code{b}, the \code{M}
+transformed nodes \code{alpha_nodes} and their \code{weights_normalized}.
+The weights sum to one up to rounding. Some can be zero. An
+extreme rate can produce nonfinite nodes and an error.
+
+The \code{quadrature_metadata} attribute records the order, Gamma
+parameterization, normalization method, and details of the
+original rule, including whether it was reused.
 }
 \description{
-Transforms standard Gauss-Laguerre quadrature for integration against
-a Gamma(a, b) distribution with shape \code{a} and rate \code{b}.
+Obtain nodes and normalized weights for averaging a function of
+the concentration parameter \eqn{\alpha}{alpha} under a Gamma prior.
+The same rule can be used for several functions.
 }
 \details{
-For \eqn{\alpha \sim \text{Gamma}(a, b)}:
-\deqn{E[g(\alpha)] = \frac{1}{\Gamma(a)} \int_0^\infty g(x/b) x^{a-1} e^{-x} dx}
-
-Using generalized Laguerre quadrature with parameter \eqn{\alpha_{\text{param}} = a - 1}:
-\deqn{E[g(\alpha)] \approx \sum_{m=1}^M \tilde{w}_m g(\alpha_m)}
-
-where \eqn{\alpha_m = x_m / b} and \eqn{\tilde{w}_m} are normalized weights
-summing to 1.
-
-The weights are normalized in log-space for numerical stability. Accuracy
-as \code{M} changes is integrand-dependent and is not generally monotone.
+For shape \eqn{a} and rate \eqn{b}, set \eqn{x = b\alpha}{x = b * alpha}.
+The expectation then has the form
+\deqn{E[g(\alpha)] = \frac{1}{\Gamma(a)}
+  \int_0^\infty g(x/b)x^{a-1}e^{-x}\,dx.}{E[g(alpha)] = integral(0,Inf) g(x/b) * x^(a-1) * exp(-x) dx / Gamma(a).}
+The generalized Laguerre rule uses exponent \eqn{a-1}. Dividing
+each node by the rate puts it on the scale of \eqn{\alpha}{alpha}. The
+weights are normalized on the log scale. For normalized weights
+\eqn{\tilde w_m}{w_tilde_m} and transformed nodes \eqn{\alpha_m}{alpha_m}, use
+\deqn{E[g(\alpha)] \approx \sum_{m=1}^M \tilde w_m g(\alpha_m).}{E[g(alpha)] is approximately sum(m=1,...,M) w_tilde_m * g(alpha_m).}
+Accuracy depends on the function. Increasing \code{M} need not reduce
+the error at every step.
 }
 \examples{
-# Build quadrature for Gamma(2.5, 1.5)
-quad <- build_gamma_quadrature(2.5, 1.5)
-
-# Check weights sum to 1
-sum(quad$weights_normalized)
-
-# Check mean: E[alpha] should be a/b = 2.5/1.5
-sum(quad$weights_normalized * quad$alpha_nodes)
+q <- build_gamma_quadrature(a = 2.5, b = 1.5)
+sum(q$weights_normalized)
+c(mean = sum(q$weights_normalized * q$alpha_nodes), expected = 2.5 / 1.5)
 
 }
 \seealso{
-\code{\link{gauss_laguerre_nodes}} for raw quadrature computation,
-\code{\link{integrate_gamma}} for high-level expectation computation
+\code{\link[=gauss_laguerre_nodes]{gauss_laguerre_nodes()}} for the original nodes,
+\code{\link[=integrate_gamma]{integrate_gamma()}} to evaluate an expectation directly.
 }

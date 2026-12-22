@@ -1,0 +1,209 @@
+name: R-CMD-check
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        type: string
+        required: true
+        description: "Same-repository run with a dpprior-source artifact"
+      expected_sha256:
+        type: string
+        required: true
+        description: "Approved SHA-256 of DPprior_3.0.0.tar.gz"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.identify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          r-version: release
+      - uses: r-lib/actions/setup-pandoc@v2
+        if: github.event_name != 'workflow_dispatch'
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          install-quarto: false
+          cache: false
+      - name: Build once including the two installed vignettes
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          R CMD build "$GITHUB_WORKSPACE"
+          mkdir -p "$GITHUB_WORKSPACE/candidate"
+          mv DPprior_3.0.0.tar.gz "$GITHUB_WORKSPACE/candidate/"
+      - name: Retrieve previously built source for an exact rerun
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@v4
+        with:
+          name: dpprior-source
+          path: candidate
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+      - name: Identify the compressed file before fan-out
+        id: identify
+        shell: python
+        env:
+          EXPECTED: ${{ inputs.expected_sha256 }}
+        run: |
+          import hashlib, os, pathlib, tarfile
+          path = pathlib.Path("candidate/DPprior_3.0.0.tar.gz")
+          sha = hashlib.sha256(path.read_bytes()).hexdigest()
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              if sha != os.environ["EXPECTED"].lower():
+                  raise SystemExit("Candidate SHA-256 does not match")
+          with tarfile.open(path) as tar:
+              dcf = tar.extractfile("DPprior/DESCRIPTION").read().decode().splitlines()
+              if "Package: DPprior" not in dcf or "Version: 3.0.0" not in dcf:
+                  raise SystemExit("Unexpected package or version")
+              for name in ["quick-start", "introduction"]:
+                  tar.getmember(f"DPprior/inst/doc/{name}.html")
+          print(path.name, sha)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("sha256=" + sha, file=out)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dpprior-source
+          path: candidate/DPprior_3.0.0.tar.gz
+          if-no-files-found: error
+
+  check:
+    needs: source
+    name: ${{ matrix.config.os }} / R ${{ matrix.config.r }} / ${{ matrix.deps }}
+    runs-on: ${{ matrix.config.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {os: ubuntu-22.04, r: '4.0.0'}
+          - {os: ubuntu-latest, r: release}
+          - {os: ubuntu-latest, r: devel}
+          - {os: macos-latest, r: release}
+          - {os: windows-latest, r: release}
+        deps: [minimum, full]
+    env:
+      EXPECTED_SHA: ${{ needs.source.outputs.sha256 }}
+      R_SERIES: ${{ matrix.config.r }}
+      PROFILE: ${{ matrix.deps }}
+      PKGFILE: DPprior_3.0.0.tar.gz
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dpprior-source
+      - name: Verify exact candidate
+        shell: python
+        run: |
+          import hashlib, os, pathlib
+          path = pathlib.Path(os.environ["PKGFILE"])
+          pathlib.Path("evidence").mkdir()
+          sha = hashlib.sha256(path.read_bytes()).hexdigest()
+          pathlib.Path("evidence/candidate.sha256").write_text(f"{sha}  {path.name}\n")
+          if sha != os.environ["EXPECTED_SHA"]:
+              raise SystemExit("Unexpected tarball")
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.config.r }}
+          use-public-rspm: ${{ matrix.config.r != '4.0.0' }}
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-tinytex@v2
+        env:
+          TINYTEX_INSTALLER: TinyTeX
+      - name: Check minimal runtime before adding any test tools
+        if: matrix.deps == 'minimum'
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir runtime
+          R CMD INSTALL -l runtime "$PKGFILE" 2>&1 | tee evidence/min-install.log
+          Rscript --vanilla - <<'RS' 2>&1 | tee evidence/min-runtime.log
+          .libPaths(c(normalizePath("runtime"), .Library))
+          library(DPprior, lib.loc = "runtime")
+          opt <- c("testthat","knitr","rmarkdown","ggplot2","scales","gtable","gridExtra","microbenchmark")
+          print(sessionInfo())
+          print(.libPaths())
+          stopifnot(!any(opt %in% rownames(installed.packages())),
+                    as.character(packageVersion("DPprior")) == "3.0.0")
+          fit <- DPprior_fit(50L, 5, 10, M = 160L)
+          state <- as.data.frame(fit)
+          stopifnot(isTRUE(state$complete), isTRUE(state$verified), isTRUE(state$usable),
+                    abs(prob_wsb_exceeds(.5, fit$parameters$a, fit$parameters$b) - .49672342) < 1e-7)
+          RS
+      - name: Install checker dependencies and record versions
+        shell: Rscript {0}
+        run: |
+          cat(R.version.string, "\n")
+          old <- Sys.getenv("R_SERIES") == "4.0.0"
+          if (old) {
+            stopifnot(getRversion() == "4.0.0")
+            options(repos = c(CRAN = "https://packagemanager.posit.co/cran/2025-02-15"))
+          }
+          wanted <- c("testthat", "knitr")
+          if (Sys.getenv("PROFILE") == "full") {
+            wanted <- c(wanted,"ggplot2","rmarkdown","gridExtra","gtable","scales","microbenchmark")
+          }
+          print(getOption("repos"))
+          install.packages(wanted, dependencies = NA, Ncpus = 2L)
+          pkgs <- installed.packages()
+          write.csv(pkgs[, c("Package","Version","Built","LibPath")], "evidence/libraries.csv",row.names = FALSE)
+          writeLines(c(capture.output(sessionInfo()), capture.output(getOption("repos"))), "evidence/session.txt")
+          stopifnot(all(wanted %in% pkgs[, "Package"]), packageVersion("testthat") >= "3.2.1")
+          if (old) stopifnot(packageVersion("testthat") == "3.2.3")
+          if (Sys.getenv("PROFILE") == "minimum") {
+            stopifnot(!any(c("ggplot2","gridExtra","gtable","scales","rmarkdown","microbenchmark") %in% pkgs[, "Package"]))
+          } else stopifnot(packageVersion("ggplot2") >= "3.4.0")
+      - name: Check tarball including manual and unit tests
+        shell: bash
+        env:
+          NOT_CRAN: 'false'
+        run: |
+          set -eo pipefail
+          flags=(--as-cran)
+          if [[ "$PROFILE" == minimum ]]; then
+            export _R_CHECK_FORCE_SUGGESTS_=false
+            flags+=(--no-examples --ignore-vignettes)
+          fi
+          printf '%s\n' "${flags[@]}" > evidence/check-flags.txt
+          R CMD check "${flags[@]}" "$PKGFILE" 2>&1 | tee evidence/check.log
+          test -s DPprior.Rcheck/00check.log
+          if grep -E 'WARNING|ERROR' DPprior.Rcheck/00check.log; then exit 1; fi
+      - name: Run development tests on the unpacked candidate
+        if: matrix.deps == 'full' && !cancelled()
+        shell: Rscript {0}
+        env:
+          NOT_CRAN: 'true'
+        run: |
+          dir.create("source-tests")
+          untar(Sys.getenv("PKGFILE"), exdir = "source-tests")
+          out <- testthat::test_local("source-tests/DPprior", reporter = "summary",
+                                      stop_on_failure = FALSE, stop_on_warning = FALSE)
+          tab <- as.data.frame(out)
+          write.csv(tab[setdiff(names(tab), "result")], "evidence/development.csv", row.names = FALSE)
+          stopifnot(nrow(tab) > 0L, !any(tab$failed), !any(tab$error), !any(tab$warning))
+      - name: Keep outputs for NOTE and exclusion review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-${{ matrix.config.os }}-${{ matrix.config.r }}-${{ matrix.deps }}
+          path: |
+            evidence/
+            DPprior.Rcheck/00*.log
+            DPprior.Rcheck/*-Ex.Rout*
+            DPprior.Rcheck/tests/*.Rout*
+            DPprior.Rcheck/*.pdf
+          if-no-files-found: error

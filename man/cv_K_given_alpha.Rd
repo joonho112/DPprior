@@ -1,24 +1,32 @@
 % Please edit documentation in R/03_moments_conditional.R
 \name{cv_K_given_alpha}
 \alias{cv_K_given_alpha}
-\title{Coefficient of Variation for K Given Alpha}
+\title{Coefficient of variation of the conditional cluster count}
 \usage{
 cv_K_given_alpha(J, alpha)
 }
 \arguments{
-\item{J}{Sample size (integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Concentration parameter (positive numeric, vectorized).}
+\item{alpha}{One or more finite, positive concentration parameters.}
 }
 \value{
-Numeric vector of coefficients of variation.
+A numeric vector of ratios, one per value of \code{alpha}.
+For \code{J = 1} each ratio is zero.
 }
 \description{
-Computes the coefficient of variation (CV) of \eqn{K_J | \alpha},
-defined as \eqn{CV = SD(K) / E[K]}.
+Divide the standard deviation of the number of occupied clusters
+by its mean, holding the Dirichlet process concentration fixed.
+}
+\examples{
+alpha <- c(0.5, 1, 2)
+cv_K_given_alpha(50, alpha)
+
 }
 \seealso{
-Other conditional_K:
+\code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}} uses the variance in the numerator.
+
+Other conditional counts:
 \code{\link[=cdf_K_given_alpha]{cdf_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
 \code{\link[=log_pmf_K_given_alpha]{log_pmf_K_given_alpha()}},
@@ -29,4 +37,5 @@ Other conditional_K:
 \code{\link[=quantile_K_given_alpha]{quantile_K_given_alpha()}},
 \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

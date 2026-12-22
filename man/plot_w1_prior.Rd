@@ -1,7 +1,7 @@
 % Please edit documentation in R/18_visualization.R
 \name{plot_w1_prior}
 \alias{plot_w1_prior}
-\title{Plot Prior Density of the First Size-Biased DP Weight}
+\title{Plot the prior density of the first size-biased weight}
 \usage{
 plot_w1_prior(
   fit = NULL,
@@ -15,41 +15,54 @@ plot_w1_prior(
 )
 }
 \arguments{
-\item{fit}{A DPprior_fit object, or NULL if a, b provided directly.}
+\item{fit}{A fitted object from \code{\link[=DPprior_fit]{DPprior_fit()}} or a related function
+with Gamma parameters and a reported cluster count result. If supplied,
+the fit determines the parameters.}
 
-\item{a}{Numeric; shape parameter (used if fit is NULL).}
+\item{a, b}{Positive Gamma shape and rate when \code{fit} is omitted.}
 
-\item{b}{Numeric; rate parameter (used if fit is NULL).}
+\item{engine}{Use \code{"ggplot2"} (the default) or \code{"base"}. If ggplot2
+is unavailable the function uses base graphics.}
 
-\item{engine}{"ggplot2" (default) or "base".}
+\item{base_size}{Base font size in points for ggplot2.}
 
-\item{base_size}{Base font size.}
+\item{thresholds}{Two increasing shares strictly between 0 and 1.
+The default is \code{c(0.5, 0.9)}.}
 
-\item{thresholds}{Strictly increasing numeric vector of exactly two tail
-thresholds in \eqn{(0,1)} for the first size-biased DP weight
-(default: \code{c(0.5, 0.9)}).}
+\item{n_grid}{Number of points on the density curve. The default is 500.}
 
-\item{n_grid}{Number of grid points.}
-
-\item{show}{If TRUE, print the plot.}
+\item{show}{If \code{TRUE} (the default), draw the plot.}
 }
 \value{
-A ggplot object or invisible(NULL) for base.
+With ggplot2, a \code{ggplot} object. Set \code{show = FALSE} to
+modify it before printing. Base graphics return \code{NULL} invisibly
+and draw nothing if \code{show = FALSE}.
 }
 \description{
-Plot Prior Density of the First Size-Biased DP Weight
+The horizontal axis gives the population share of the component
+containing a randomly drawn unit. The vertical axis gives the prior
+density of this share. To ask whether any component exceeds a given
+share, see \code{\link[=prob_wmax_exceeds]{prob_wmax_exceeds()}}.
+}
+\details{
+Dashed lines mark both thresholds. Shading starts at the first.
+The curve is evaluated on a grid just inside the unit interval.
+The density can rise sharply near one, and the ggplot2 display may
+clip this peak. Read the reported tail probabilities or use
+\code{\link[=prob_wsb_exceeds]{prob_wsb_exceeds()}} for the probability above either threshold.
+These probabilities come from the distribution function.
 }
 \examples{
 fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
-plot_w1_prior(fit)
-
-plot_w1_prior(a = 1.6, b = 1.2)
+weight_plot <- plot_w1_prior(fit, thresholds = c(0.4, 0.5))
+prob_wsb_exceeds(c(0.4, 0.5), fit$parameters$a, fit$parameters$b)
+direct_plot <- plot_w1_prior(a = 1.6, b = 1.2)
 
 }
 \seealso{
-\code{\link{DPprior_fit}} for fitting, \code{\link{plot.DPprior_fit}} for S3 plot method
+\code{\link[=density_w1]{density_w1()}}, \code{\link[=summary_w1]{summary_w1()}}, \code{\link[=plot.DPprior_fit]{plot.DPprior_fit()}}
 
-Other visualization:
+Other plots:
 \code{\link[=DPprior_colors]{DPprior_colors()}},
 \code{\link[=plot_K_prior]{plot_K_prior()}},
 \code{\link[=plot_alpha_prior]{plot_alpha_prior()}},
@@ -60,4 +73,5 @@ Other visualization:
 \code{\link[=plot_tradeoff_dashboard]{plot_tradeoff_dashboard()}},
 \code{\link[=theme_DPprior]{theme_DPprior()}}
 }
+\concept{plots}
 \concept{visualization}

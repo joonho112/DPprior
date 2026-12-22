@@ -1,25 +1,29 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{verify_zero_probability}
 \alias{verify_zero_probability}
-\title{Verify Zero Probability at K=0}
+\title{Check the probability assigned to zero occupied clusters}
 \usage{
 verify_zero_probability(J, alpha, logS, tol = 1e-15, verbose = TRUE)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J} or a
+larger number of units.}
 
-\item{tol}{Numeric; tolerance (default: 1e-15).}
+\item{tol}{Tolerance for the first entry. The default is \code{1e-15}.}
 
-\item{verbose}{Logical; if \code{TRUE}, print results.}
+\item{verbose}{If \code{TRUE} (the default), print the entry and result.}
 }
 \value{
-Logical; \code{TRUE} if verification passes.
+A logical value, invisibly. The check returns \code{TRUE} when
+the first probability is strictly less than \code{tol}.
 }
 \description{
-Verifies that P(K_J = 0 | alpha) = 0.
+With at least one unit, the count cannot be zero. Check the first
+entry in the conditional probability vector, which represents this
+impossible count.
 }
 \keyword{internal}

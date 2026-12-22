@@ -1,14 +1,17 @@
 # =============================================================================
 # Module 19: bounded-discrete elicitation targets
 # =============================================================================
-# Internal target machinery plus the Phase 9 DPprior_target_K() entry point.
+# Construct and check the count targets used by DPprior_target_K().
 
 .DP_TARGET_STATUS_CODES <- c(
   "converged", "boundary", "approximate", "infeasible", "failed"
 )
 
 .DP_INTERVAL_TYPES <- c("hard_bounds", "central_mass", "equal_tail")
-.DP_INTERVAL_FAMILIES <- c("maxent", "discrete_normal", "beta_binomial")
+.DP_INTERVAL_MOMENT_ROUTES <- c("normal_proxy", "maxent_moments")
+.DP_INTERVAL_FAMILIES <- c(
+  "maxent", .DP_INTERVAL_MOMENT_ROUTES, "discrete_normal", "beta_binomial"
+)
 .DP_ELICITATION_TOL_MIN <- 64 * .Machine$double.eps
 
 .dp_interval_abort <- function(message, classes, argument = "K_interval",
@@ -49,6 +52,7 @@
 
 .dp_interval_scalar_character <- function(x, name, choices = NULL) {
   if (!is.character(x) || !is.null(dim(x)) || is.object(x) ||
+      length(setdiff(names(attributes(x)), "names")) > 0L ||
       length(x) != 1L || is.na(x) || !nzchar(x)) {
     .dp_interval_abort(
       sprintf("K_interval$%s must be one non-missing character value.", name),
@@ -75,11 +79,19 @@
   assert_valid_J(J)
   J <- as.integer(J)
 
+  if (is.list(K_interval) && (is.object(K_interval) ||
+      length(setdiff(names(attributes(K_interval)), "names")) > 0L)) {
+    .dp_interval_abort(
+      "K_interval must be an ordinary list without extra attributes.",
+      c("dpprior_interval_structure_error", "dpprior_type_error"),
+      value = K_interval, code = "interval_attributes"
+    )
+  }
   if (is.numeric(K_interval) && length(K_interval) == 2L) {
     .dp_interval_ambiguous(K_interval, J)
   }
   if (!is.list(K_interval) || is.null(names(K_interval)) ||
-      any(!nzchar(names(K_interval))) || anyDuplicated(names(K_interval))) {
+      anyNA(names(K_interval)) || any(!nzchar(names(K_interval))) || anyDuplicated(names(K_interval))) {
     .dp_interval_abort(
       "K_interval must be a uniquely named list; a bare range is not enough.",
       c("dpprior_interval_structure_error", "dpprior_type_error"),
@@ -129,12 +141,15 @@
     )
   }
 
-  type <- .dp_interval_scalar_character(type, "type", .DP_INTERVAL_TYPES)
-  family <- .dp_interval_scalar_character(K_interval$family, "family")
+  type <- unname(.dp_interval_scalar_character(type, "type", .DP_INTERVAL_TYPES))
+  family <- unname(.dp_interval_scalar_character(K_interval$family, "family"))
+  for (field in intersect(c("lower", "upper", "coverage", "mu_K"), names(K_interval))) {
+    K_interval[field] <- list(.dp_input_scalar(K_interval[[field]], paste0("K_interval$", field)))
+  }
   if (!(family %in% .DP_INTERVAL_FAMILIES)) {
     .dp_interval_abort(
       sprintf(
-        "K_interval$family='%s' is unsupported; choose maxent, or provide a strict target_pmf.",
+        "Unsupported K_interval$family='%s'. Choose maxent, normal_proxy or maxent_moments.",
         family
       ),
       c("dpprior_interval_family_error", "dpprior_choice_error"),
@@ -674,6 +689,11 @@
       abs(c(recomputed$mean, recomputed$variance))
     )
   } else {
+    if (identical(x$provenance$source, "interval_moments")) {
+      # The requested mean may be absent. The registered derivation
+      # independently binds both moments to the original interval.
+      request <- list(J = request$J, mu_K = used$mean, var_K = used$variance)
+    }
     reference_variance <- if (identical(x$provenance$source,
                                         "qualitative_confidence")) {
       x$provenance$vif * (implied$mean - 1)
@@ -961,7 +981,18 @@
   if (identical(target_kind, "interval")) x$interval <- interval
   family <- if (identical(target_kind, "interval")) x$family else NULL
 
-  if (identical(source, "direct_variance")) {
+  if (identical(source, "interval_moments")) {
+    conversion <- x$provenance$conversion
+    request <- conversion$request
+    normalized <- conversion$normalized
+    used <- conversion$used
+    first_rule <- "canonicalize_interval_moments"
+    second <- .dp_target_derivation_entry(
+      "derive_interval_moments", normalized, used, conversion$evidence,
+      outcome = "derived"
+    )
+    method <- "target_interval_moments"
+  } else if (identical(source, "direct_variance")) {
     request <- list(J = J, mu_K = implied$mean, var_K = implied$variance)
     normalized <- c(request, list(interval = NULL, pmf = NULL))
     used <- normalized
@@ -1033,6 +1064,7 @@
   }
   first_evidence <- switch(
     first_rule,
+    canonicalize_interval_moments = conversion$origin,
     canonicalize_direct_moments = list(
       source = "validated_public_arguments",
       original_request = "compatibility.views.target_v0.request"
@@ -1130,7 +1162,9 @@
     computation <- infeasible$computation
     verification <- infeasible$verification
   } else {
-    assumptions <- if (identical(target_kind, "interval")) {
+    assumptions <- if (identical(source, "interval_moments")) {
+      conversion$assumptions
+    } else if (identical(target_kind, "interval")) {
       list(estimand = "K_J", construction = "maxent")
     } else if (identical(target_kind, "pmf")) {
       list(estimand = "K_J", pmf_authoritative = TRUE)
@@ -1331,7 +1365,10 @@
 }
 
 .dp_K_target_moment <- function(J, mu_K, var_K, source, request,
-                                derivation = NULL) {
+                                derivation = NULL, inverse = FALSE) {
+  # Target construction and A1 approximation do not require the two
+  # Gamma parameters to be identified by the requested moments.
+  if (inverse && J >= 2L) .dp_assert_inverse(J, mu_K, var_K, request)
   moments <- .a2_kl_validate_target_moments(J, mu_K, var_K)
   implied <- list(
     mean = moments$mu_K,
@@ -1374,7 +1411,9 @@
     status = "converged",
     usable = TRUE,
     verified = TRUE,
-    message = "Exact moment target validated; no target PMF was inferred.",
+    message = if (identical(source, "interval_moments")) {
+      "Derived moment target validated. Check interval coverage after fitting."
+    } else "Exact moment target validated; no target PMF was inferred.",
     parameters = list(mu_K = moments$mu_K, var_K = moments$var_K),
     attempts = list(),
     provenance = c(list(
@@ -1507,9 +1546,12 @@
 # pmf=NULL because moments do not identify a distribution on 1:J.
 .dp_target_K <- function(J, mu_K = NULL, var_K = NULL, confidence = NULL,
                          cv_K = NULL, K_interval = NULL, target_pmf = NULL,
-                         tolerance = 1e-9, root_control = NULL) {
+                         tolerance = 1e-9, root_control = NULL, inverse = FALSE) {
   assert_valid_J(J)
   J <- as.integer(J)
+  mu_K <- .dp_input_scalar(mu_K, "mu_K")
+  var_K <- .dp_input_scalar(var_K, "var_K")
+  cv_K <- .dp_input_scalar(cv_K, "cv_K")
   tolerance <- .dpprior_validate_control(
     tolerance, "tolerance", type = "numeric",
     lower = .DP_ELICITATION_TOL_MIN
@@ -1612,7 +1654,7 @@
       )
     }
     return(.dp_target_K_interval(
-      J, K_interval, mu_K, request, tolerance, root_control
+      J, K_interval, mu_K, request, tolerance, root_control, inverse = inverse
     ))
   }
 
@@ -1627,7 +1669,7 @@
   if (identical(source, "var_K")) {
     return(.dp_K_target_moment(
       J, mu_K, var_K, "direct_variance", request,
-      list(raw_var_K = var_K, derived_variance = var_K)
+      list(raw_var_K = var_K, derived_variance = var_K), inverse = inverse
     ))
   }
   if (identical(source, "confidence")) {
@@ -1635,7 +1677,8 @@
     derived <- vif * (mu_K - 1)
     return(.dp_K_target_moment(
       J, mu_K, derived, "qualitative_confidence", request,
-      list(confidence = confidence, vif = vif, derived_variance = derived)
+      list(confidence = confidence, vif = vif, derived_variance = derived),
+      inverse = inverse
     ))
   }
 
@@ -1656,35 +1699,77 @@
       definition = "SD(K_J) / E(K_J)",
       mapping = "Var(K_J) = (cv_K * mu_K)^2",
       derived_variance = derived
-    )
+    ), inverse = inverse
   )
 }
 
-#' Construct a Canonical Bounded-Discrete Cluster-Count Target
+#' Specify a target for the number of occupied clusters
 #'
-#' Constructs and validates a canonical elicitation target for the occupied
-#' cluster count \eqn{K_J} on the exact support \eqn{1,\ldots,J}. Supply exactly
-#' one uncertainty source: \code{var_K}, \code{confidence}, \code{cv_K},
-#' \code{K_interval}, or \code{target_pmf}.
+#' Describe how many clusters the `J` units in a study might occupy.
+#' The target can specify two moments or a distribution on `1:J`.
+#' Use this function to inspect the target before passing it to
+#' [DPprior_fit()]. A valid target need not be attainable under a Gamma
+#' prior for the concentration parameter.
 #'
-#' @param J Integer design size and upper support point for \eqn{K_J}.
-#' @param mu_K Optional target mean for \eqn{K_J}.
-#' @param var_K Optional target variance for \eqn{K_J}.
-#' @param confidence Optional qualitative confidence label.
-#' @param cv_K Optional coefficient of variation, defined as
-#'   \eqn{SD(K_J)/E(K_J)}.
-#' @param K_interval Optional explicit interval-target specification.
-#' @param target_pmf Optional strict PMF on the support \eqn{1,\ldots,J}; a
-#'   structural zero for \eqn{K=0} may be supplied as the first of \code{J+1}
-#'   entries.
-#' @param tolerance Positive numerical postcondition tolerance.
-#' @param root_control Optional named controls for interval-target root solving.
+#' @param J Number of units to be clustered, a positive integer up to 500.
+#' @param mu_K Expected number of occupied clusters. Supply this with
+#'   `var_K`, `confidence`, or `cv_K`. See below for intervals and distributions.
+#' @param var_K Target variance of the count.
+#' @param confidence One of `"low"`, `"medium"`, or `"high"`. At a given
+#'   mean, these give successively smaller variances. See [confidence_to_vif()].
+#' @param cv_K Coefficient of variation of the count, its standard deviation
+#'   divided by `mu_K`.
+#' @param K_interval A named list with inclusive integer endpoints `lower`
+#'   and `upper` in `1:J`, a `type` and a `family`. For a probability interval
+#'   include `coverage` strictly between zero and one. See Details.
+#' @param target_pmf Numeric vector of probabilities for counts 1 through
+#'   `J`, summing to one. A vector of length `J + 1` must start with a zero
+#'   for count zero. Any supplied mean or variance must agree with this
+#'   distribution.
+#' @param tolerance Positive numerical tolerance for checking the constructed target.
+#'   For an interval it must be at most `1e-9`.
+#' @param root_control Optional named list with `root_tol` and `max_iterations`
+#'   for the interval calculation. Use a tolerance between
+#'   `.Machine$double.eps` and `1e-12` and an iteration limit from 1
+#'   to 1,000 (the default).
 #'
-#' @return A validated \code{dpprior.target/1} \code{dpprior_K_target}
-#'   object. The exact support and original request are retained alongside
-#'   normalized and used values, derivation evidence, implied moments,
-#'   tolerances, verification, and provenance. Pass the object unchanged as
-#'   \code{target_K} to \code{\link{DPprior_fit}}.
+#' @details
+#' Choose one way to specify uncertainty. When using this function directly,
+#' supply the uncertainty even if the desired confidence is `"medium"`.
+#'
+#' For `type = "central_mass"`, `coverage` is the probability assigned to
+#' the interval. For `"equal_tail"` the remaining probability is split
+#' equally between the two tails. Give the mean as `mu_K` either in the
+#' list or as a separate argument when a mean is required.
+#'
+#' The interval family determines what the fit will try to reproduce.
+#'
+#' * `"normal_proxy"` converts a central interval to a variance by dividing
+#'   its width by twice the corresponding standard normal quantile and
+#'   squaring the result. The width must be positive. If the mean is
+#'   omitted, the midpoint is used.
+#' * `"maxent_moments"` uses the mean and variance of a discrete
+#'   maximum-entropy distribution for the probability interval.
+#' * `"maxent"` retains that distribution as the target. It also accepts
+#'   `type = "hard_bounds"` without `coverage` to restrict the target's
+#'   support. The fitted distribution can still place mass outside the bounds.
+#'
+#' For a central interval, any specified mean must lie between the endpoints,
+#' inclusive. Both maximum-entropy families require this mean for a central
+#' interval. It is optional for equal tails and for hard bounds.
+#'
+#' By default [DPprior_fit()] uses A2-MN for a moment target and A2-KL
+#' for a distribution. A fit can fail its checks even when the target is
+#' valid. Check the fitted interval probability in either case. In the
+#' example, matching the
+#' normal approximation's moments puts about 0.87 of the probability on
+#' counts 3 through 10, compared with the requested 0.80.
+#'
+#' @return A `dpprior_K_target` object. `request` records the inputs, `used`
+#'   the values used to construct the target, and `implied` the target
+#'   moments. For a distributional target, `pmf` gives the probabilities
+#'   for counts 1 through `J`. Pass the object unchanged as `target_K`
+#'   to [DPprior_fit()].
 #'
 #' @examples
 #' target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
@@ -1693,7 +1778,18 @@
 #'   J = 50, target_K = target, check_diagnostics = FALSE
 #' )
 #'
-#' @family elicitation
+#' band <- list(lower = 3L, upper = 10L, type = "central_mass",
+#'              coverage = 0.8, family = "normal_proxy")
+#' target <- DPprior_target_K(100L, mu_K = 6.5, K_interval = band)
+#' fit <- DPprior_fit(100L, target_K = target)
+#' p <- pmf_K_marginal(fit$J, fit$parameters$a, fit$parameters$b,
+#'                     compute_log_stirling(fit$J), M = 160L,
+#'                     M_verify = 320L, strict = TRUE)
+#' # This marginal PMF begins at K = 0. A target PMF begins at K = 1.
+#' sum(p[(band$lower:band$upper) + 1L])
+#'
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_target_K <- function(J, mu_K = NULL, var_K = NULL,
                              confidence = NULL, cv_K = NULL,
@@ -2345,8 +2441,7 @@ DPprior_target_K <- function(J, mu_K = NULL, var_K = NULL,
   ))
 }
 
-.dp_target_K_interval <- function(J, K_interval, mu_K, request, tolerance,
-                                  root_control) {
+.dp_resolve_K_interval <- function(J, K_interval, mu_K, tolerance) {
   interval <- .dp_validate_K_interval(K_interval, J)
   interval_mu <- interval$mu_K
   if (!is.null(mu_K)) {
@@ -2383,6 +2478,24 @@ DPprior_target_K <- function(J, mu_K = NULL, var_K = NULL,
       sprintf("in [%d, %d]", interval$lower, interval$upper),
       "central_mean_outside_interval"
     )
+  }
+
+  interval
+}
+
+.dp_target_K_interval <- function(J, K_interval, mu_K, request, tolerance,
+                                  root_control, inverse = FALSE) {
+  interval <- .dp_resolve_K_interval(J, K_interval, mu_K, tolerance)
+  resolved_mu <- interval$mu_K
+  if (interval$family %in% .DP_INTERVAL_MOMENT_ROUTES) {
+    conversion <- .dp_interval_moment_record(
+      J, K_interval, mu_K, tolerance, root_control, interval
+    )
+    return(.dp_K_target_moment(
+      J, conversion$used$mean, conversion$used$variance,
+      "interval_moments", request, list(conversion = conversion),
+      inverse = inverse
+    ))
   }
 
   if (!identical(interval$family, "maxent")) {

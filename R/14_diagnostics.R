@@ -68,28 +68,6 @@
   controls
 }
 
-.diagnostic_scalar_audit <- function(selected, verification,
-                                     abs_tol, rel_tol) {
-  difference <- if (is.null(verification)) NA_real_ else {
-    abs(selected - verification)
-  }
-  tolerance <- if (is.null(verification)) NA_real_ else {
-    abs_tol + rel_tol * max(abs(selected), abs(verification))
-  }
-  list(
-    selected = as.numeric(selected),
-    verification = if (is.null(verification)) NA_real_ else {
-      as.numeric(verification)
-    },
-    difference = difference,
-    tolerance = tolerance,
-    passed = if (is.null(verification)) NA else {
-      is.finite(difference) && is.finite(tolerance) &&
-        difference <= tolerance
-    }
-  )
-}
-
 .diagnostic_attempt <- function(name, method, fn) {
   started <- proc.time()[["elapsed"]]
   caught <- NULL
@@ -171,11 +149,16 @@
 # Alpha diagnostics
 # =============================================================================
 
-#' Alpha Distribution Diagnostics
+#' Summarize the prior for the concentration parameter
 #'
-#' @param a Numeric Gamma shape.
-#' @param b Numeric Gamma rate.
-#' @return A provenance-labelled diagnostic component.
+#' Calculate the Gamma mean, standard deviation and coefficient of
+#' variation analytically. Use `stats::qgamma()` for the quantiles.
+#'
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#'
+#' @return A list with `mean`, `sd`, `cv`, `median` and the 5th, 25th,
+#'   50th, 75th and 95th percentiles in `quantiles`. The status refers
+#'   to these Gamma summaries.
 #' @keywords internal
 compute_alpha_diagnostics <- function(a, b) {
   assert_positive(a, "a")
@@ -204,18 +187,29 @@ compute_alpha_diagnostics <- function(a, b) {
 # K_J diagnostics: no invented PMF fallback
 # =============================================================================
 
-#' Get K_J PMF and status metadata
+#' Align the count probabilities with counts from one through J
 #'
-#' @param J Integer sample size.
-#' @param a,b Numeric Gamma hyperparameters.
-#' @param M Selected quadrature order.
-#' @param M_verify Optional verification order.
-#' @param abs_tol,rel_tol Comparison tolerances.
-#' @return PMF, support, optional verification PMF, and provenance.
+#' Check the entire vector returned by [pmf_K_marginal()] and remove
+#' the entry for zero occupied clusters before computing diagnostics.
+#'
+#' @param J Number of units to cluster, from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param M_verify Optional second order. The default is
+#'   `max(2 * M, M + 40)` when this is at most 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for the numerical checks.
+#' @param replay_unavailable If `TRUE`, repeat a calculation in which
+#'   the independent reference integral was unavailable. Keep that
+#'   restriction even if the integral can now be evaluated.
+#'
+#' @return A list with `support`, `pmf`, the second probability vector
+#'   `verification_pmf` when available, `status`, `metadata`,
+#'   `controls` and `reference`. Entry `k` of `pmf` is for `k` clusters.
 #' @keywords internal
 .get_K_pmf_support <- function(
     J, a, b, M = .QUAD_NODES_DEFAULT, M_verify = NULL,
-    abs_tol = 1e-10, rel_tol = 1e-8) {
+    abs_tol = 1e-10, rel_tol = 1e-8, replay_unavailable = FALSE) {
   assert_valid_J(J)
   assert_positive(a, "a")
   assert_positive(b, "b")
@@ -234,11 +228,18 @@ compute_alpha_diagnostics <- function(a, b) {
     )
   }
   logS <- compute_log_stirling(J)
-  pmf0 <- pmf_K_marginal(
-    J, a, b, logS, M = controls$M,
-    M_verify = controls$M_verify,
-    abs_tol = controls$abs_tol, rel_tol = controls$rel_tol,
-    strict = FALSE
+  # A known discrepancy has a structured status. Convert it to an
+  # unusable diagnostic component below. Unrelated warnings still propagate.
+  pmf0 <- withCallingHandlers(
+    if (replay_unavailable) {
+      logp <- .dp_log_pmf_impl(J, a, b, logS, controls$M, controls$M_verify,
+        controls$abs_tol, controls$rel_tol, FALSE, replay_unavailable = TRUE)
+      .dp_pmf_from_log(logp, J, controls$M)
+    } else pmf_K_marginal(
+      J, a, b, logS, M = controls$M, M_verify = controls$M_verify,
+      abs_tol = controls$abs_tol, rel_tol = controls$rel_tol, strict = FALSE
+    ),
+    dpprior_marginal_convergence_warning = function(w) invokeRestart("muffleWarning")
   )
   metadata <- attr(pmf0, "marginal_metadata", exact = TRUE)
   verification0 <- attr(
@@ -280,7 +281,8 @@ compute_alpha_diagnostics <- function(a, b) {
       unname(as.numeric(verification0[-1L]))
     },
     support = seq_len(J), status = metadata$status,
-    metadata = metadata, controls = controls
+    metadata = metadata, controls = controls,
+    reference = attr(pmf0, ".marginal_reference", exact = TRUE)
   )
 }
 
@@ -306,14 +308,68 @@ compute_alpha_diagnostics <- function(a, b) {
   )
 }
 
-#' K Distribution Diagnostics
+# A matched pair of integer summaries does not establish a unique decision
+# at a CDF threshold or when two probabilities are nearly tied. Reuse the
+# marginal API's independent reference and its (zero-indexed) support.
+.diagnostic_K_discrete <- function(K) {
+  probs <- c(0.05, 0.25, 0.50, 0.75, 0.95)
+  x <- .diagnostic_discrete_K(K$pmf, K$support, probs)
+  y <- if (!is.null(K$verification_pmf))
+    .diagnostic_discrete_K(K$verification_pmf, K$support, probs)
+  ref <- K$reference
+  if (!is.numeric(ref$pmf) || length(ref$pmf) != length(K$support) + 1L ||
+      !all(is.finite(ref$pmf)) || any(ref$pmf < 0) || ref$pmf[1L] != 0 ||
+      abs(sum(ref$pmf) - 1) > .TOL_PMF_SUM || !is.numeric(ref$error) ||
+      length(ref$error) != 1L || !is.finite(ref$error) || ref$error < 0) {
+    ref <- NULL
+  }
+  checks <- .marginal_record_discrete_verification(
+    K$metadata, "quantile", x$quantiles, y$quantiles, probs, ref
+  )
+  checks <- .marginal_record_discrete_verification(
+    checks, "mode", x$mode, y$mode, reference = ref
+  )$discrete_verification
+  resolved <- function(key) isTRUE(checks[[key]]$reference_resolved)
+  list(
+    performed = !is.null(y),
+    passed = isTRUE(checks$quantile$passed) && isTRUE(checks$mode$passed) &&
+      resolved("quantile") && resolved("mode"),
+    probabilities = probs, selected = x, verification = y,
+    reference_error = ref$error,
+    quantiles_resolved = resolved("quantile"), mode_resolved = resolved("mode")
+  )
+}
+
+# Keep component-level engines separate. The moment and PMF checks may
+# recover independently even at the same requested pair of GL orders.
+.diagnostic_K_engines <- function(engine, verifier, performed) {
+  fallback <- identical(engine, "log-gamma-legendre")
+  list(
+    selected = engine,
+    verification = if (performed) {
+      if (fallback) verifier$engine else engine
+    },
+    is_fallback = fallback
+  )
+}
+
+#' Check the prior distribution of the occupied cluster count
 #'
-#' @param J Integer sample size.
-#' @param a,b Numeric Gamma hyperparameters.
-#' @param M Selected quadrature order.
-#' @param M_verify Optional verification order.
-#' @param abs_tol,rel_tol Comparison tolerances.
-#' @return A canonical K_J diagnostic component.
+#' Compare numerical calculations of the moments and probabilities.
+#' Check the mode, median and other integer quantiles separately.
+#'
+#' @param J Number of units to cluster, from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param M_verify Optional second order. The default is
+#'   `max(2 * M, M + 40)` when this is at most 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for the numerical checks.
+#'
+#' @return A list of count moments, discrete summaries and probabilities
+#'   on `support = 1:J`. See `verification` for the moment, probability
+#'   and discrete checks and `residuals` for numerical discrepancies.
+#'   Read `status` and `verified` before interpreting the summaries.
 #' @keywords internal
 compute_K_diagnostics <- function(
     J, a, b, M = .QUAD_NODES_DEFAULT, M_verify = NULL,
@@ -332,24 +388,26 @@ compute_K_diagnostics <- function(
     J, a, b, M = controls$M, M_verify = controls$M_verify,
     abs_tol = controls$abs_tol, rel_tol = controls$rel_tol
   )
-  probs <- c(0.05, 0.25, 0.50, 0.75, 0.95)
-  selected_discrete <- .diagnostic_discrete_K(
-    pmf_obj$pmf, pmf_obj$support, probs
+  discrete <- .diagnostic_K_discrete(pmf_obj)
+  selected_discrete <- discrete$selected
+  q <- moments$quadrature
+  pm <- pmf_obj$metadata
+  moment_engines <- .diagnostic_K_engines(
+    q$engine, q$audit$alternative_verifier, q$verification_performed
   )
-  verification_discrete <- if (is.null(pmf_obj$verification_pmf)) NULL else {
-    .diagnostic_discrete_K(
-      pmf_obj$verification_pmf, pmf_obj$support, probs
-    )
-  }
-  discrete_passed <- if (is.null(verification_discrete)) NA else {
-    identical(
-      unname(selected_discrete$quantiles),
-      unname(verification_discrete$quantiles)
-    ) && identical(selected_discrete$mode, verification_discrete$mode)
-  }
+  pmf_engines <- .diagnostic_K_engines(
+    pm$engine, pm$verification_rule, pm$verification$performed
+  )
+  recovered <- moment_engines$is_fallback || pmf_engines$is_fallback
+  method <- if (recovered) {
+    paste0("moments=", q$engine, ", pmf=", pm$engine)
+  } else "gauss-laguerre-marginal-pmf-and-moments"
+  difference <- if (moment_engines$is_fallback) {
+    abs(q$audit$independent$value[1:2] - q$audit$alternative_verifier$value[1:2])
+  } else c(q$mean_difference, q$variance_difference)
   moment_verified <- isTRUE(moments$quadrature$verification_passed)
   pmf_verified <- isTRUE(pmf_obj$metadata$verification$passed)
-  discrete_verified <- isTRUE(discrete_passed)
+  discrete_verified <- discrete$passed
   verification_complete <-
     moment_verified && pmf_verified && discrete_verified
   status <- .diagnostic_combine_status(list(moments$status, pmf_obj$status))
@@ -364,7 +422,7 @@ compute_K_diagnostics <- function(
     usable = status %in% c("converged", "boundary"),
     verified = verified,
     message = if (verified) {
-      "K_J moments, PMF, and discrete summaries passed higher-order verification."
+      "K_J moments, PMF, and discrete summaries passed independent verification."
     } else {
       paste(
         "K_J diagnostics are approximate; inspect moment, PMF, and discrete",
@@ -378,21 +436,16 @@ compute_K_diagnostics <- function(
     mode = selected_discrete$mode, median = selected_discrete$median,
     quantiles = selected_discrete$quantiles, support = pmf_obj$support,
     pmf = pmf_obj$pmf,
-    method = "gauss-laguerre-marginal-pmf-and-moments",
+    method = method,
     verification = list(
       moments = moments$quadrature,
       pmf = pmf_obj$metadata$verification,
-      discrete = list(
-        performed = !is.null(verification_discrete),
-        passed = discrete_passed, probabilities = probs,
-        selected = selected_discrete,
-        verification = verification_discrete
-      )
+      discrete = discrete
     ),
     residuals = list(
       pmf_mass_error = abs(sum(pmf_obj$pmf) - 1),
-      mean_refinement_difference = moments$quadrature$mean_difference,
-      variance_refinement_difference = moments$quadrature$variance_difference
+      mean_refinement_difference = difference[[1L]],
+      variance_refinement_difference = difference[[2L]]
     ),
     tolerances = list(
       pmf_mass = .TOL_PMF_SUM,
@@ -400,8 +453,9 @@ compute_K_diagnostics <- function(
     ),
     provenance = list(
       requested_method = "marginal_K_diagnostic",
-      selected_method = "gauss-laguerre-marginal-pmf-and-moments",
-      is_fallback = FALSE,
+      selected_method = method,
+      moments = moment_engines, pmf = pmf_engines,
+      is_fallback = recovered,
       approximations = if (status == "approximate") {
         c(
           moments$quadrature$reason, pmf_obj$metadata$reason,
@@ -410,8 +464,8 @@ compute_K_diagnostics <- function(
           if (!discrete_verified) "discrete_verification_incomplete" else NULL
         )
       } else character(0),
-      selected_order = controls$M,
-      verification_order = controls$M_verify,
+      selected_order = if (!recovered) controls$M,
+      verification_order = if (!recovered) controls$M_verify,
       verification_order_required = controls$M_verification_required,
       verification_available = controls$verification_available
     )
@@ -422,15 +476,48 @@ compute_K_diagnostics <- function(
 # Weight diagnostics: W_SB and W_max are different estimands
 # =============================================================================
 
-#' First size-biased and largest-weight diagnostics
+#' Summarize the weight of a randomly drawn unit's component
 #'
-#' @param a,b Numeric Gamma hyperparameters.
-#' @param thresholds Numeric vector in (0,1).
-#' @param M Selected quadrature order for E(W_SB).
-#' @param M_verify Optional verification order.
-#' @param abs_tol,rel_tol Comparison tolerances.
-#' @return Separate \code{size_biased} and \code{maximum} components. Numeric
-#'   compatibility aliases refer only to W_SB; no risk category is returned.
+#' A random unit is more likely to belong to a component with a large
+#' population weight. The weight of its component therefore has the
+#' size-biased distribution. Calculate its mean, quantiles, and probability
+#' of exceeding each threshold under a Gamma prior for the concentration
+#' parameter.
+#'
+#' @param a,b Positive Gamma shape and rate, respectively.
+#' @param thresholds One or more population weights strictly between zero
+#'   and one. The defaults are 0.3, 0.5, 0.7, and 0.9.
+#' @param M Number of quadrature nodes for the mean, from 1 to 512
+#'   (default 80).
+#' @param M_verify Number of nodes for the second calculation. The default,
+#'   `max(2 * M, M + 40)`, is the smallest permitted order. Verification
+#'   is unavailable if this exceeds 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances for
+#'   comparing means. Defaults are `1e-10` and `1e-8`.
+#'
+#' @details
+#' The function checks the quadrature results against a Laplace integral.
+#' If it uses the latter for the mean, the integral must also agree with
+#' a separate calculation on the log concentration scale. See
+#' `size_biased$provenance$evidence` for the original checks. An unverified
+#' mean produces a warning. The tail probabilities have a closed form.
+#'
+#' @return A list. `size_biased` gives the mean, median, quantiles,
+#'   `thresholds`, and corresponding `tail_probability`, along with the
+#'   checks on the mean. The top-level `mean`, `median`, `quantiles`, and
+#'   `prob_exceeds` also refer to the size-biased weight.
+#'
+#'   The function does not estimate the largest weight. The entry
+#'   `maximum` records `requested = FALSE` and `status = "failed"`.
+#'   This entry has no bearing on verification of the size-biased mean.
+#'   For the probability that any component exceeds a threshold, see
+#'   [prob_wmax_exceeds()] or [wmax_tail_bounds()].
+#'
+#' @examples
+#' w <- compute_weight_diagnostics(a = 2, b = 1, thresholds = c(0.5, 0.9))
+#' w$size_biased$verified
+#' w$size_biased$tail_probability
+#'
 #' @family diagnostics
 #' @export
 compute_weight_diagnostics <- function(
@@ -443,14 +530,14 @@ compute_weight_diagnostics <- function(
     thresholds, "thresholds", scalar = FALSE, open = TRUE
   )
   controls <- .diagnostic_controls(M, M_verify, abs_tol, rel_tol)
-  mean_selected <- mean_w1(a, b, controls$M)
-  mean_verification <- if (is.null(controls$M_verify)) NULL else {
-    mean_w1(a, b, controls$M_verify)
-  }
-  mean_audit <- .diagnostic_scalar_audit(
-    mean_selected, mean_verification,
-    controls$abs_tol, controls$rel_tol
+  moments <- .dp_weight_moments(
+    a, b, controls$M, controls$M_verify, components = "mean",
+    abs_tol = controls$abs_tol, rel_tol = controls$rel_tol,
+    thresholds = thresholds, require_order = TRUE
   )
+  mean_selected <- moments$value[["mean"]]
+  mean_audit <- moments$audit$mean
+  if (!moments$verified) warning("W_SB mean is unverified", call. = FALSE)
   size_biased_status <- if (isTRUE(mean_audit$passed)) {
     "converged"
   } else {
@@ -470,7 +557,7 @@ compute_weight_diagnostics <- function(
     usable = size_biased_status == "converged",
     verified = isTRUE(mean_audit$passed),
     message = if (isTRUE(mean_audit$passed)) {
-      "W_SB closed-form distribution and refined quadrature mean are available."
+      "W_SB closed-form distribution and independently checked mean are available."
     } else {
       "W_SB mean is unverified or disagrees at the required refinement order."
     },
@@ -483,14 +570,17 @@ compute_weight_diagnostics <- function(
     median = unname(quantiles[["q50"]]), quantiles = quantiles,
     thresholds = thresholds, tail_probability = tail_probability,
     units = "probability",
-    method = "closed-form-distribution-plus-refined-quadrature-mean",
+    method = if (moments$is_fallback) "closed-form-distribution-plus-log-laplace-mean" else
+      "closed-form-distribution-plus-refined-quadrature-mean",
     verification = list(mean = mean_audit),
     provenance = list(
       requested_method = "W_SB_marginal",
-      selected_method = "closed_form_and_gauss_laguerre",
-      is_fallback = FALSE,
+      selected_method = if (moments$is_fallback) "closed_form_and_log_laplace" else
+        "closed_form_and_gauss_laguerre",
+      evidence = moments$evidence,
+      is_fallback = moments$is_fallback,
       selected_order = controls$M,
-      verification_order = controls$M_verify,
+      verification_order = if (!is.null(controls$M_verify)) moments$evidence$orders$used,
       verification_order_required = controls$M_verification_required,
       verification_available = controls$verification_available
     )
@@ -520,7 +610,7 @@ compute_weight_diagnostics <- function(
     quantiles = size_biased$quantiles, prob_exceeds = compatibility_prob,
     provenance = list(
       schema_version = 2L, estimand_separation = TRUE,
-      is_fallback = FALSE,
+      is_fallback = moments$is_fallback,
       removed_ambiguous_category = "dominance_risk",
       compatibility_alias_owner = "W_SB"
     )
@@ -531,13 +621,22 @@ compute_weight_diagnostics <- function(
 # Co-clustering diagnostics
 # =============================================================================
 
-#' Co-Clustering Diagnostics (rho)
+#' Check the prior moments of the probability of sharing a component
 #'
-#' @param a,b Numeric Gamma hyperparameters.
-#' @param M Selected quadrature order.
-#' @param M_verify Optional verification order.
-#' @param abs_tol,rel_tol Comparison tolerances.
-#' @return Status-aware rho component without a qualitative category.
+#' Given the population weights, two independent units share a component
+#' with probability \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2}. Here the weights and the
+#' concentration are random.
+#'
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes, by default 80.
+#' @param M_verify Optional second order. The default is
+#'   `max(2 * M, M + 40)` when this is at most 512.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for the numerical checks.
+#'
+#' @return A list with the prior `mean`, `var` and `sd` of this
+#'   probability. An unchecked result has `status = "approximate"`
+#'   and `usable = FALSE`. See `verification` for the comparisons.
 #' @keywords internal
 compute_coclustering_diagnostics <- function(
     a, b, M = .QUAD_NODES_DEFAULT, M_verify = NULL,
@@ -545,8 +644,9 @@ compute_coclustering_diagnostics <- function(
   assert_positive(a, "a")
   assert_positive(b, "b")
   controls <- .diagnostic_controls(M, M_verify, abs_tol, rel_tol)
-  mean_selected <- mean_rho(a, b, controls$M)
-  var_selected <- var_rho(a, b, controls$M)
+  pair <- .rho_verified_pair(a, b, controls)
+  mean_selected <- pair$value[["mean"]]
+  var_selected <- pair$value[["var_rho"]]
   if (!is.finite(mean_selected) || mean_selected < 0 || mean_selected > 1 ||
       !is.finite(var_selected) || var_selected < 0) {
     .diagnostic_abort_numerical(
@@ -554,23 +654,12 @@ compute_coclustering_diagnostics <- function(
       code = "rho_numerical_contract"
     )
   }
-  mean_verification <- var_verification <- NULL
-  if (!is.null(controls$M_verify)) {
-    mean_verification <- mean_rho(a, b, controls$M_verify)
-    var_verification <- var_rho(a, b, controls$M_verify)
-  }
-  mean_audit <- .diagnostic_scalar_audit(
-    mean_selected, mean_verification, controls$abs_tol, controls$rel_tol
-  )
-  var_audit <- .diagnostic_scalar_audit(
-    var_selected, var_verification, controls$abs_tol, controls$rel_tol
-  )
-  verified <- isTRUE(mean_audit$passed) && isTRUE(var_audit$passed)
+  verified <- pair$verified
   status <- if (verified) "converged" else "approximate"
   list(
     status = status, usable = status == "converged", verified = verified,
     message = if (verified) {
-      "rho mean and variance passed higher-order quadrature verification."
+      "rho mean and variance passed independent verification."
     } else {
       "rho moments are unverified or disagree at the required refinement order."
     },
@@ -578,16 +667,9 @@ compute_coclustering_diagnostics <- function(
     label = "Conditional pairwise co-clustering probability",
     mean = as.numeric(mean_selected), var = as.numeric(var_selected),
     sd = sqrt(as.numeric(var_selected)), units = "probability",
-    method = "gauss-laguerre-marginal-moments",
-    verification = list(mean = mean_audit, variance = var_audit),
-    provenance = list(
-      requested_method = "rho_marginal_moments",
-      selected_method = "gauss_laguerre", is_fallback = FALSE,
-      selected_order = controls$M,
-      verification_order = controls$M_verify,
-      verification_order_required = controls$M_verification_required,
-      verification_available = controls$verification_available
-    )
+    method = pair$label,
+    verification = list(mean = pair$audit$mean, variance = pair$audit$var_rho),
+    provenance = c(list(requested_method = "rho_marginal_moments"), pair$provenance)
   )
 }
 
@@ -723,16 +805,27 @@ compute_coclustering_diagnostics <- function(
   list(records = list(record), messages = messages)
 }
 
-#' Deprecated Ambiguous Weight-Risk Check
+#' Check a size-biased weight probability (deprecated)
 #'
-#' This compatibility wrapper evaluates the explicit policy
-#' \code{P(W_SB > threshold) > risk_level}; it does not evaluate W_max or
-#' assign a category.
+#' Use [prob_wsb_exceeds()] for the probability that a randomly drawn
+#' unit belongs to a component whose population weight exceeds
+#' `threshold`. Use [DPprior_diagnostics()] to request a warning based
+#' on that probability.
 #'
-#' @param a,b Numeric Gamma hyperparameters.
-#' @param threshold W_SB mass threshold in (0,1).
-#' @param risk_level Action threshold on the probability scale.
-#' @return Logical policy result, with a typed deprecation warning.
+#' @param a,b Positive Gamma shape and rate, respectively.
+#' @param threshold Population weight strictly between zero and one
+#'   (default 0.5).
+#' @param risk_level Probability from zero to one (default 0.3).
+#'
+#' @return A single logical value. The function issues a
+#'   `dpprior_deprecated_warning` and returns `TRUE` only if the
+#'   exceedance probability is strictly greater than `risk_level`.
+#'   It neither evaluates the largest weight nor assigns a risk category.
+#'
+#' @examples
+#' # The same comparison, using the current function
+#' prob_wsb_exceeds(threshold = 0.5, a = 2, b = 1) > 0.3
+#'
 #' @export
 check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
   assert_positive(a, "a")
@@ -887,30 +980,115 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
   )
 }
 
+# Higher-order agreement of summaries alone cannot certify the PMF.
+.diagnostic_pmf_verified <- function(K) {
+  identical(K[["status"]], "converged") &&
+    isTRUE(K[["metadata"]][["verification"]][["performed"]]) &&
+    isTRUE(K[["metadata"]][["verification"]][["passed"]])
+}
+
+# Persist stable numerical evidence only. In particular, transient cache
+# state and the full integration grids do not belong in a saved result.
+.diagnostic_K_evidence <- function(K, discrete, delta) {
+  m <- K$metadata
+  v <- m$verification
+  attempts <- v$attempts
+  engines <- .diagnostic_K_engines(m$engine, m$verification_rule, v$performed)
+  list(
+    selected_engine = engines$selected,
+    verification_engine = engines$verification,
+    is_fallback = engines$is_fallback,
+    original_reason = attempts$original_reason,
+    reason = m$reason,
+    selected_nodes = if (engines$is_fallback) m$selected$nodes else v$M_selected,
+    verification_nodes = if (engines$is_fallback) m$verification_rule$nodes else
+      m$orders$attempted,
+    gl_difference = attempts$gauss_laguerre$comparison$l1_difference,
+    difference = delta[c("K.mean", "K.variance", "K.pmf_l1")],
+    tv_error = v$tv_error,
+    independent_nodes = attempts$legendre$nodes,
+    independent_pass = if (engines$is_fallback) isTRUE(attempts$fallback$passed) else
+      isTRUE(attempts$selected_vs_legendre$passed) &&
+        isTRUE(attempts$verification_vs_legendre$passed),
+    discrete = discrete
+  )
+}
+
+.diagnostic_weight_evidence <- function(pair, keys) {
+  ev <- pair$evidence
+  audit <- pair$audit[keys]
+  values <- function(key) vapply(audit, function(x) x[[key]], numeric(1))
+  list(
+    selected_engine = pair$method,
+    verification_engine = if (pair$is_fallback) ev$fallback_verifier$engine else pair$method,
+    is_fallback = pair$is_fallback,
+    original_reason = ev$laguerre_reason,
+    selected_nodes = if (pair$is_fallback) ev$laplace$nodes else ev$orders$selected,
+    verification_nodes = if (pair$is_fallback) ev$fallback_verifier$nodes else
+      ev$orders$attempted,
+    gl_difference = if (all(is.finite(ev$order_test$difference[keys])))
+      ev$order_test$difference[keys],
+    selected = values("selected"), verification = values("verification"),
+    difference = values("difference"), tolerance = values("tolerance"),
+    laplace_error = if (.dp_weight_evidence_ok(ev$laplace, "log_laplace"))
+      ev$laplace$error[keys],
+    legendre_error = if (pair$is_fallback) ev$fallback_verifier$error[keys],
+    verified = pair$verified
+  )
+}
+
 .diagnostic_canonical_truth <- function(
-    parameters, J, M_selected, M_verification, absolute, relative) {
+    parameters, J, M_selected, M_verification, absolute, relative,
+    legacy = FALSE, replay_unavailable = FALSE) {
   a <- parameters[["a", exact = TRUE]]
   b <- parameters[["b", exact = TRUE]]
-  K <- .get_K_pmf_support(
-    J, a, b, M = M_selected, M_verify = M_verification,
-    abs_tol = absolute, rel_tol = relative
-  )
+  if (legacy) {
+    logS <- compute_log_stirling(J)
+    first <- .dp_v20_diagnostic_order(J, a, b, M_selected, logS)
+    second <- .dp_v20_diagnostic_order(J, a, b, M_verification, logS)
+    K <- list(pmf = first$pmf, verification_pmf = second$pmf)
+  } else {
+    K <- .get_K_pmf_support(
+      J, a, b, M = M_selected, M_verify = M_verification,
+      abs_tol = absolute, rel_tol = relative, replay_unavailable = replay_unavailable
+    )
+  }
   selected_pmf <- unname(as.numeric(K[["pmf", exact = TRUE]]))
   verifier_pmf <- unname(as.numeric(
     K[["verification_pmf", exact = TRUE]]
   ))
+  if (length(selected_pmf) != J || length(verifier_pmf) != J ||
+      !all(is.finite(c(selected_pmf, verifier_pmf))) ||
+      any(selected_pmf < 0) || any(verifier_pmf < 0)) {
+    .diagnostic_abort_numerical("Diagnostics require both PMFs on support 1:J.",
+                                code = "diagnostic_pmf_unavailable")
+  }
   selected_K <- .dpprior_target_pmf_moments(selected_pmf)
   verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, M_verification))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_selected)),
-    variance = as.numeric(var_rho(a, b, M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_verification)),
-    variance = as.numeric(var_rho(a, b, M_verification))
-  )
+  if (!legacy) discrete <- .diagnostic_K_discrete(K)
+  if (legacy) {
+    # A pre-upgrade record has two scalar-order snapshots. Reproduce those
+    # here, without inventing a replacement verifier in a historical record.
+    selected_rho <- first$rho
+    verifier_rho <- second$rho
+    selected_weight <- selected_rho[["mean"]]
+    verifier_weight <- verifier_rho[["mean"]]
+  } else {
+    pair <- .rho_verified_pair(
+      a, b, .diagnostic_controls(M_selected, M_verification, absolute, relative)
+    )
+    # E[W_SB] = E[rho]. If the joint check fails, evaluate the mean alone
+    # so a variance failure cannot determine the separate W_SB verdict.
+    weight <- if (pair$verified) pair else .dp_weight_moments(
+      a, b, M_selected, M_verification, components = "mean",
+      abs_tol = absolute, rel_tol = relative, require_order = TRUE
+    )
+    selected_weight <- weight$audit$mean$selected
+    verifier_weight <- weight$audit$mean$verification
+    selected_rho <- c(mean = pair$audit$mean$selected, variance = pair$audit$var_rho$selected)
+    verifier_rho <- c(mean = pair$audit$mean$verification,
+                      variance = pair$audit$var_rho$verification)
+  }
   delta <- c(
     K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
     K.variance = abs(
@@ -926,7 +1104,7 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
     )
   )
   scalar_tolerance <- function(selected, verifier) {
-    absolute + relative * max(abs(selected), abs(verifier), 1)
+    absolute + relative * max(abs(selected), abs(verifier), if (legacy) 1 else 0)
   }
   refinement <- c(
     K.mean = scalar_tolerance(
@@ -946,12 +1124,14 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
   )
   component_pass <- c(
     alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
+    K = (legacy || (.diagnostic_pmf_verified(K) && discrete$passed)) &&
+        all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
               refinement[c("K.mean", "K.variance", "K.pmf_l1")]) &&
       abs(sum(selected_pmf) - 1) <= .TOL_PMF_SUM &&
       abs(sum(verifier_pmf) - 1) <= .TOL_PMF_SUM,
-    weights = delta[["weights.mean"]] <= refinement[["weights.mean"]],
-    coclustering = all(delta[c(
+    weights = (legacy || weight$verified) &&
+      delta[["weights.mean"]] <= refinement[["weights.mean"]],
+    coclustering = (legacy || pair$verified) && all(delta[c(
       "coclustering.mean", "coclustering.variance"
     )] <= refinement[c(
       "coclustering.mean", "coclustering.variance"
@@ -991,18 +1171,35 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
     )),
     residuals = list(diagnostics = delta),
     selected = selected, verifier = verifier,
-    component_pass = component_pass
+    component_pass = component_pass,
+    evidence = if (!legacy) list(
+      K = .diagnostic_K_evidence(K, discrete, delta),
+      weights = .diagnostic_weight_evidence(weight, "mean"),
+      coclustering = .diagnostic_weight_evidence(pair, c("mean", "var_rho"))
+    )
   )
 }
 
-.diagnostic_canonical_attempts <- function(component_pass) {
+.diagnostic_attempt_methods <- function(evidence) {
+  methods <- .DPPRIOR_DIAGNOSTIC_ATTEMPT_METHODS
+  for (name in names(evidence)) {
+    x <- evidence[[name]]
+    if (isTRUE(x$is_fallback)) {
+      methods[[name]] <- paste(x$selected_engine, x$verification_engine, sep = "+")
+    }
+  }
+  methods
+}
+
+.diagnostic_canonical_attempts <- function(component_pass, evidence) {
+  methods <- .diagnostic_attempt_methods(evidence)
   lapply(seq_along(.DPPRIOR_DIAGNOSTIC_COMPONENTS), function(index) {
     component <- .DPPRIOR_DIAGNOSTIC_COMPONENTS[[index]]
     status <- if (component_pass[[component]]) "converged" else "approximate"
     .dpprior_new_attempt(
       id = paste0("diagnostic-", component),
       stage = "diagnostic_component",
-      method = unname(.DPPRIOR_DIAGNOSTIC_ATTEMPT_METHODS[[component]]),
+      method = unname(methods[[component]]),
       start = NULL, bounds = NULL,
       control = list(component = component),
       exit_code = 0L,
@@ -1045,7 +1242,7 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
     ),
     scaling = .dpprior_new_scaling(),
     attempts = .diagnostic_canonical_attempts(
-      truth[["component_pass", exact = TRUE]]
+      truth[["component_pass", exact = TRUE]], truth[["evidence", exact = TRUE]]
     ),
     candidate_evaluations = list(),
     selected_candidate_id = NULL, selected_attempt_id = NULL,
@@ -1056,10 +1253,14 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
       source = "component_aggregation", iterations = NULL
     ),
     trace = NULL,
-    resources = list(component_elapsed_seconds = stats::setNames(
-      rep(0, length(.DPPRIOR_DIAGNOSTIC_COMPONENTS)),
-      .DPPRIOR_DIAGNOSTIC_COMPONENTS
-    ))
+    resources = list(
+      component_elapsed_seconds = stats::setNames(
+        rep(0, length(.DPPRIOR_DIAGNOSTIC_COMPONENTS)),
+        .DPPRIOR_DIAGNOSTIC_COMPONENTS
+      ),
+      diagnostic_contract = "component_integration",
+      diagnostic_evidence = truth[["evidence", exact = TRUE]]
+    )
   )
 }
 
@@ -1244,22 +1445,92 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
   result
 }
 
-#' Comprehensive Prior Diagnostics
+#' Check the prior implied by a fit
 #'
-#' @param fit A canonical \code{dpprior.result/1} fit. Legacy and flat lists
-#'   are rejected; call \code{upgrade_DPprior_object()} explicitly first.
-#' @param thresholds Reserved fixed summary-view thresholds. The only accepted
-#'   value is \code{c(0.5, 0.9)}. Use \code{prob_wsb_exceeds()} for arbitrary
-#'   W_SB tails or \code{wmax_tail_bounds()} for certified W_max bounds.
-#' @param warning_policy Optional ordinary list with exact fields
-#'   \code{estimand}, \code{direction}, \code{weight_threshold}, and
-#'   \code{action_threshold}. W_max policies are retained as indeterminate
-#'   because canonical diagnostics make no W_max point-probability claim.
-#' @param M_verify Optional independent quadrature order.
-#' @param abs_tol,rel_tol Comparison tolerances.
-#' @param allow_approximate Return an approximate bundle when TRUE; otherwise
-#'   signal a typed condition carrying the complete bundle.
-#' @return A \code{DPprior_diagnostics} object using the shared result schema.
+#' For the fitted Gamma prior, examine the concentration parameter,
+#' the number of occupied clusters among `J` units, the weight of a
+#' random unit's component, and the probability that two independent
+#' draws share a component given the weights. The function recomputes
+#' these quantities and checks the numerical results.
+#'
+#' @param fit A `DPprior_fit` object with a parameter pair. A plain
+#'   list is not accepted. For a version 1.1 fit, refit from the
+#'   original targets before running new diagnostics.
+#' @param thresholds Keep `c(0.5, 0.9)` for the printed and tabulated
+#'   probabilities. For other cutoffs use [prob_wsb_exceeds()].
+#' @param warning_policy By default, no rule is applied. To specify a
+#'   rule, supply a named list with exactly the following entries
+#'   in this order.
+#'
+#'   * `estimand` is `"W_SB"` for the size-biased weight or `"W_max"`
+#'     for the largest population weight.
+#'   * `direction` is `"above"` or `"below"`.
+#'   * `weight_threshold` is a population weight strictly between
+#'     zero and one.
+#'   * `action_threshold` is a probability from zero to one.
+#'
+#' @param M_verify Number of nodes for verification, at least
+#'   `max(2 * M, M + 40)` and at most 512. Here `M` is the selected
+#'   order in the fit, or 80 for A1. By default the function reuses a
+#'   sufficient verification order from the fit or takes the minimum.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances.
+#'   Their defaults, `1e-10` and `1e-8`, are also their upper limits.
+#' @param allow_approximate If `TRUE`, return an approximate result for
+#'   inspection when verification falls short. By default this raises
+#'   a `dpprior_diagnostics_approximation_error` with the result in the
+#'   condition's `result` field. Other errors can still stop the calculation.
+#'
+#' @details
+#' [upgrade_DPprior_object()] converts a version 1.1 fit for historical
+#' inspection (`scope = "history_only"`). For A2-MN and A2-KL, the
+#' converted fit has `parameters = NULL`, so this function stops with
+#' an error. For A1, the `usable` column in `as.data.frame(fit)`
+#' remains `FALSE` even if `recorded_usable` is `TRUE`. Diagnostics
+#' on a retained A1 pair have scope `"conditional_only"`. A direct A1
+#' fit without saved count moments also lacks a parameter pair after
+#' conversion with `verify = FALSE`.
+#'
+#' For `"W_SB"`, consider the probability that a random unit belongs
+#' to a component whose population weight exceeds `weight_threshold`.
+#' The function warns if this probability is strictly above or below
+#' `action_threshold`, as specified by `direction`. Equality never
+#' triggers a warning. Both directions use the same upper tail.
+#'
+#' A `"W_max"` rule concerns the probability that any component
+#' exceeds the weight threshold. Its outcome here is always
+#' `"indeterminate"`, even if the other checks pass. For a separate
+#' calculation, see [prob_wmax_exceeds()]
+#' or [wmax_tail_bounds()]. Neither rule concerns the observed fraction
+#' of units in the largest sample cluster.
+#'
+#' @return A `DPprior_diagnostics` object. Use `summary()` for a one-row
+#'   table. Check its `scope` as well as `complete`, `verified`, and
+#'   `usable`. A `"conditional_only"` result describes the supplied
+#'   parameters without establishing that the original fit succeeded.
+#'
+#'   In `diagnostics`, the components `alpha`, `K`, `weights`, and
+#'   `coclustering` give the four sets of checks. `K$pmf` starts at
+#'   one occupied cluster. With a rule, `policy_results[[1]]$outcome`
+#'   records the decision and `warnings` contains any warning text.
+#'   `computation$resources$diagnostic_evidence` records the original
+#'   checks, the methods used for calculation and verification, and
+#'   uncertainty in discrete summaries. Quadrature orders refer to
+#'   the requested Laguerre rules even when another method was used.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' rule <- list(estimand = "W_SB", direction = "above",
+#'              weight_threshold = 0.5, action_threshold = 0.3)
+#' # The probability is about 0.48. Display the expected warning.
+#' tryCatch(DPprior_diagnostics(fit, warning_policy = rule),
+#'          dpprior_diagnostic_policy_warning = conditionMessage)
+#'
+#' rule$estimand <- "W_max"
+#' d <- DPprior_diagnostics(fit, warning_policy = rule)
+#' d$diagnostics$policy_results[[1]]$outcome
+#'
+#' @seealso [summary.DPprior_diagnostics()], [print.DPprior_diagnostics()].
+#'
 #' @family diagnostics
 #' @export
 DPprior_diagnostics <- function(
@@ -1344,6 +1615,7 @@ DPprior_diagnostics <- function(
     raw, orders, truth, warning_policy, warning_result,
     allow_approximate
   )
+  result <- .dp_attach_origin(result, fit)
   result_raw <- unclass(result)
   if (identical(result_raw[["status", exact = TRUE]], "approximate") &&
       !allow_approximate) {
@@ -1414,17 +1686,20 @@ DPprior_diagnostics <- function(
   a <- parameters[["a", exact = TRUE]]
   b <- parameters[["b", exact = TRUE]]
   pmf <- if (is.null(K)) NULL else K[["pmf", exact = TRUE]]
-  K_mode <- if (is.null(pmf)) NA_integer_ else as.integer(which.max(pmf))
-  K_median <- if (is.null(pmf)) NA_integer_ else {
+  evidence <- raw[["computation"]][["resources"]][["diagnostic_evidence"]]
+  reliable <- !is.null(pmf) && isTRUE(K[["verified"]])
+  K_mode <- if (!reliable) NA_integer_ else as.integer(which.max(pmf))
+  K_median <- if (!reliable) NA_integer_ else {
     as.integer(which(cumsum(pmf) >= 0.5)[[1L]])
   }
 
+  effective <- .dp_effective_state(raw)
   list(
-    schema = .DPPRIOR_RESULT_SCHEMA_V1,
+    schema = .dpprior_upgrade_schema_label(raw$schema),
     migrated = migrated,
-    status = raw[["status", exact = TRUE]],
-    usable = raw[["usable", exact = TRUE]],
-    verified = raw[["verified", exact = TRUE]],
+    status = effective$status, complete = effective$complete,
+    scope = effective$scope, usable = effective$usable,
+    verified = effective$verified,
     method = raw[["method", exact = TRUE]],
     message = raw[["message", exact = TRUE]],
     J = raw[["J", exact = TRUE]],
@@ -1443,6 +1718,7 @@ DPprior_diagnostics <- function(
     },
     K_mode = K_mode,
     K_median = K_median,
+    evidence = evidence,
     wsb_median = if (is.null(weights)) NA_real_ else quantile_w1(0.5, a, b),
     wsb_tail_50 = if (is.null(weights)) NA_real_ else {
       .diagnostic_wsb_tail(0.5, a, b)
@@ -1459,11 +1735,34 @@ DPprior_diagnostics <- function(
 }
 
 
-#' Print Method for DPprior_diagnostics Objects
+#' Print the prior checks for a fit
 #'
-#' @param x A \code{DPprior_diagnostics} object.
-#' @param ... Additional arguments (ignored).
-#' @return Invisibly returns \code{x}.
+#' Read the scope and numerical checks alongside the prior summaries
+#' for the concentration parameter, occupied cluster count, size-biased
+#' weight, and probability of two draws sharing a component.
+#'
+#' @param x An object returned by [DPprior_diagnostics()].
+#' @param ... Unused.
+#'
+#' @details
+#' The two weight probabilities refer to the component containing a
+#' randomly drawn unit. The largest population weight is unavailable
+#' here. If a rule was requested, the printout counts recorded decisions.
+#' Read `x$diagnostics$policy_results[[1]]$outcome` to see the decision.
+#'
+#' When a calculation was replaced, the display names the method used
+#' and its independent check. Use [summary.DPprior_diagnostics()] to
+#' obtain the tabulated values at their stored precision.
+#'
+#' @return `x`, invisibly.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' d <- DPprior_diagnostics(fit)
+#' print(d)
+#' summary(d)[c("scope", "E_K_J", "SD_K_J")]
+#' as.data.frame(d)[c("P_W_SB_gt_50", "W_max_available")]
+#'
 #' @export
 print.DPprior_diagnostics <- function(x, ...) {
   original <- x
@@ -1476,10 +1775,19 @@ print.DPprior_diagnostics <- function(x, ...) {
     cat(strrep("=", 60), "\n")
     cat(sprintf("Schema: %s\n", view[["schema", exact = TRUE]]))
     cat(sprintf("Status: %s\n", toupper(view[["status", exact = TRUE]])))
-    cat(sprintf("Usable: %s; verified: %s\n",
+    cat(sprintf("Scope: %s, complete: %s\n", view$scope, if (view$complete) "yes" else "no"))
+    cat(sprintf("Usable: %s, verified: %s\n",
                 if (isTRUE(view[["usable", exact = TRUE]])) "yes" else "no",
                 if (isTRUE(view[["verified", exact = TRUE]])) "yes" else "no"))
     cat(sprintf("Method used: %s\n", view[["method", exact = TRUE]]))
+    for (name in names(view$evidence)) {
+      component <- view$evidence[[name]]
+      if (isTRUE(component$is_fallback)) {
+        cat(sprintf("  %s used %s, checked by %s (initial check %s)\n",
+                    name, component$selected_engine, component$verification_engine,
+                    component$original_reason))
+      }
+    }
     cat(sprintf("Message: %s\n\n", view[["message", exact = TRUE]]))
     cat(sprintf(
       "Prior: alpha ~ Gamma(shape=%.6g, rate=%.6g); J=%d\n\n",
@@ -1507,7 +1815,7 @@ print.DPprior_diagnostics <- function(x, ...) {
       cat("  Unavailable: canonical K_J component was not produced.\n\n")
     } else {
       cat(sprintf(
-        "  Status %s; E[K_J] %.4g; SD %.4g; median %d; mode %d; M=%d\n\n",
+        "  Status %s; E[K_J] %.4g; SD %.4g; median %d; mode %d; requested M=%d\n\n",
         K[["status", exact = TRUE]], K[["mean", exact = TRUE]],
         view[["K_sd", exact = TRUE]], view[["K_median", exact = TRUE]],
         view[["K_mode", exact = TRUE]], K[["M", exact = TRUE]]
@@ -1563,11 +1871,48 @@ print.DPprior_diagnostics <- function(x, ...) {
   stop("unreachable canonical diagnostics print state", call. = FALSE)
 }
 
-#' Summary Method for DPprior_diagnostics Objects
+#' Extract numerical summaries of a prior
 #'
-#' @param object A \code{DPprior_diagnostics} object.
-#' @param ... Additional arguments (ignored).
-#' @return One-row data frame of labelled numerical metrics.
+#' Examine the cluster count and population weights under the same
+#' Gamma prior. The summary gives the quantities at their stored
+#' precision, including the probabilities reported by
+#' [print.DPprior_diagnostics()].
+#'
+#' @param object An object returned by [DPprior_diagnostics()].
+#' @param ... Unused.
+#'
+#' @return A one-row data frame.
+#'
+#'   * Check `scope`, `complete`, `verified`, and `usable` before drawing
+#'     conclusions. `status`, `message`, and `method` describe the checks.
+#'     `schema` and `migrated` identify the format and any conversion.
+#'   * `a` and `b` are the Gamma shape and rate. `E_alpha` and `CV_alpha`
+#'     are the mean and coefficient of variation of the concentration
+#'     parameter.
+#'   * `E_K_J`, `SD_K_J`, and `Mode_K_J` describe the number of occupied
+#'     clusters among `J` units. The mode is `NA` if the count
+#'     distribution is missing or unverified.
+#'   * `E_W_SB` is the mean population weight of the component containing
+#'     a random unit. `P_W_SB_gt_50` and `P_W_SB_gt_90` give the
+#'     probabilities that this weight exceeds 0.5 and 0.9. `E_rho` is
+#'     the prior probability that two draws share a component.
+#'   * `alpha_available`, `K_available`, `weights_available`, and
+#'     `coclustering_available` indicate which summaries are present.
+#'     `W_max_available` is always false. The largest-weight probabilities
+#'     `P_W_max_gt_50` and `P_W_max_gt_90` are `NA`. See `W_max_guidance`
+#'     for how to obtain bounds.
+#'   * `n_policy_warnings` counts warnings. Zero is possible even when
+#'     a requested comparison was indeterminate.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' d <- DPprior_diagnostics(fit)
+#' s <- summary(d)
+#' s[c("scope", "complete", "verified", "usable")]
+#' s[c("E_W_SB", "E_rho")]
+#'
+#' @seealso [as.data.frame.DPprior_diagnostics()], [wmax_tail_bounds()].
+#'
 #' @export
 summary.DPprior_diagnostics <- function(object, ...) {
   gate <- .dpprior_s3_diagnostics_gate(object)
@@ -1582,6 +1927,7 @@ summary.DPprior_diagnostics <- function(object, ...) {
     return(data.frame(
       schema = view[["schema", exact = TRUE]],
       migrated = view[["migrated", exact = TRUE]],
+      complete = view$complete, scope = view$scope,
       status = view[["status", exact = TRUE]],
       usable = view[["usable", exact = TRUE]],
       verified = view[["verified", exact = TRUE]],
@@ -1626,14 +1972,28 @@ summary.DPprior_diagnostics <- function(object, ...) {
   stop("unreachable canonical diagnostics summary state", call. = FALSE)
 }
 
-#' Data-Frame Method for DPprior_diagnostics Objects
+#' Put prior diagnostics in one row
 #'
-#' @param x A canonical \code{DPprior_diagnostics} object.
-#' @param row.names Optional row names; only \code{NULL} is supported.
-#' @param optional Ignored compatibility argument from
-#'   \code{as.data.frame()}.
-#' @param ... Additional arguments passed to the canonical summary method.
-#' @return The one-row canonical diagnostics summary data frame.
+#' Use the same columns as [summary.DPprior_diagnostics()] to compare
+#' prior checks across fits. Keep the scope of each result in the table.
+#'
+#' @param x An object returned by [DPprior_diagnostics()].
+#' @param row.names Must be `NULL`. To label a row, assign a name
+#'   after conversion.
+#' @param optional A single logical value. It has no effect on column names.
+#' @param ... Passed to the summary method, which ignores them.
+#'
+#' @return The one-row data frame returned by `summary(x)`, including
+#'   the status of the checks and the prior summaries. The example in
+#'   [print.DPprior_diagnostics()] shows all three methods for one fit.
+#'
+#' @examples
+#' fit <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+#' d <- DPprior_diagnostics(fit)
+#' tab <- as.data.frame(d)
+#' row.names(tab) <- "50 sites"
+#' tab[c("scope", "J", "E_K_J", "P_W_SB_gt_50")]
+#'
 #' @export
 as.data.frame.DPprior_diagnostics <- function(
     x, row.names = NULL, optional = FALSE, ...) {
@@ -1650,12 +2010,18 @@ as.data.frame.DPprior_diagnostics <- function(
   summary.DPprior_diagnostics(x, ...)
 }
 
-#' Compare Diagnostics Across Multiple Fits
+#' Compare prior diagnostics across fitted models
 #'
-#' @param ... Named DPprior fit objects.
-#' @param M Reserved historical argument. It must remain at the canonical
-#'   default because each fit's retained selected order is authoritative.
-#' @return Data frame of estimand-labelled diagnostics.
+#' Recompute [DPprior_diagnostics()] for each fit using weight
+#' thresholds 0.5 and 0.9.
+#'
+#' @param ... One or more fits. If any name is missing, the function
+#'   labels all rows `Fit_1`, `Fit_2` and so on.
+#' @param M Retained for older calls. Leave it at 80. Each fit supplies
+#'   its own quadrature order.
+#'
+#' @return A data frame with the fit name followed by the columns from
+#'   [summary.DPprior_diagnostics()], one row per fit.
 #' @keywords internal
 compare_diagnostics <- function(..., M = .QUAD_NODES_DEFAULT) {
   M <- .dpprior_validate_count(
@@ -1695,10 +2061,15 @@ compare_diagnostics <- function(..., M = .QUAD_NODES_DEFAULT) {
   do.call(rbind, results)
 }
 
-#' Verify Diagnostics Module
+#' Check the prior diagnostics in selected examples
 #'
-#' @param verbose Logical; print progress when TRUE.
-#' @return Invisibly returns TRUE.
+#' Compare the mean size-biased weight with the mean probability of
+#' sharing a component for five Gamma priors. Also check the interpretation
+#' of the weight tails and the diagnostics computed for an A1 fit.
+#'
+#' @param verbose If `TRUE`, print a confirmation after the checks pass.
+#'
+#' @return `TRUE` invisibly. A failed check raises an error.
 #' @keywords internal
 verify_diagnostics <- function(verbose = TRUE) {
   verbose <- .dpprior_validate_control(verbose, "verbose", type = "logical")

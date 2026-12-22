@@ -16,38 +16,57 @@
 # Global Constants
 # =============================================================================
 
-#' Euler-Mascheroni Constant
-#' @description The Euler-Mascheroni constant (gamma), approximately 0.5772.
-#'   Used in harmonic sum approximations and asymptotic expansions.
+#' Euler's constant in the harmonic sum
+#'
+#' @description
+#' Adding this constant (about 0.577216) to the digamma function at
+#' `J` gives the sum of the first `J - 1` reciprocal integers.
+#'
 #' @keywords internal
 .EULER_GAMMA <- 0.5772156649015329
 
-#' Maximum Supported Sample Size
-#' @description Default maximum value of J (sample size) supported by the package.
-#'   Pre-computed Stirling number tables are limited to this size.
+#' Upper limit for the size of a Stirling table
+#'
+#' @description
+#' The count calculations that call `assert_valid_J()` accept at most
+#' 500 units. The closed-form A1 calculation has a separate size check.
+#'
 #' @keywords internal
 .MAX_J_DEFAULT <- 500L
 
-#' Default Number of Quadrature Nodes
-#' @description Default number of Gauss-Laguerre quadrature nodes for
-#'   numerical integration against Gamma distributions.
+#' Default order of Gamma integration
+#'
+#' @description
+#' A Gauss-Laguerre rule uses 80 nodes by default. A separate
+#' calculation can use a higher order to check the result.
+#'
 #' @keywords internal
 .QUAD_NODES_DEFAULT <- 80L
 
-#' Newton Method Convergence Tolerance
-#' @description Convergence tolerance for Newton's method in moment matching.
+#' Absolute tolerance for matching the cluster count moments
+#'
+#' @description
+#' The Newton fit uses `1e-8` by default for the absolute part
+#' of the tolerance for each moment. See [DPprior_a2_newton()].
+#'
 #' @keywords internal
 .TOL_NEWTON <- 1e-8
 
-#' Probability-Mass Normalization Tolerance
-#' @description Absolute tolerance used by the shared PMF validator when
-#'   checking that probability mass sums to one.
+#' Tolerance for the sum of a probability vector
+#'
+#' @description
+#' The default absolute tolerance for checking the difference between
+#' the probability sum and one is `1e-10`.
+#'
 #' @keywords internal
 .TOL_PMF_SUM <- 1e-10
 
-#' Feasibility Projection Buffer
-#' @description Small buffer for projecting to the feasible region of the
-#'   negative binomial approximation.
+#' Distance from the A1 variance limit
+#'
+#' @description
+#' The default value of `epsilon` in [DPprior_a1()] is `1e-6`.
+#' It sets the margin for an adjustment above the lower variance limit.
+#'
 #' @keywords internal
 .TOL_PROJECTION_BUFFER <- 1e-6
 
@@ -64,40 +83,32 @@
 # Numerically Stable Operations
 # =============================================================================
 
-#' Numerically Stable Log-Sum-Exp (Binary)
+#' Add pairs of numbers on the log scale
 #'
-#' Computes \code{log(exp(a) + exp(b))} in a numerically stable way,
-#' avoiding overflow and underflow.
+#' For each pair of natural logarithms `a` and `b`, compute
+#' `log(exp(a) + exp(b))`. The result stays on the log scale.
 #'
-#' @param a Numeric vector of log-scale values.
-#' @param b Numeric vector of log-scale values (recycled to match length of \code{a}).
-#'
-#' @return Numeric vector of \code{log(exp(a) + exp(b))}.
+#' @param a,b Numeric vectors of log values. R recycles the shorter
+#'   vector. Use equal lengths or a single value for one argument
+#'   to make the pairing explicit.
 #'
 #' @details
-#' Uses the identity:
-#' \deqn{\log(\exp(a) + \exp(b)) = \max(a,b) + \log(1 + \exp(-|a-b|))}
+#' For finite inputs the function uses the identity
+#' \deqn{\log(e^a + e^b) = \max(a,b) + \log(1 + e^{-|a-b|}).}{log(exp(a) + exp(b)) = max(a,b) + log(1 + exp(-|a-b|)).}
+#' The exponential on the right is at most one, even if both inputs
+#' are large.
 #'
-#' This formulation ensures numerical stability even for extreme values
-#' (e.g., \code{a = 1000} or \code{a = -1000}).
-#'
-#' Special cases:
-#' \itemize{
-#'   \item If both inputs are \code{-Inf}, returns \code{-Inf}.
-#'   \item If either input is \code{Inf}, returns \code{Inf}.
-#' }
+#' @return A numeric vector with one value per pair. An empty input
+#'   gives an empty result. In a pair without missing values, `Inf`
+#'   gives `Inf` and two `-Inf` values give `-Inf`. Missing values
+#'   propagate within a pair.
 #'
 #' @examples
-#' # Standard case
-#' logsumexp(log(2), log(3))
-#'
-#' # Extreme values that would overflow with naive implementation
-#' logsumexp(1000, 1000)
-#'
-#' # Edge cases with Inf
+#' logsumexp(log(c(2, 4)), log(3))  # log(5) and log(7)
+#' logsumexp(1000, 1000)            # 1000 + log(2)
 #' logsumexp(-Inf, -Inf)
 #'
-#' @seealso \code{\link{logsumexp_vec}} for vector input
+#' @seealso [logsumexp_vec()] to add all the terms in a vector.
 #'
 #' @export
 logsumexp <- function(a, b) {
@@ -114,37 +125,28 @@ logsumexp <- function(a, b) {
 }
 
 
-#' Vectorized Log-Sum-Exp
+#' Sum a vector of terms on the log scale
 #'
-#' Computes \code{log(sum(exp(x)))} for a numeric vector in a numerically
-#' stable way.
+#' Given the natural logarithms of the terms, compute a single
+#' logarithm of their sum, `log(sum(exp(x)))`.
 #'
-#' @param x Numeric vector of log-scale values.
-#'
-#' @return Scalar value equal to \code{log(sum(exp(x)))}.
+#' @param x A nonempty numeric vector of log values.
 #'
 #' @details
-#' Subtracts the maximum before exponentiating to prevent overflow:
-#' \deqn{\log\sum_i \exp(x_i) = \max_i x_i + \log\sum_i \exp(x_i - \max_i x_i)}
+#' For a finite maximum \eqn{m = \max_i x_i}{m = max_i x_i}, subtracting it before
+#' exponentiation avoids overflow. The function evaluates
+#' \deqn{m + \log\left(\sum_i e^{x_i - m}\right).}{m + log(sum over i of exp(x_i-m)).}
 #'
-#' Special cases:
-#' \itemize{
-#'   \item If all entries are \code{-Inf}, returns \code{-Inf}.
-#'   \item If any entry is \code{Inf}, returns \code{Inf}.
-#'   \item Empty vector throws an error.
-#' }
+#' @return One number. If all entries are `-Inf` the result is `-Inf`.
+#'   An entry of `Inf` gives `Inf` unless there is a missing value.
+#'   Missing values propagate. An empty vector raises an error.
 #'
 #' @examples
-#' # Sum of equal values
-#' logsumexp_vec(c(0, 0, 0, 0))
-#'
-#' # Extreme values
-#' logsumexp_vec(c(1000, 1000, 1000))
-#'
-#' # All -Inf
+#' logsumexp_vec(log(c(2, 3, 5)))  # log(10)
+#' logsumexp_vec(rep(1000, 3))     # 1000 + log(3)
 #' logsumexp_vec(c(-Inf, -Inf))
 #'
-#' @seealso \code{\link{logsumexp}} for binary operation
+#' @seealso [logsumexp()] for pairwise sums.
 #'
 #' @export
 logsumexp_vec <- function(x) {
@@ -168,40 +170,25 @@ logsumexp_vec <- function(x) {
 }
 
 
-#' Numerically Stable Softmax
+#' Convert log weights to probabilities
 #'
-#' Computes the softmax transformation of a numeric vector, returning
-#' a probability vector that sums to 1.
+#' Subtract the largest log weight before exponentiation to avoid
+#' overflow. Adding a constant to every finite log weight leaves the
+#' probabilities unchanged.
 #'
-#' @param x Numeric vector of log-odds or arbitrary real values.
+#' @param x Nonempty numeric vector of log weights.
 #'
-#' @return Numeric vector of probabilities summing to 1.
-#'
-#' @details
-#' The softmax function is defined as:
-#' \deqn{p_i = \frac{\exp(x_i)}{\sum_j \exp(x_j)}}
-#'
-#' This implementation subtracts the maximum value before exponentiating
-#' to ensure numerical stability for extreme inputs.
-#'
-#' Special cases:
-#' \itemize{
-#'   \item If \code{x} contains \code{Inf} values, the probability mass is
-#'         split uniformly across all \code{Inf} entries.
-#'   \item Empty vector throws an error.
-#' }
+#' @return A probability vector proportional to \eqn{\exp(x_i)}{exp(x_i)}.
+#'   If any entries are `Inf`, they share all the mass equally.
+#'   Otherwise a nonfinite maximum, including a vector of only
+#'   `-Inf` values, raises an error.
 #'
 #' @examples
 #' \dontrun{
-#' softmax(c(1, 2, 3))
-#' sum(softmax(c(1, 2, 3)))
-#'
-#' # Works with extreme values
-#' softmax(c(1000, 1001, 1002))
-#'
-#' # Inf handling
-#' softmax(c(1, Inf, Inf))
-#'
+#' DPprior:::softmax(c(1, 2, 3))
+#' sum(DPprior:::softmax(c(1, 2, 3)))
+#' DPprior:::softmax(c(1000, 1001, 1002))
+#' DPprior:::softmax(c(1, Inf, Inf))
 #' }
 #' @keywords internal
 softmax <- function(x) {
@@ -283,7 +270,8 @@ softmax <- function(x) {
 
 
 .dpprior_is_plain_numeric <- function(x) {
-  is.numeric(x) && is.null(dim(x)) && !is.object(x)
+  is.numeric(x) && is.null(dim(x)) && !is.object(x) &&
+    is.null(attr(x, "units", exact = TRUE))
 }
 
 
@@ -292,6 +280,15 @@ softmax <- function(x) {
     .dpprior_abort_invalid(
       sprintf("%s must be numeric", name),
       c(subclass, "dpprior_type_error"), name, x, "numeric", "type"
+    )
+  }
+  # A numeric value with units can lose them silently in arithmetic.
+  # Preserve names and package verification metadata on ordinary vectors.
+  if (!is.null(attr(x, "units", exact = TRUE))) {
+    .dpprior_abort_invalid(
+      sprintf("%s cannot carry units.", name),
+      c(subclass, "dpprior_type_error"), name, x,
+      "numeric input without units", "scalar_attributes"
     )
   }
   if (!is.null(dim(x)) || is.object(x)) {
@@ -508,12 +505,13 @@ softmax <- function(x) {
 # as.numeric(), changing the interpretation of a probability input.
 .dpprior_validate_plain_vector <- function(x, name,
                                            subclass = "dpprior_invalid_input") {
-  if (!is.null(dim(x)) || is.object(x)) {
+  if (!is.null(dim(x)) || is.object(x) ||
+      !is.null(attr(x, "units", exact = TRUE))) {
     .dpprior_abort_invalid(
-      sprintf("%s must be an ordinary vector without dimensions or a custom class.",
+      sprintf("%s must be an ordinary vector without dimensions, units or a custom class.",
               name),
       c(subclass, "dpprior_type_error"),
-      name, x, "ordinary vector without dimensions or a custom class",
+      name, x, "ordinary vector without dimensions, units or a custom class",
       "vector_required"
     )
   }
@@ -579,22 +577,19 @@ softmax <- function(x) {
   x
 }
 
-#' Assert Positive Values
+#' Check for strictly positive values
 #'
-#' Validates that all elements of a numeric vector are strictly positive
-#' and finite. Throws an informative error if validation fails.
+#' @param x Nonempty numeric vector of finite values greater than zero.
+#' @param name Argument name to use in an error message.
 #'
-#' @param x Numeric vector to validate.
-#' @param name Character string naming the parameter (for error messages).
-#'
-#' @return Invisible \code{TRUE} if validation passes.
+#' @return `TRUE` invisibly when the input meets these conditions.
+#'   Otherwise the function stops with an error.
 #'
 #' @examples
 #' \dontrun{
-#' assert_positive(c(1, 2, 3), "alpha")
-#' assert_positive(c(1, -1), "alpha")
+#' DPprior:::assert_positive(c(1, 2, 3), "alpha")
+#' DPprior:::assert_positive(c(1, -1), "alpha")  # Expect an error
 #' }
-#'
 #' @keywords internal
 assert_positive <- function(x, name = "x") {
   if (!.dpprior_is_plain_numeric(x) || length(x) == 0L ||
@@ -608,21 +603,19 @@ assert_positive <- function(x, name = "x") {
 }
 
 
-#' Assert Valid Sample Size J
+#' Check the number of units for a count calculation
 #'
-#' Validates that J is a positive integer within the supported range.
+#' @param J One integer from 1 to 500.
 #'
-#' @param J Sample size to validate.
-#'
-#' @return Invisible \code{TRUE} if validation passes.
+#' @return `TRUE` invisibly when the input meets these conditions.
+#'   Otherwise the function stops with an error.
 #'
 #' @examples
 #' \dontrun{
-#' assert_valid_J(50)
-#' assert_valid_J(0)
-#' assert_valid_J(1000)
+#' DPprior:::assert_valid_J(50)
+#' DPprior:::assert_valid_J(0)  # Expect an error
+#' DPprior:::assert_valid_J(1000)  # Expect an error
 #' }
-#'
 #' @keywords internal
 assert_valid_J <- function(J) {
   if (!.dpprior_is_plain_numeric(J) || length(J) != 1L || !is.finite(J) ||
@@ -693,22 +686,19 @@ assert_valid_J <- function(J) {
 }
 
 
-#' Assert Valid Probability
+#' Check probability values
 #'
-#' Validates that all elements of a numeric vector are valid probabilities
-#' in the range \[0, 1\] and finite.
+#' @param p Nonempty numeric vector of finite values in `[0, 1]`.
+#' @param name Argument name to use in an error message.
 #'
-#' @param p Numeric vector of probability values to validate.
-#' @param name Character string naming the parameter (for error messages).
-#'
-#' @return Invisible \code{TRUE} if validation passes.
+#' @return `TRUE` invisibly when the input meets these conditions.
+#'   Otherwise the function stops with an error.
 #'
 #' @examples
 #' \dontrun{
-#' assert_probability(0.5, "p")
-#' assert_probability(1.5, "p")
+#' DPprior:::assert_probability(0.5, "p")
+#' DPprior:::assert_probability(1.5, "p")  # Expect an error
 #' }
-#'
 #' @keywords internal
 assert_probability <- function(p, name = "p") {
   if (!.dpprior_is_plain_numeric(p) || length(p) == 0L ||
@@ -722,15 +712,13 @@ assert_probability <- function(p, name = "p") {
 }
 
 
-#' Assert Non-negative Values
+#' Check for nonnegative values
 #'
-#' Validates that all elements of a numeric vector are non-negative and finite.
+#' @param x Nonempty numeric vector of finite values at least zero.
+#' @param name Argument name to use in an error message.
 #'
-#' @param x Numeric vector to validate.
-#' @param name Character string naming the parameter (for error messages).
-#'
-#' @return Invisible \code{TRUE} if validation passes.
-#'
+#' @return `TRUE` invisibly when the input meets these conditions.
+#'   Otherwise the function stops with an error.
 #' @keywords internal
 assert_nonnegative <- function(x, name = "x") {
   if (!.dpprior_is_plain_numeric(x) || length(x) == 0L ||
@@ -744,15 +732,13 @@ assert_nonnegative <- function(x, name = "x") {
 }
 
 
-#' Assert Valid Cluster Count k
+#' Check a single occupied cluster count
 #'
-#' Validates that k is a valid cluster count for given sample size J.
+#' @param k One integer from 1 to `J`.
+#' @param J Number of units, already checked by the caller.
 #'
-#' @param k Cluster count to validate.
-#' @param J Sample size (k must be in 1:J).
-#'
-#' @return Invisible \code{TRUE} if validation passes.
-#'
+#' @return `TRUE` invisibly when the input meets these conditions.
+#'   Otherwise the function stops with an error.
 #' @keywords internal
 assert_valid_k <- function(k, J) {
   if (!.dpprior_is_plain_numeric(k) || length(k) != 1L || !is.finite(k) ||

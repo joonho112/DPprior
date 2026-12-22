@@ -527,3 +527,50 @@ test_that("quadrature supported order and verifier inputs fail explicitly", {
     "verification is unavailable", class = "dpprior_quadrature_verification_error"
   )
 })
+
+test_that("verification plans record both unused and unavailable orders", {
+  for (m in c(80L, 160L, 256L, 257L)) {
+    empty <- .dp_verify_orders(m)
+    expect_identical(empty$selected, m)
+    expect_identical(empty$required, 2L * m)
+    expect_identical(empty$available, m <= 256L)
+    expect_false(empty$requested)
+    expect_identical(empty$used, NA_integer_)
+    expect_identical(empty$ceiling, 512L)
+    planned <- .dp_verify_orders(m, 2L * m)
+    expect_identical(planned$used, if (m <= 256L) 2L * m else NA_integer_)
+    expect_true(is.na(.dp_verify_orders(m, m)$used))
+  }
+  expect_identical(.dp_verify_orders(257L, 512L)$reason, "verification_unavailable")
+  expect_identical(.dp_verify_orders(1L, 41L)$used, 41L)
+  expect_false(.dp_verify_numeric(numeric(), numeric(), numeric()))
+  expect_false(.dp_verify_numeric(1, 0, 1e-17, 1, 0))
+  expect_false(.dp_verify_numeric(c(1,2), 1, 0))
+  expect_true(.dp_verify_numeric(1, 0, 0, 1, 0))
+})
+
+test_that("large shapes retain normalized weights without lgamma cancellation", {
+  for (a in c(3269017, 1e8)) {
+    q <- build_gamma_quadrature(a, 2057333, 80L)
+    expect_lt(abs(sum(q$weights_normalized) - 1), 1e-14)
+    expect_equal(sum(q$alpha_nodes * q$weights_normalized), a / 2057333, tolerance = 1e-13)
+  }
+})
+
+test_that("scalar metadata cannot enter the Laguerre cache", {
+  .clear_quadrature_cache()
+  on.exit(.clear_quadrature_cache(), add = TRUE)
+  for (decorate in list(function(x) structure(x, units = "percent"),
+                        function(x) structure(x, class = "custom"),
+                        function(x) matrix(x, 1L))) {
+    expect_error(gauss_laguerre_nodes(decorate(20L)), class = "dpprior_type_error")
+    expect_error(gauss_laguerre_nodes(20L, decorate(1)), class = "dpprior_type_error")
+  }
+  expect_error(gauss_laguerre_nodes(2^32), class = "dpprior_bounds_error")
+  expect_equal(.quadrature_cache_info()$entries, 0L)
+  first <- gauss_laguerre_nodes(c(m = 20L), c(a = 1))
+  second <- gauss_laguerre_nodes(20L, 1)
+  expect_identical(first$nodes, second$nodes)
+  expect_true(attr(second, "quadrature_metadata")$cache_hit)
+  expect_identical(attr(second, "quadrature_metadata")$alpha_param, 1)
+})

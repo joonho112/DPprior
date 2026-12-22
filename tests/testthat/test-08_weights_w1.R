@@ -392,7 +392,7 @@ test_that("CDF matches numerical integration of conditional", {
 
 
 # =============================================================================
-# Phase 5 contract tests: W_SB semantics and W_max diagnostics
+# Size-biased weights and the largest weight
 # =============================================================================
 
 test_that("W_SB public metadata and print labels name the estimand exactly", {
@@ -835,4 +835,114 @@ test_that("W_max print methods expose status, method, and conditioning", {
   expect_match(bounds_text, "Certified bounds")
   expect_match(bounds_text, "Gamma")
   expect_match(bounds_text, "W_SB")
+})
+
+test_that("W_max printing withholds an unapproved point estimate and states why", {
+  mc <- prob_wmax_exceeds(.49, alpha = 1, method = "monte_carlo", n = 1000L, seed = 42L)
+  expect_false(mc$estimate_usable)
+  out <- paste(capture.output(print(mc)), collapse = "\n")
+  expect_match(out, "Verified: no", fixed = TRUE)
+  expect_match(out, "Estimate: unavailable", fixed = TRUE)
+  expect_match(out, paste0("Reason: ", mc$reason), fixed = TRUE)
+  expect_false(grepl("Reported interval:", out, fixed = TRUE))
+  expect_match(out, "Certified W_max bounds:", fixed = TRUE)
+  x <- prob_wmax_exceeds(.5, alpha = 1)
+  for (key in c("duplicate", "nonconverged")) {
+    bad <- x
+    if (key == "duplicate") bad <- structure(c(unclass(x), list(status = x$status)), class = class(x))
+    if (key == "nonconverged") bad$status <- "approximate"
+    printed <- paste(capture.output(print(bad)), collapse = "\n")
+    expect_match(printed, "Verified: no", fixed = TRUE)
+    expect_match(printed, "Estimate: unavailable", fixed = TRUE)
+  }
+})
+
+test_that("the 28 Gamma-mixed W_max references are covered and approvals are accurate", {
+  # Independently integrated E[number of atoms > t] for t >= 1/2.
+  # Rows are shape, rate and the four probabilities. The validation script
+  # recomputes them and also checks the two-atom correction below 1/2.
+  refs <- rbind(
+    c(1, 1,
+      0.72827472854131, 0.602836517565839,
+      0.450017900142311, 0.309240089250654),
+    c(1.6, 1.22,
+      0.635831658410547, 0.49206706917589,
+      0.326485352569435, 0.18873725313857),
+    c(1.40820976255131, 1.07698829479183,
+      0.642139398529667, 0.50257365717982,
+      0.341278285693604, 0.205316283737551),
+    c(2.31576012862322, 1.42035525170361,
+      0.545738412840996, 0.394851611810193,
+      0.231979423128825, 0.111374681915201),
+    c(0.037, 0.037,
+      0.913505754407603, 0.897461765147546,
+      0.878062050811234, 0.85882573980844),
+    c(0.467, 0.007,
+      0.141597260851181, 0.115804083676243,
+      0.0891320492370919, 0.0676143990589367),
+    c(0.445, 0.003,
+      0.107069752366572, 0.0882238798686425,
+      0.0686313625099369, 0.052696306587981)
+  )
+  thresholds <- c(.50, .60, .75, .90)
+  for (i in seq_len(nrow(refs))) for (j in seq_along(thresholds)) {
+    t <- thresholds[j]
+    a <- refs[i, 1]
+    b <- refs[i, 2]
+    ref <- refs[i, 2 + j]
+    sb <- exp(-a * log1p(-log1p(-t) / b))
+    y <- prob_wmax_exceeds(t, a = a, b = b)
+    expect_true(y$bounds_usable)
+    expect_lte(abs(y$size_biased_tail - sb), 1e-12)
+    expect_lte(abs(y$upper_bound - min(1, sb/t)), 1e-12)
+    expect_true(y$lower_bound <= ref + 1e-12 && ref <= y$upper_bound + 1e-12)
+    expect_identical(y$usable, y$estimate_usable)
+    if (i <= 4) expect_true(y$estimate_usable)
+    if (y$estimate_usable) {
+      expect_true(y$verified)
+      expect_identical(y$status, "converged")
+      expect_lte(abs(y$estimate - ref), min(1e-8, 1e-12 + 1e-10 * ref))
+    } else {
+      expect_true(is.na(y$estimate))
+      lines <- trimws(capture.output(print(y)))
+      expect_true("Estimate: unavailable" %in% lines)
+      expect_true(paste("Reason:", y$reason) %in% lines)
+      expect_false(any(startsWith(lines, "Reported interval:")))
+    }
+  }
+})
+
+test_that("the one-atom formula is never used below one half", {
+  # For alpha=1 at t=.49 subtract E[choose(N,2)] from E[N]=-log(t).
+  ref <- -log(.49) - .000405441739949462
+  y <- prob_wmax_exceeds(.49, alpha = 1)
+  expect_true(y$lower_bound < ref && ref < y$upper_bound)
+  expect_false(y$estimate_usable)
+  expect_true(is.na(y$estimate))
+  eps <- .Machine$double.eps/2
+  for (t in c(.5 - eps, .5, .5 + eps)) {
+    z <- prob_wmax_exceeds(t, alpha = 1)
+    expect_identical(z$estimate_usable, t >= .5)
+    if (t >= .5) expect_lte(abs(z$estimate + log(t)), 1e-12)
+  }
+  for (t in c(-.1, NA_real_, 1.1)) {
+    expect_error(prob_wmax_exceeds(t, alpha = 1),
+                 class = "dpprior_weight_threshold_error")
+  }
+})
+
+test_that("W_SB and rho share the mean but retain distinct variances at low rates", {
+  a <- .01
+  b <- 1e-18
+  expected <- .664573026485292
+  w <- compute_weight_diagnostics(a, b, M = 160L, M_verify = 320L)
+  r <- summary_rho(a, b, M = 160L, M_verify = 320L, strict = TRUE)
+  expect_true(w$verified && w$usable && r$verified && r$usable)
+  expect_identical(w$size_biased$estimand, "W_SB")
+  expect_identical(w$maximum$estimand, "W_max")
+  expect_false(w$maximum$requested || w$maximum$usable)
+  expect_lte(abs(w$size_biased$mean - expected), 1e-10)
+  expect_lte(abs(r$mean - expected), 1e-10)
+  expect_lte(abs(var_w1(a, b, M = 160L) - .218293248001408), 1e-10)
+  expect_lte(abs(r$var - .217341443796239), 1e-10)
 })

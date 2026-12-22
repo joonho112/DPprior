@@ -23,9 +23,13 @@
 
 # .ALPHA_SMALL is now defined in R/00_constants.R (loaded first alphabetically)
 
-#' Default Quadrature Nodes for Verification
-#' @description Higher M value recommended for Jacobian verification due to
-#'   slower convergence of score-weighted integrands.
+#' Starting order for the score and Jacobian checks
+#'
+#' @description
+#' The score check uses 200 nodes by default. [verify_jacobian()]
+#' starts at 200 and compares derivatives at 400 nodes when using
+#' its defaults. The logarithm in the shape score can slow convergence.
+#'
 #' @keywords internal
 .QUAD_NODES_VERIFICATION <- 200L
 
@@ -38,6 +42,9 @@
 .JACOBIAN_SCORE_MIN_NODES <- 80L
 .JACOBIAN_DERIV_ABS_TOL <- 5e-5
 .JACOBIAN_DERIV_REL_TOL <- 2e-3
+# The fixed-mean derivative is a difference of two products. Limit its
+# relative error separately, without an absolute floor that masks cancellation.
+.JACOBIAN_PROFILE_REL_TOL <- 0.10
 .JACOBIAN_RCOND_SINGULAR <- 1e-12
 .JACOBIAN_RCOND_ILL <- sqrt(.Machine$double.eps)
 
@@ -46,42 +53,48 @@
 # Score Functions for Gamma(a, b)
 # =============================================================================
 
-#' Score Function with Respect to Shape Parameter a
+#' Differentiate the Gamma log density with respect to shape
 #'
-#' Computes the score function \eqn{s_a(\alpha) = \partial/\partial a \log g_{a,b}(\alpha)}
-#' for the Gamma(a, b) distribution.
+#' Evaluate the derivative at each value of the concentration parameter
+#' `alpha`, holding the rate `b` fixed.
 #'
-#' @param alpha Numeric vector; points at which to evaluate.
-#' @param a Numeric scalar; shape parameter of the Gamma distribution (> 0).
-#' @param b Numeric scalar; rate parameter of the Gamma distribution (> 0).
-#'
-#' @return Numeric vector of the same length as \code{alpha}.
+#' @param alpha One or more positive, finite values of the concentration
+#'   parameter.
+#' @param a,b Positive, finite Gamma shape and rate, respectively.
 #'
 #' @details
-#' For the Gamma(shape = a, rate = b) distribution with density
-#' \deqn{g_{a,b}(\alpha) = \frac{b^a}{\Gamma(a)} \alpha^{a-1} e^{-b\alpha},}
-#' the score function with respect to \code{a} is:
-#' \deqn{s_a(\alpha) = \log b - \psi(a) + \log \alpha,}
-#' where \eqn{\psi} is the digamma function.
+#' For the Gamma density
+#' \deqn{g_{a,b}(\alpha) =
+#'   \frac{b^a}{\Gamma(a)}\alpha^{a-1}e^{-b\alpha},}{g_(a,b)(alpha) = b^a/Gamma(a) * alpha^(a-1) * exp(-b*alpha),}
+#' the shape score is
+#' \deqn{s_a(\alpha) = \frac{\partial}{\partial a}\log g_{a,b}(\alpha)
+#'   = \log b - \psi(a) + \log\alpha,}{s_a(alpha) = d log g_(a,b)(alpha)/da = log b - psi(a) + log(alpha),}
+#' where \eqn{\psi}{psi} is the digamma function. Multiply the score by
+#' `a` for the derivative with respect to `log(a)`.
 #'
-#' A fundamental property of score functions is that their expectation is zero:
-#' \deqn{E_{\alpha \sim g_{a,b}}[s_a(\alpha)] = 0.}
+#' The score has expectation zero under this Gamma distribution. Direct
+#' quadrature of the score can converge slowly because of the logarithm
+#' near zero, especially for small `a`. [moments_with_jacobian()] centers
+#' the conditional moments at their limits as `alpha` approaches zero
+#' and checks the derivatives at a higher order when possible.
 #'
-#' \strong{Numerical Note:} The \code{log(alpha)} term causes slow quadrature
-#' convergence for the raw score expectation, especially for small shape.
-#' Production derivatives use a zero-limit control variate and a separately
-#' recorded order-refinement check rather than treating a larger order as exact.
-#'
-#' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
-#'
-#' @seealso \code{\link{score_b}} for the score with respect to b
+#' @return A numeric vector of the same length as `alpha`. A nonfinite
+#'   score raises an error.
 #'
 #' @examples
-#' # Evaluate score at several points
-#' alpha_vals <- c(0.5, 1.0, 2.0, 5.0)
-#' score_a(alpha_vals, a = 2.0, b = 1.0)
+#' alpha <- c(0.5, 1, 2, 5)
+#' score_a(alpha, a = 2, b = 1)
+#' h <- 1e-5
+#' log_density <- function(a) dgamma(alpha, shape = a, rate = 1, log = TRUE)
+#' (log_density(2 + h) - log_density(2 - h)) / (2 * h)
+#'
+#' @seealso [score_b()] for the rate derivative.
+#'
+#' @references
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @export
 score_a <- function(alpha, a, b) {
@@ -107,38 +120,41 @@ score_a <- function(alpha, a, b) {
 }
 
 
-#' Score Function with Respect to Rate Parameter b
+#' Differentiate the Gamma log density with respect to rate
 #'
-#' Computes the score function \eqn{s_b(\alpha) = \partial/\partial b \log g_{a,b}(\alpha)}
-#' for the Gamma(a, b) distribution.
+#' Evaluate the derivative at each value of the concentration parameter
+#' `alpha`, holding the shape `a` fixed. The rate `b` is the reciprocal
+#' of the Gamma scale.
 #'
-#' @param alpha Numeric vector; points at which to evaluate.
-#' @param a Numeric scalar; shape parameter of the Gamma distribution (> 0).
-#' @param b Numeric scalar; rate parameter of the Gamma distribution (> 0).
-#'
-#' @return Numeric vector of the same length as \code{alpha}.
+#' @param alpha One or more positive, finite values of the concentration
+#'   parameter.
+#' @param a,b Positive, finite Gamma shape and rate, respectively.
 #'
 #' @details
-#' For the Gamma(shape = a, rate = b) distribution, the score function with
-#' respect to \code{b} is:
-#' \deqn{s_b(\alpha) = \frac{a}{b} - \alpha.}
+#' For a Gamma density \eqn{g_{a,b}}{g_(a,b)}, the rate score is
+#' \deqn{s_b(\alpha) = \frac{\partial}{\partial b}\log g_{a,b}(\alpha)
+#'   = \frac{a}{b} - \alpha.}{s_b(alpha) = d log g_(a,b)(alpha)/db = a/b - alpha.}
+#' Multiply the score by `b` for the derivative with respect to `log(b)`.
 #'
-#' A fundamental property of score functions is that their expectation is zero:
-#' \deqn{E_{\alpha \sim g_{a,b}}[s_b(\alpha)] = 0.}
+#' The score has expectation zero because the Gamma mean is \eqn{a/b}.
+#' The score is linear in \eqn{\alpha}{alpha}. A one-node Gamma quadrature
+#' rule therefore gives zero up to rounding.
 #'
-#' Unlike \code{score_a}, this function is linear in \eqn{\alpha}, so its
-#' expectation converges very quickly with quadrature.
-#'
-#' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
-#'
-#' @seealso \code{\link{score_a}} for the score with respect to a
+#' @return A numeric vector of the same length as `alpha`. A nonfinite
+#'   score raises an error.
 #'
 #' @examples
-#' # Evaluate score at several points
-#' alpha_vals <- c(0.5, 1.0, 2.0, 5.0)
-#' score_b(alpha_vals, a = 2.0, b = 1.0)
+#' alpha <- c(0.5, 1, 2, 5)
+#' score_b(alpha, a = 2, b = 1)
+#' integrate_gamma(function(x) score_b(x, 2, 1), a = 2, b = 1, M = 1)
+#'
+#' @seealso [score_a()] for the shape derivative, [moments_with_jacobian()].
+#'
+#' @references
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
 #' @export
 score_b <- function(alpha, a, b) {
@@ -168,18 +184,15 @@ score_b <- function(alpha, a, b) {
 # Enhanced Conditional Moments with Small-Alpha Handling
 # =============================================================================
 
-#' Conditional Mean of K Given Alpha (Enhanced)
+#' Conditional mean of the cluster count at fixed concentrations
 #'
-#' Compatibility wrapper for the stable conditional mean implementation.
+#' This older name calls [mean_K_given_alpha()]. The finite sum also
+#' applies at small positive concentrations, with no cutoff.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric vector; concentration parameter values.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive, finite concentrations.
 #'
-#' @return Numeric vector of conditional means.
-#'
-#' @details
-#' Delegates to \code{mean_K_given_alpha()}, whose finite-sum implementation is
-#' stable without a discontinuous small-alpha substitution.
+#' @return One conditional mean \eqn{E[K_J \mid \alpha]}{E[K_J | alpha]} per concentration.
 #'
 #' @keywords internal
 mean_K_given_alpha_safe <- function(J, alpha) {
@@ -187,18 +200,16 @@ mean_K_given_alpha_safe <- function(J, alpha) {
 }
 
 
-#' Conditional Variance of K Given Alpha (Enhanced)
+#' Conditional variance of the cluster count at fixed concentrations
 #'
-#' Compatibility wrapper for the stable conditional variance implementation.
+#' This older name calls [var_K_given_alpha()]. It sums nonnegative
+#' terms, with no clipping or separate rule for small concentrations.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric vector; concentration parameter values.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param alpha One or more positive, finite concentrations.
 #'
-#' @return Numeric vector of conditional variances.
-#'
-#' @details
-#' Delegates to \code{var_K_given_alpha()}, whose positive-term implementation
-#' is stable without clipping or a discontinuous small-alpha substitution.
+#' @return One conditional variance \eqn{\mathrm{Var}(K_J \mid \alpha)}{Var(K_J | alpha)}
+#'   per concentration.
 #'
 #' @keywords internal
 var_K_given_alpha_safe <- function(J, alpha) {
@@ -293,6 +304,11 @@ var_K_given_alpha_safe <- function(J, alpha) {
 }
 
 
+.jacobian_condition_grade <- function(rcond) {
+  if (rcond <= .JACOBIAN_RCOND_SINGULAR) "singular" else
+    if (rcond <= .JACOBIAN_RCOND_ILL) "ill_conditioned" else "well_conditioned"
+}
+
 # Return a scale-aware singularity diagnostic based on singular values.  A
 # determinant alone is not suitable because it changes with parameter units.
 .jacobian_matrix_condition <- function(jacobian, parameterization) {
@@ -348,14 +364,7 @@ var_K_given_alpha_safe <- function(J, alpha) {
   } else {
     as.integer(sum(singular_values > rank_tolerance))
   }
-  status <- if (numerical_rank < 2L ||
-                reciprocal_condition <= .JACOBIAN_RCOND_SINGULAR) {
-    "singular"
-  } else if (reciprocal_condition <= .JACOBIAN_RCOND_ILL) {
-    "ill_conditioned"
-  } else {
-    "well_conditioned"
-  }
+  status <- if (numerical_rank < 2L) "singular" else .jacobian_condition_grade(reciprocal_condition)
 
   list(
     parameterization = parameterization,
@@ -370,6 +379,39 @@ var_K_given_alpha_safe <- function(J, alpha) {
       ill_conditioned = .JACOBIAN_RCOND_ILL
     )
   )
+}
+
+# Weyl's bound on singular-value perturbations, conditional on the
+# componentwise reference errors. The Frobenius norm bounds the spectral
+# norm. An interval crossing either classification threshold cannot certify
+# a condition grade, even when all four derivatives agree individually.
+.jacobian_rcond_interval <- function(reference, error) {
+  sv <- .jacobian_matrix_condition(reference, "log-shape-log-rate")$singular_values
+  radius <- norm(error, "F") + 16 * .Machine$double.eps * sv[1L]
+  if (!is.finite(radius) || sv[1L] <= radius) {
+    return(list(lower = 0, upper = 1, radius = radius, status = "unresolved"))
+  }
+  lo <- max(0, sv[2L] - radius) / (sv[1L] + radius)
+  hi <- min(1, (sv[2L] + radius) / (sv[1L] - radius))
+  grade <- .jacobian_condition_grade(lo)
+  if (grade != .jacobian_condition_grade(hi)) grade <- "unresolved"
+  list(lower = lo, upper = hi, radius = radius, status = grade)
+}
+
+# Keep the SVD of a rejected numerical matrix available for inspection,
+# but do not present its grade as a property of the true moment map.
+.jacobian_public_condition <- function(condition, J, passed) {
+  condition$verified <- isTRUE(passed)
+  structural <- J <= 2L && condition$status == "singular" && condition$solver$rank == J - 1L
+  if (!structural && !condition$verified && condition$status != "unverified") {
+    condition$computed_status <- condition$status
+    condition$status <- "unverified"
+    for (key in c("solver", "raw")) {
+      condition[[key]]$computed_status <- condition[[key]]$status
+      condition[[key]]$status <- "unverified"
+    }
+  }
+  condition
 }
 
 
@@ -402,18 +444,8 @@ var_K_given_alpha_safe <- function(J, alpha) {
   } else {
     .jacobian_components_at_order(J, a, b, score_order)
   }
-  verification_target <- if (score_order < .QUADRATURE_MAX_NODES) {
-    max(2L * score_order, score_order + 40L)
-  } else {
-    NA_integer_
-  }
-  verification_order <- if (is.na(verification_target)) {
-    NA_integer_
-  } else {
-    min(verification_target, .QUADRATURE_MAX_NODES)
-  }
-  full_refinement <- !is.na(verification_target) &&
-    verification_target <= .QUADRATURE_MAX_NODES
+  orders <- .dp_verify_orders(score_order, .quadrature_verification_required_order(score_order))
+  verification_order <- orders$used
 
   if (is.na(verification_order)) {
     return(list(
@@ -426,11 +458,18 @@ var_K_given_alpha_safe <- function(J, alpha) {
         method = "zero-limit score control variate",
         M_moments = as.integer(M),
         M_score = score_order,
+        M_verification_required = orders$required,
         M_verification = NA_integer_,
+        orders = orders,
         verification_available = FALSE,
         full_refinement = FALSE,
-        reason = "quadrature_ceiling",
+        reason = orders$reason,
+        selected = selected$jacobian,
+        verification = NULL,
         max_abs_difference = NA_real_,
+        max_log_abs_difference = NA_real_,
+        max_log_budget_ratio = NA_real_,
+        max_raw_budget_ratio = NA_real_,
         max_budget_ratio = NA_real_,
         abs_tolerance = .JACOBIAN_DERIV_ABS_TOL,
         rel_tolerance = .JACOBIAN_DERIV_REL_TOL
@@ -446,16 +485,17 @@ var_K_given_alpha_safe <- function(J, alpha) {
   )
   scale <- pmax(abs(verification$jacobian), abs(selected$jacobian))
   budget <- .JACOBIAN_DERIV_ABS_TOL + .JACOBIAN_DERIV_REL_TOL * scale
-  budget_ratio <- absolute_difference / budget
+  # Apply the same numerical tolerances to the derivatives used by the
+  # log-parameter solver. Keep the raw check as well for small a or b.
+  parameters <- rep(c(a, b), each = 2L)
+  raw_ratio <- absolute_difference / budget
+  x <- selected$jacobian * parameters
+  y <- verification$jacobian * parameters
+  log_difference <- abs(y - x)
+  log_ratio <- log_difference / (.JACOBIAN_DERIV_ABS_TOL +
+                                 .JACOBIAN_DERIV_REL_TOL * pmax(abs(x), abs(y)))
+  budget_ratio <- pmax(raw_ratio, log_ratio)
   within_budget <- all(is.finite(budget_ratio)) && all(budget_ratio <= 1)
-  passed <- full_refinement && within_budget
-  reason <- if (!full_refinement) {
-    "ceiling_limited_refinement"
-  } else if (!within_budget) {
-    "order_disagreement"
-  } else {
-    NA_character_
-  }
 
   list(
     moments = moments,
@@ -463,15 +503,20 @@ var_K_given_alpha_safe <- function(J, alpha) {
     score_expectation = verification$score_expectation,
     diagnostics = list(
       schema_version = 1L,
-      status = if (passed) "converged" else "approximate",
+      status = if (within_budget) "converged" else "approximate",
       method = "zero-limit score control variate with order refinement",
       M_moments = as.integer(M),
       M_score = score_order,
+      M_verification_required = orders$required,
       M_verification = verification_order,
+      orders = orders,
       verification_available = TRUE,
-      full_refinement = full_refinement,
-      reason = reason,
+      full_refinement = TRUE,
+      reason = if (within_budget) NA_character_ else "order_disagreement",
       max_abs_difference = max(absolute_difference),
+      max_log_abs_difference = max(log_difference),
+      max_log_budget_ratio = max(log_ratio),
+      max_raw_budget_ratio = max(raw_ratio),
       max_budget_ratio = max(budget_ratio),
       abs_tolerance = .JACOBIAN_DERIV_ABS_TOL,
       rel_tolerance = .JACOBIAN_DERIV_REL_TOL,
@@ -481,90 +526,9 @@ var_K_given_alpha_safe <- function(J, alpha) {
   )
 }
 
-#' Compute Marginal Moments and Jacobian Simultaneously
-#'
-#' Computes quadrature approximations to the marginal moments
-#' \eqn{M_1 = E[K_J]} and \eqn{V = Var(K_J)}
-#' along with the Jacobian matrix of the moment map \eqn{F(a,b) = (M_1, V)}
-#' using score function identities.
-#'
-#' @param J Integer; sample size (number of observations/sites).
-#' @param a Numeric; shape parameter of the Gamma prior on \eqn{\alpha} (> 0).
-#' @param b Numeric; rate parameter of the Gamma prior on \eqn{\alpha} (> 0).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#'
-#' @return A named list with components:
-#' \describe{
-#'   \item{\code{mean}}{Marginal mean \eqn{E[K_J]}}
-#'   \item{\code{var}}{Marginal variance \eqn{Var(K_J)}}
-#'   \item{\code{jacobian}}{2x2 Jacobian matrix with structure:
-#'     \deqn{J_F = \begin{bmatrix} \partial M_1/\partial a & \partial M_1/\partial b \\
-#'                                  \partial V/\partial a & \partial V/\partial b \end{bmatrix}}}
-#'   \item{\code{derivative_diagnostics}}{Order-refinement status, tolerances,
-#'     and quadrature orders used for the score derivatives.}
-#'   \item{\code{conditioning}}{Scale-aware singularity diagnostics for both
-#'     shape-rate and solver log-parameterizations.}
-#' }
-#'
-#' @details
-#' This function uses the score identity (Lee, 2026, Section 3.2, Corollary 1)
-#' to compute derivatives without finite differences:
-#' \deqn{\frac{\partial}{\partial\theta} E[f(\alpha)] = E[f(\alpha) \cdot s_\theta(\alpha)]}
-#'
-#' The Jacobian components are computed as:
-#' \itemize{
-#'   \item \eqn{\partial M_1/\partial \theta =
-#'     E[(\mu_J(\alpha)-1) \cdot s_\theta(\alpha)]}
-#'   \item \eqn{\partial V/\partial \theta = \partial E[v_J]/\partial \theta +
-#'              \partial E[\mu_J^2]/\partial \theta - 2 M_1 \partial M_1/\partial \theta}
-#' }
-#' Subtracting the exact zero-concentration limits is an exact control variate
-#' because \eqn{E[s_\theta(\alpha)]=0}. It removes the spurious constant times
-#' \code{log(alpha)} term that otherwise dominates finite-order shape-score
-#' quadrature. Derivatives are recomputed at a distinct higher order when the
-#' supported ceiling permits; the returned diagnostic is \code{converged} only
-#' when a full scheduled refinement is available and the two orders meet the
-#' release mixed error budget
-#' \code{5e-5 + 2e-3 * max(abs(selected), abs(verification))} componentwise.
-#'
-#' \strong{Numerical Considerations:}
-#' \itemize{
-#'   \item The score function \code{s_a} contains \code{log(alpha)}, which causes
-#'         slower quadrature convergence compared to moment computation.
-#'   \item The score calculation uses at least 80 nodes and a distinct higher
-#'         order when available; both orders are retained in diagnostics.
-#'   \item Conditional moments use stable finite sums without a small-alpha
-#'         threshold or negative clipping.
-#'   \item The returned marginal variance uses the non-negative within/between
-#'         decomposition rather than cancellation-prone second-moment
-#'         subtraction.
-#'   \item Conditioning status is based on the solver-relevant log-parameter
-#'         Jacobian, not on an unscaled determinant alone.
-#' }
-#'
-#' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
-#'
-#' @seealso
-#' \code{\link{exact_K_moments}} for moments only,
-#' \code{\link{score_a}}, \code{\link{score_b}} for score functions
-#'
-#' @examples
-#' # Compute moments and Jacobian for J=50, a=2, b=1
-#' result <- moments_with_jacobian(J = 50, a = 2.0, b = 1.0)
-#' print(result$mean)      # E[K_J]
-#' print(result$var)       # Var(K_J)
-#' print(result$jacobian)  # 2x2 Jacobian matrix
-#'
-#' # Use in Newton iteration
-#' target <- c(5.0, 8.0)  # Target (E[K], Var(K))
-#' current <- c(result$mean, result$var)
-#' residual <- current - target
-#' delta <- solve(result$jacobian, -residual)
-#'
-#' @export
-moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
+# Newton's trial steps retain their original fixed-order cost and behavior.
+# They are not final verification of a derivative or of a candidate fit.
+.dp_trial_moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
   assert_valid_J(J)
   a <- .dpprior_validate_scalar(
     a, "a", lower = 0, lower_open = TRUE,
@@ -592,13 +556,246 @@ moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
 }
 
 
+# Use a different quadrature family from either Laguerre score order.
+# Perturb log(shape) and log(rate), keeping both parameters strictly positive.
+# Six integrations per direction supply two nested five-point stencils.
+.dp_jacobian_check <- function(J, a, b, diagnostics) {
+  parameters <- c(as.numeric(a), as.numeric(b))
+  step <- 0.002
+  direction <- function(k) {
+    offsets <- c(-4, -2, -1, 1, 2, 4)
+    samples <- vapply(offsets, function(i) {
+      z <- parameters
+      z[k] <- z[k] * exp(i * step)
+      check <- .dp_integrate_gamma(J, z[1L], z[2L])
+      if (!.dp_count_reference_ok(check, "legendre", J, z[1L], z[2L])) {
+        stop("invalid independent moment evidence")
+      }
+      c(check$value[1:2], check$error[1:2])
+    }, numeric(4L))
+    stencil <- function(index, h) {
+      coeff <- c(1, -8, 8, -1) / (12 * h)
+      c(drop(samples[1:2, index] %*% coeff),
+        drop(samples[3:4, index] %*% abs(coeff)))
+    }
+    fine <- stencil(c(2L, 3L, 4L, 5L), step)
+    coarse <- stencil(c(1L, 2L, 5L, 6L), 2 * step)
+    # Use the full change in step size, without a Richardson reduction.
+    c(fine[1:2], abs(fine[1:2] - coarse[1:2]) + fine[3:4] + coarse[3:4])
+  }
+  check <- vapply(1:2, direction, numeric(4L))
+  reference <- unname(check[1:2, ])
+  error <- unname(check[3:4, ])
+  # The stencil already differentiates with respect to log(a), log(b).
+  # Multiplying its absolute tolerance by a large parameter could certify
+  # even a sign reversal. Intersect the log and original raw budgets.
+  log_budget <- .JACOBIAN_DERIV_ABS_TOL + .JACOBIAN_DERIV_REL_TOL * abs(reference)
+  budget <- .JACOBIAN_DERIV_ABS_TOL * rep(pmin(1, parameters), each = 2L) +
+    .JACOBIAN_DERIV_REL_TOL * abs(reference)
+  # Along the fixed-mean profile the variance decreases with log(shape)
+  # for J >= 3. This sign may be lost in a difference of two large terms
+  # even if all four individual derivatives have the correct signs.
+  profile <- function(x) x[2, 1] - (x[1, 1] / x[1, 2]) * x[2, 2]
+  sensitivity <- sensitivity_error <- profile_budget <- NA_real_
+  rcond_interval <- NULL
+  if (J >= 3L) {
+    sensitivity <- profile(reference)
+    ratio <- reference[1, 1] / reference[1, 2]
+    margin <- abs(reference[1, 2]) - error[1, 2]
+    ratio_error <- if (isTRUE(margin > 0)) {
+      (error[1, 1] + abs(ratio) * error[1, 2]) / margin
+    } else Inf
+    sensitivity_error <- error[2, 1] + abs(ratio) * error[2, 2] +
+      (abs(reference[2, 2]) + error[2, 2]) * ratio_error +
+      8 * .Machine$double.eps * (abs(reference[2, 1]) + abs(ratio * reference[2, 2]))
+    profile_budget <- .JACOBIAN_PROFILE_REL_TOL * max(0, abs(sensitivity) - sensitivity_error)
+    rcond_interval <- .jacobian_rcond_interval(reference, error)
+  }
+  compare <- function(jacobian) {
+    if (!is.numeric(jacobian) || !identical(dim(jacobian), c(2L, 2L)) ||
+        any(!is.finite(jacobian))) {
+      return(list(passed = FALSE, reason = "invalid_derivative_matrix"))
+    }
+    observed <- jacobian %*% diag(parameters)
+    d <- abs(observed - reference)
+    signed <- all(abs(reference) <= error | sign(observed) == sign(reference))
+    s <- if (J >= 3L) profile(observed) else NA_real_
+    profile_delta <- abs(s - sensitivity)
+    profile_ok <- J < 3L || (all(is.finite(c(s, sensitivity, sensitivity_error, profile_budget))) &&
+      s < 0 && sensitivity + sensitivity_error < 0 &&
+      sensitivity_error > 0 && sensitivity_error <= profile_budget / 10 &&
+      profile_delta + sensitivity_error <= profile_budget)
+    condition <- if (all(is.finite(observed))) {
+      .jacobian_matrix_condition(observed, "log-shape-log-rate")
+    } else NULL
+    grade <- if (is.null(condition)) NA_character_ else condition$status
+    # For J=1 both rows vanish. For J=2, Var(K)=(E[K]-1)(2-E[K]),
+    # so the rows are proportional. Noise must not manufacture a second
+    # independent direction, even when the componentwise budget is met.
+    grade_ok <- if (J < 3L) {
+      identical(grade, "singular") && condition$rank == J - 1L
+    } else identical(grade, rcond_interval$status)
+    passed <- all(is.finite(c(d, error, budget))) && signed && profile_ok && grade_ok &&
+      all(error > 0 & error <= budget / 10 & d <= budget & error <= budget - d)
+    list(passed = passed, difference = d, sign_agreement = signed,
+         profile_sensitivity = s, profile_difference = profile_delta, profile_passed = profile_ok,
+         computed_status = grade, condition_passed = grade_ok)
+  }
+  selected <- compare(diagnostics$selected)
+  refined <- compare(diagnostics$verification)
+  list(method = "log_parameter_five_point_legendre", steps = c(2 * step, step),
+       reference = reference, error = error, tolerance = budget, log_tolerance = log_budget,
+       profile_sensitivity = sensitivity, profile_error = sensitivity_error,
+       profile_tolerance = profile_budget, profile_relative_tolerance = .JACOBIAN_PROFILE_REL_TOL,
+       rcond_interval = rcond_interval,
+       selected = selected, refined = refined, passed = selected$passed && refined$passed)
+}
+
+#' Differentiate the mean and variance of the cluster count
+#'
+#' At a fixed number of units `J`, calculate the marginal mean and
+#' variance of the number of occupied clusters, \eqn{K_J}. The Jacobian
+#' shows how these moments change as the Gamma shape or rate changes
+#' with the other parameter held fixed.
+#'
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive, finite shape and rate of the Gamma prior for
+#'   the concentration parameter \eqn{\alpha}{alpha}.
+#' @param M Number of quadrature nodes for the moments, from 10 to
+#'   512 (default 80). Orders above 256 leave no room for the required
+#'   second calculation of the derivatives.
+#'
+#' @details
+#' Write \eqn{M_1 = E[K_J]} and \eqn{V = \mathrm{Var}(K_J)}{V = Var(K_J)}. Given
+#' \eqn{\alpha}{alpha}, let \eqn{\kappa}{kappa} and \eqn{v} denote the conditional
+#' mean and variance. The calculation uses finite sums for these
+#' quantities and adds the two nonnegative contributions
+#' \eqn{E[v]} and \eqn{\mathrm{Var}(\kappa)}{Var(kappa)} to obtain the variance.
+#'
+#' Let \eqn{h} be a bounded function of \eqn{\alpha}{alpha} that does
+#' not depend on shape or rate. For \eqn{\theta}{theta} equal to \eqn{a}
+#' or \eqn{b}, write \eqn{s_\theta}{s_theta} for the Gamma score.
+#' Differentiating under the integral gives the usual score identity
+#' \deqn{\partial_\theta E[h(\alpha)] = E[h(\alpha)s_\theta(\alpha)].}{d E[h(alpha)]/d theta = E[h(alpha) * s_theta(alpha)].}
+#' Lee (in press, online supplement C) applies this identity to the
+#' conditional count moments to obtain
+#' \deqn{\partial_\theta M_1 = E[(\kappa - 1)s_\theta],}{d M_1/d theta = E[(kappa-1) * s_theta],}
+#' \deqn{\partial_\theta V =
+#'  E[(v + \kappa^2 - 1)s_\theta] - 2 M_1\partial_\theta M_1.}{d V/d theta = E[(v+kappa^2-1) * s_theta] - 2*M_1 * d M_1/d theta.}
+#' The conditional mean and raw second moment tend to one as \eqn{\alpha}{alpha} tends to
+#' zero. Subtracting one leaves the derivatives unchanged because the
+#' score has mean zero. It reduces the effect of the logarithm in
+#' [score_a()] near zero.
+#'
+#' @return A list with five components.
+#'
+#'   * `mean` and `var` are the marginal moments.
+#'   * `jacobian` is a two-by-two matrix. Rows `dM1` and `dV` correspond
+#'     to the mean and variance. Columns `da` and `db` correspond to
+#'     shape and rate. Multiply the columns by `a` and `b`, respectively,
+#'     to obtain the derivatives with respect to their logarithms.
+#'   * `derivative_diagnostics` gives the orders, tolerances, differences,
+#'     and verification results. Check `status` before using the matrix.
+#'     An `"approximate"` result is for inspection only.
+#'   * `conditioning` describes sensitivity to numerical error on the
+#'     original (`raw`) and log (`solver`) scales. Its `status` uses the
+#'     log scale. If the derivatives fail verification, `status` is
+#'     `"unverified"` and `computed_status` retains the numerical
+#'     classification, except for confirmed singularity at `J = 1` or 2.
+#'
+#' @section Numerical checks:
+#' The first score calculation uses `M_score = max(M, 80)` nodes.
+#' The second uses twice that many. The function returns the second
+#' Jacobian when available. If the second order exceeds 512, it returns
+#' the first Jacobian with `M_verification = NA` and `status = "approximate"`.
+#'
+#' For `"converged"`, corresponding derivatives `x` and `y` must differ
+#' by at most `5e-5 + 2e-3 * max(abs(x), abs(y))` on both parameter
+#' scales. [exact_K_moments()] checks the moments and can supply them
+#' from its alternative integration method.
+#'
+#' Both score calculations must also agree with five-point differences
+#' of moments obtained by independent integration. The steps in log
+#' shape and log rate are 0.004 and 0.002. Estimated uncertainty
+#' includes the change with step size and propagated integration errors.
+#'
+#' For `J >= 3`, the derivative of variance with respect to log shape
+#' at fixed mean must be negative in all three calculations. For the
+#' independent slope \eqn{s} and uncertainty \eqn{u}, set
+#' \eqn{T = 0.1(|s| - u)}. Each score slope must differ from \eqn{s}
+#' by at most \eqn{T - u}, with \eqn{0 < u \le T/10}{0 < u <= T/10}. Both log-scale
+#' matrices must have the same conditioning classification throughout
+#' the reference interval for the reciprocal condition number. This
+#' interval uses singular-value perturbation bounds and the estimated
+#' numerical errors. At `J = 1` and `J = 2` the required ranks are zero
+#' and one, respectively. Neither case identifies both Gamma parameters.
+#'
+#' @examples
+#' z <- moments_with_jacobian(J = 50, a = 2, b = 1)
+#' c(mean = z$mean, variance = z$var)
+#' z$derivative_diagnostics$status
+#' z$conditioning$status
+#' z$jacobian
+#' z$jacobian["dM1", "da"]  # Local slope of the mean with respect to shape
+#'
+#' @seealso [exact_K_moments()], [score_a()], [score_b()],
+#'   [verify_jacobian()], [DPprior_a2_newton()].
+#'
+#' @references
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
+#'
+#' @export
+moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
+  result <- .dp_trial_moments_with_jacobian(J, a, b, M)
+  d <- result$derivative_diagnostics
+  if (!isTRUE(d$full_refinement)) {
+    result$conditioning <- .jacobian_public_condition(result$conditioning, J, FALSE)
+    return(result)
+  }
+
+  # The public moments also need their own verification, even if the raw
+  # score rule has already been rejected. Keep failed trial values labelled.
+  moments <- tryCatch(
+    exact_K_moments(J, a, b, M, M_verify = d$M_verification, strict = TRUE),
+    dpprior_marginal_convergence_error = identity
+  )
+  if (inherits(moments, "error")) {
+    d$moment_verification <- list(passed = FALSE, reason = moments$code)
+    if (d$status == "converged") {
+      d$status <- "approximate"
+      d$reason <- "unverified_moments"
+    }
+  } else {
+    result$mean <- moments$mean
+    result$var <- moments$var
+    d$moment_verification <- list(passed = TRUE, engine = moments$quadrature$engine,
+                                  reason = moments$quadrature$reason)
+  }
+  if (d$status == "converged") {
+    d$independent <- tryCatch(.dp_jacobian_check(J, a, b, d), error = function(e) {
+      list(passed = FALSE, reason = conditionMessage(e))
+    })
+    if (!isTRUE(d$independent$passed)) {
+      d$status <- "approximate"
+      d$reason <- "independent_derivative_disagreement"
+    }
+  }
+  result$derivative_diagnostics <- d
+  result$conditioning <- .jacobian_public_condition(result$conditioning, J, d$status == "converged")
+  result
+}
+
+
 # =============================================================================
 # Verification Functions
 # =============================================================================
 
 .jacobian_five_point_reference <- function(J, a, b, M, relative_step) {
   moment_vector <- function(shape, rate) {
-    result <- exact_K_moments(J, shape, rate, M)
+    result <- .marginal_moments_fixed(J, shape, rate, M)
     c(mean = result$mean, var = result$var)
   }
   step_for <- function(parameter) {
@@ -643,50 +840,65 @@ moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
   )
 }
 
-#' Verify Jacobian Against Finite Differences
+#' Compare derivatives of cluster count moments with finite differences
 #'
-#' Compares the score-identity Jacobian against numerical finite differences to
-#' validate the implementation.
+#' Compare the Jacobian from [moments_with_jacobian()] with a second
+#' calculation that perturbs the Gamma shape and rate one at a time.
+#' Both matrices give derivatives on the original parameter scale.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter.
-#' @param b Numeric; rate parameter.
-#' @param eps Positive relative step for five-point finite differences
-#'   (default: 1e-6).
-#' @param M Integer; number of quadrature nodes (default: 200 for verification).
-#' @param verbose Logical; if TRUE, print detailed comparison.
-#' @param abs_tol,rel_tol Non-negative mixed-error tolerances; at least one
-#'   must be positive.
-#'
-#' @return A named list with components:
-#' \describe{
-#'   \item{\code{analytic}}{The score-identity Jacobian (legacy component
-#'     name retained for compatibility)}
-#'   \item{\code{numeric}}{The numerically computed Jacobian (finite differences)}
-#'   \item{\code{abs_error}}{Matrix of absolute errors}
-#'   \item{\code{rel_error}}{Matrix of relative errors}
-#'   \item{\code{max_rel_error}}{Maximum relative error across all entries}
-#'   \item{\code{status}}{One of \code{converged}, \code{approximate}, or
-#'     \code{failed}.}
-#'   \item{\code{component_status}}{Named statuses for order refinement and
-#'     finite-difference agreement.}
-#'   \item{\code{pass}}{Compatibility logical equal to
-#'     \code{status == "converged"}.}
-#'   \item{\code{conditioning}}{The structured conditioning result from the
-#'     score-identity Jacobian.}
-#' }
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive, finite Gamma shape and rate, respectively.
+#' @param eps Positive step multiplier for finite differences (default
+#'   `1e-6`). For parameter `p` the step is `min(p / 4, eps * max(1, p))`.
+#' @param M Initial quadrature order for the moments, an integer from
+#'   10 to 512 (default 200). Full verification requires `M <= 256`.
+#' @param verbose If `TRUE` (the default), print the comparison.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for this comparison, by default `5e-5` and `2e-3`. At least one
+#'   must be positive. These do not change the separate checks in
+#'   [moments_with_jacobian()].
 #'
 #' @details
-#' Uses the fourth-order, five-point central formula at a fixed recorded
-#' quadrature order. The algebra is independent of the score identity, although
-#' both computations use the package's marginal-moment integration layer.
+#' The fourth-order, five-point central difference uses one fixed
+#' quadrature order for every perturbation. This is the higher score
+#' order if available, otherwise the first score order. With the defaults
+#' it is 400. The calculation uses the same family of quadrature rules
+#' as the scores. The separate check in [moments_with_jacobian()] uses
+#' independently integrated moments and perturbs the log parameters.
 #'
-#' \strong{Important:} Release tests additionally compare both methods against
-#' adaptive log-Gamma integration with separately coded conditional moments.
+#' For a finite-difference entry `y` in the column for parameter `p`,
+#' the allowed absolute discrepancy is
+#' `abs_tol / max(1, p) + rel_tol * abs(y)`. This enforces agreement
+#' on both the original and log scales. The reported discrepancies
+#' measure agreement between calculations. They provide no bound on
+#' the error in either derivative.
+#'
+#' @return A list, returned invisibly.
+#'
+#'   * `analytic` contains the numerically integrated score derivatives
+#'     and `numeric` the finite differences. Rows `dM1` and `dV` refer
+#'     to the mean and variance. Columns `da` and `db` refer to shape
+#'     and rate. `reference_M` and `step` give the order and steps used.
+#'   * `abs_error` gives absolute differences. `rel_error` divides each
+#'     difference by `max(abs(y), abs_tol)`. `budget_ratio` divides it by
+#'     the allowed discrepancy in `budget`. For a zero denominator, a
+#'     zero difference gives zero and a positive difference gives `Inf`.
+#'     The maxima are `max_abs_error`, `max_rel_error`, and `max_budget_ratio`.
+#'   * `component_status` reports the original derivative checks
+#'     (`order_refinement`) and the new comparison (`finite_difference`).
+#'     `status` is `"converged"` only when both pass. Nonfinite matrices
+#'     or discrepancy ratios give `"failed"`. Other disagreements or
+#'     incomplete checks give `"approximate"`. `pass` is true only for
+#'     `"converged"`.
+#'   * `conditioning` describes the score Jacobian. For `J >= 3` its
+#'     status is `"unverified"` if either check fails.
 #'
 #' @examples
-#' # Verify Jacobian for a specific case
-#' result <- verify_jacobian(J = 50, a = 2.0, b = 1.0, verbose = TRUE)
+#' z <- verify_jacobian(J = 50, a = 2, b = 1, verbose = FALSE)
+#' z$component_status
+#' z$reference_M
+#' c(score = z$analytic["dM1", "da"], finite_diff = z$numeric["dM1", "da"])
+#' z$max_budget_ratio
 #'
 #' @export
 verify_jacobian <- function(
@@ -749,7 +961,9 @@ verify_jacobian <- function(
   }
   relative_scale <- pmax(abs(J_numeric), abs_tol)
   rel_error <- safe_error_ratio(relative_scale)
-  budget <- abs_tol + rel_tol * abs(J_numeric)
+  # Express the intersection of raw and log-parameter budgets in the
+  # original coordinates so the returned errors have matching units.
+  budget <- abs_tol / rep(pmax(1, c(a, b)), each = 2L) + rel_tol * abs(J_numeric)
   budget_ratio <- safe_error_ratio(budget)
   finite <- all(is.finite(J_analytic)) && all(is.finite(J_numeric)) &&
     all(is.finite(budget_ratio))
@@ -829,55 +1043,43 @@ verify_jacobian <- function(
     pass = pass,
     reference_M = reference$M,
     step = reference$step,
-    conditioning = result$conditioning
+    conditioning = .jacobian_public_condition(result$conditioning, J, pass)
   ))
 }
 
 
-#' Verify Score Function Zero Expectation Property
+#' Check the mean of each Gamma score under quadrature
 #'
-#' Verifies the fundamental property that \eqn{E[s_\theta(\alpha)] = 0}
-#' for both score functions.
+#' Both scores satisfy \eqn{E[s_\theta(\alpha)] = 0}{E[s_theta(alpha)] = 0}. The rate score is
+#' linear in \eqn{\alpha}{alpha}, so its integral is usually close to zero.
+#' For small shapes, the logarithm in the shape score can leave a
+#' substantial discrepancy even at high orders.
 #'
-#' @param a Numeric; shape parameter.
-#' @param b Numeric; rate parameter.
-#' @param M Integer; number of quadrature nodes.
-#' @param verbose Logical; if TRUE, print results.
-#' @param tolerance Non-negative absolute tolerance for the raw quadrature
-#'   expectation of each score.
-#'
-#' @return A named list with components:
-#' \describe{
-#'   \item{\code{E_score_a}}{Expectation of \eqn{s_a}}
-#'   \item{\code{E_score_b}}{Expectation of \eqn{s_b}}
-#'   \item{\code{status}}{\code{converged} when both raw score expectations
-#'     meet \code{tolerance}; otherwise \code{approximate}.}
-#'   \item{\code{abs_error}}{Named absolute raw score-expectation errors.}
-#'   \item{\code{passed}}{Compatibility logical equal to
-#'     \code{status == "converged"}.}
-#' }
+#' @param a Positive, finite Gamma shape.
+#' @param b Positive, finite Gamma rate.
+#' @param M Number of nodes, an integer from 1 to 512 (default 200).
+#' @param verbose If `TRUE`, print both estimated expectations.
+#' @param tolerance Nonnegative absolute tolerance for each expectation
+#'   (default `1e-3`).
 #'
 #' @details
-#' This is a fundamental property of score functions. Due to quadrature
-#' approximation error, the computed expectations may not be exactly zero.
+#' This check integrates the scores alone. [moments_with_jacobian()]
+#' subtracts the limiting conditional moments at zero concentration
+#' before multiplying by the scores. It checks those derivatives
+#' separately. The package tests also compare with adaptive integration
+#' over log concentration.
 #'
-#' \strong{Expected behavior:}
-#' \itemize{
-#'   \item \code{E[s_b]} should be very close to zero (typically < 1e-14)
-#'         because s_b is linear in alpha.
-#'   \item \code{E[s_a]} can show material error for small shape because the
-#'         \code{log(alpha)} singularity converges slowly under a finite rule.
-#' }
-#'
-#' The production Jacobian uses an exact zero-limit control variate, so raw
-#' score-expectation error is reported rather than silently added to every
-#' derivative. Release tests use adaptive log-Gamma integration as an
-#' independent score-identity reference.
+#' @return A list, returned invisibly. `E_score_a` and `E_score_b` are
+#'   the two estimates. `abs_error` gives their distances from zero.
+#'   The list records `M` and `tolerance`. If both errors are finite
+#'   and at most `tolerance`, `passed` is true and `status` is
+#'   `"converged"`. Otherwise `status` is `"approximate"`.
 #'
 #' @examples
 #' \dontrun{
-#' verify_score_expectation(a = 2.0, b = 1.0, verbose = TRUE)
-#'
+#' s <- DPprior:::verify_score_expectation(a = 2, b = 1)
+#' s$abs_error
+#' s$status
 #' }
 #' @keywords internal
 verify_score_expectation <- function(
@@ -935,18 +1137,22 @@ verify_score_expectation <- function(
 }
 
 
-#' Run All Module 07 Verification Tests
+#' Run the score, Jacobian, and Newton checks
 #'
-#' Comprehensive verification suite for the score-based Jacobian module.
+#' Check the mean of each Gamma score at three parameter pairs and
+#' compare Jacobians with finite differences at four settings.
+#' The remaining checks compare count moments to [exact_K_moments()]
+#' within `1e-10`, inspect conditioning on the log scale, and try
+#' matching a mean of five and variance of eight for 50 units.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE`, print each comparison and the Newton iterates.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @return `TRUE` invisibly if all checks pass for these cases,
+#'   otherwise `FALSE` invisibly.
 #'
 #' @examples
 #' \dontrun{
-#' verify_jacobian_all()
-#'
+#' DPprior:::verify_jacobian_all()
 #' }
 #' @keywords internal
 verify_jacobian_all <- function(verbose = TRUE) {
@@ -1071,20 +1277,27 @@ verify_jacobian_all <- function(verbose = TRUE) {
 }
 
 
-#' Test Newton Convergence Using the Jacobian
+#' Try Newton updates on the Gamma shape and rate
 #'
-#' Verifies that the Jacobian enables fast Newton convergence for moment matching.
+#' Use [moments_with_jacobian()] with `M = 200` to compute each
+#' residual and update the parameters on their original scale.
+#' The step is halved to seek a shape above 0.1 and a rate above
+#' 0.01. This test uses only the residual norm to declare convergence.
+#' For a fitted prior and its numerical checks, use [DPprior_a2_newton()].
 #'
-#' @param J Integer; sample size.
-#' @param mu_target Numeric; target mean.
-#' @param var_target Numeric; target variance.
-#' @param a0 Numeric; initial shape parameter.
-#' @param b0 Numeric; initial rate parameter.
-#' @param max_iter Integer; maximum iterations.
-#' @param tol Numeric; convergence tolerance.
-#' @param verbose Logical; if TRUE, print iteration history.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param mu_target Target mean of the occupied cluster count.
+#' @param var_target Target variance of the count.
+#' @param a0 Initial Gamma shape (default 2).
+#' @param b0 Initial Gamma rate (default 1).
+#' @param max_iter Last iteration to check (default 15), counting the
+#'   starting values as iteration zero.
+#' @param tol Tolerance for the Euclidean norm of the two moment
+#'   residuals (default `1e-8`).
+#' @param verbose If `TRUE`, print the iterates.
 #'
-#' @return Logical; TRUE if Newton converges.
+#' @return `TRUE` if the norm falls below `tol`. A failed linear solve
+#'   or exhausting the iterations returns `FALSE`.
 #'
 #' @keywords internal
 test_newton_convergence <- function(J, mu_target, var_target,

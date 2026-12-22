@@ -54,15 +54,24 @@
   expect_s3_class(x, "DPprior_dual_hard")
   expect_s3_class(x, "DPprior_fit")
   expect_s3_class(x, "dpprior_result")
-  expect_identical(names(x)[seq_len(18L)], c(
+  expect_identical(names(x), c(
     "schema", "object_type", "mode", "method", "J", "status", "usable",
     "verified", "message", "parameters", "target", "achieved",
     "residuals", "tolerances", "computation", "verification",
-    "provenance", "compatibility"
+    "provenance", "compatibility", "constraint", "origin"
   ))
-  expect_identical(names(x)[[19L]], "constraint")
-  expect_identical(x$schema$name, "dpprior.result")
-  expect_identical(x$schema$version, 1L)
+  expect_identical(x$schema, list(name = "dpprior.result", version = 2L))
+  origin <- x$origin
+  parent <- unclass(origin$parent)
+  expect_identical(origin$original_schema, list(name = "dpprior.result", version = 1L))
+  expect_identical(origin$input_schema, parent$schema)
+  expect_true(origin$ready)
+  expect_identical(x$computation$resources$parent_contract, list(
+    mode = parent$mode, input_schema = parent$schema, status = parent$status,
+    ready = TRUE, request = parent[["request_state"]][["wrapper"]]
+  ))
+  expect_identical(x$provenance$input_fit,
+                   .dpprior_v2_canonical_input_fit_reference(parent, parent$target$K))
   expect_identical(x$object_type, "fit")
   expect_identical(x$mode, "dual_hard")
   expect_identical(x$method, "dual_anchor_hard_inequality")
@@ -215,6 +224,7 @@ test_that("canonical input normalization binds orders, targets, and A2-KL eviden
       allow_approximate = TRUE
     )
     .hard21_expect_canonical(result)
+    expect_identical(result$origin$parent, input)
     expect_identical(result$target$K, input$target$K)
     expect_identical(
       result$computation$used$controls$log_bounds, custom_bounds
@@ -243,8 +253,10 @@ test_that("all five K target routes retain byte-identical authority", {
       20L, 5, 8, method = "A2-MN", M = 80L,
       check_diagnostics = FALSE
     ),
+    # Keep the original result/1 Newton snapshots inside the result/2
+    # request. M=80 would instead require profile recovery for variance 10.
     confidence = DPprior_fit(
-      20L, 5, method = "A2-MN", M = 80L,
+      20L, 5, method = "A2-MN", M = 160L,
       check_diagnostics = FALSE
     ),
     cv = DPprior_fit(
@@ -263,6 +275,13 @@ test_that("all five K target routes retain byte-identical authority", {
       M = 80L, check_diagnostics = FALSE
     )
   )
+  expect_identical(routes$confidence$schema$version, 2L)
+  expect_identical(routes$confidence$request_state$original_schema,
+                   list(name = "dpprior.result", version = 1L))
+  expect_identical(routes$confidence$method, "A2-MN")
+  expect_identical(routes$confidence$verification$selected_snapshot$M, 160L)
+  expect_identical(routes$confidence$verification$verifier_snapshot$M, 320L)
+  expect_equal(routes$confidence$target$K$implied$variance, 10)
   expect_identical(
     vapply(routes, function(fit) fit$target$K$kind, character(1)),
     c(
@@ -278,9 +297,18 @@ test_that("all five K target routes retain byte-identical authority", {
       control = .hard21_fast_control()
     )
     .hard21_expect_canonical(result)
+    expect_identical(result$origin$parent, fit, label = name)
+    expect_true(fit$request_state$complete, label = name)
+    expect_identical(fit$request_state$diagnostics, "not_requested", label = name)
     expect_true(result$status %in% c("converged", "boundary"), label = name)
-    expect_true(result$usable, label = name)
-    expect_true(result$verified, label = name)
+    expect_true(result$origin$calculation$usable, label = name)
+    expect_true(result$origin$calculation$verified, label = name)
+    at_box <- identical(result$computation$termination$boundary_reason,
+                        "declared_log_parameter_boundary")
+    expect_identical(result$usable, !at_box, label = name)
+    expect_identical(result$verified, !at_box, label = name)
+    expect_identical(.dp_effective_state(result)$scope,
+                     if (at_box) "boundary_review" else "sensitivity_only")
     expect_identical(result$target$K, fit$target$K, label = name)
     expect_identical(
       result$provenance$input_fit$target,
@@ -312,7 +340,7 @@ test_that("all five K target routes retain byte-identical authority", {
 })
 
 
-test_that("OSM hard result preserves exact numerical identity in canonical fields", {
+test_that("OSM hard result preserves the active boundary and selected loss", {
   fit <- .hard21_osm_fit()
   result <- .hard21_expect_canonical(.hard21_osm_result(), "boundary")
 
@@ -336,19 +364,19 @@ test_that("OSM hard result preserves exact numerical identity in canonical field
     ),
     tolerance = 1e-12
   )
-  expect_identical(
-    sprintf("%.17g", c(
-      a = result$parameters$a, b = result$parameters$b,
-      K_loss = result$constraint$optimality$selected_K_loss,
-      weight = result$achieved$weight$value,
-      residual = result$constraint$residual
-    )),
-    c(
-      "28.6944707486544", "14.003452300316328",
-      "2.1040157620362652", "0.24999999999999939",
-      "-6.106226635438361e-16"
-    )
-  )
+  # Along the active constraint, nearby parameters have the same loss to
+  # roundoff. Bound the parameters and re-evaluate both objectives separately.
+  ab <- c(result$parameters$a, result$parameters$b)
+  expect_length(ab, 2L)
+  expect_lte(max(abs(ab / c(28.694469262900036, 14.003451557583624) - 1)), 1e-6)
+  loss <- result$constraint$optimality$selected_K_loss
+  expect_lte(abs(loss - 2.1040157620362523), 1e-12)
+  k <- exact_K_moments(50L, ab[1L], ab[2L], M = 160L, M_verify = 320L,
+                       strict = TRUE)
+  expect_lte(abs(loss - sum(((c(k$mean, k$var) - c(3, 10)) / c(3, 10))^2)), 1e-12)
+  tail <- exp(-ab[1L] * log1p(log(2) / ab[2L]))
+  expect_lte(abs(tail - 0.25), 1e-12)
+  expect_identical(result$constraint$residual, result$achieved$weight$value - 0.25)
 
   attempts <- result$computation$attempts
   evaluations <- result$computation$candidate_evaluations
@@ -579,9 +607,14 @@ test_that("nonzero-exit finite science stays approximate and auto-caps are expli
     "Finite independently verified candidate lacks successful optimizer",
     "exit evidence."
   )
-  result <- .hard21_expect_canonical(
-    .dpprior_v2_hard_canonical_result(old), "approximate"
-  )
+  # This fixture injects a candidate into the private numerical backend.
+  # Validate its original /1 evidence before the public /2 attachment.
+  core <- .dpprior_v2_hard_canonical_result(old)
+  expect_identical(core$schema, list(name = "dpprior.result", version = 1L))
+  expect_identical(core$status, "approximate")
+  expect_invisible(.dpprior_validate_result_v1(core))
+  result <- .hard21_expect_canonical(.dp_attach_origin(core, fit), "approximate")
+  expect_identical(result$origin$parent, fit)
   selected <- result$computation$candidate_evaluations[[1L]]
   expect_false(selected$execution_success)
   expect_false(selected$optimizer_supported)
@@ -690,6 +723,18 @@ test_that("canonical mutations fail closed with typed schema conditions", {
       x$computation$termination$source <- "no_candidate"
       x
     },
+    incomplete_parent = function(x) {
+      x$origin$parent$request_state$complete <- FALSE
+      x
+    },
+    different_request = function(x) {
+      x$computation$resources$parent_contract$request$check_diagnostics <- TRUE
+      x
+    },
+    downgraded_parent = function(x) {
+      x$origin$input_schema$version <- 1L
+      x
+    },
     input_fit_J = function(x) {
       x$provenance$input_fit$J <- x$provenance$input_fit$J + 1L
       x
@@ -764,4 +809,154 @@ test_that("serialization and S3 access poisons cannot replace canonical truth", 
   expect_no_error(plot(
     poisoned_result, type = "alpha", engine = "base", show = FALSE
   ))
+})
+
+
+test_that("hard order names preserve positions without accepting soft aliases", {
+  fit <- .hard21_osm_fit()
+  constraint <- .hard21_constraint()
+  control <- .hard21_osm_control()
+  canonical <- .hard21_osm_result()
+  expect_identical(names(formals(DPprior_dual_hard))[4:5], c("M", "M_verify"))
+  expect_silent(positional <- DPprior_dual_hard(
+    fit, constraint, list(abs = 1e-6, rel = 1e-6),
+    20L, 60L, .LOG_BOUNDS_DEFAULT, control, FALSE
+  ))
+  expect_warning(old <- DPprior_dual_hard(
+    fit, constraint, M = 20L, M_v = 60L, control = control
+  ), class = "dpprior_deprecated_warning")
+  for (point in list(positional, old)) {
+    expect_identical(point$parameters, canonical$parameters)
+    expect_identical(point$computation$orders, canonical$computation$orders)
+    expect_identical(point$constraint, canonical$constraint)
+    expect_identical(point$origin$parent, fit)
+    expect_true(point$verified && point$usable)
+  }
+
+  forwarded <- function(...) DPprior_dual_hard(stop("fit forced"), constraint, ...)
+  for (err in list(
+    .hard21_catch(forwarded(M_f = 20L)),
+    .hard21_catch(forwarded(M_fit = 20L)),
+    .hard21_catch(forwarded(M_ve = 60L))
+  )) {
+    expect_s3_class(err, "dpprior_dual_control_error")
+    expect_identical(err$code, "dual_unknown_order")
+  }
+  for (err in list(
+    .hard21_catch(forwarded(list(), 20L, M = 20L)),
+    .hard21_catch(forwarded(list(), 20L, 60L, M_v = 60L)),
+    .hard21_catch(forwarded(M_verify = 60L, M_v = stop("forced")))
+  )) {
+    expect_s3_class(err, "dpprior_conflicting_input")
+    expect_identical(err$code, "dual_duplicate_order")
+  }
+})
+
+test_that("a point check of the mixed W_SB mean reports its actual evaluator", {
+  spec <- .dpprior_v2_normalize_weight_spec(
+    list(metric = "wsb_mean", relation = "<=", bound = .25), mode = "hard")
+  for (ab in list(c(.01, 1e-18), c(2, 3), c(.037, .037), c(1, 1e-10))) {
+    metric <- .dpprior_v2_eval_metric(spec, ab[1], ab[2], M = 160L)
+    expect_identical(metric$value, mean_w1(ab[1], ab[2], M = 160L))
+    expected <- if (ab[1] == 2) "generalized_gauss_laguerre" else "log_laplace"
+    expect_identical(metric$method, expected)
+    expect_identical(metric$provenance$is_fallback, expected == "log_laplace")
+    expect_true(metric$provenance$point_check$passed)
+    expect_false(metric$certification$certified)
+    # Neither point-evaluation method can certify global infeasibility,
+    # including when a stored record falsely claims certification.
+    record <- .dpprior_v2_hard_certificate_evaluation(metric, 160L)
+    for (flag in c(FALSE, TRUE)) {
+      record$certified <- flag
+      err <- .hard21_catch(.dpprior_validate_certificate_evaluation(
+        record, "wsb_mean", NULL, NULL, 50L, list(a = ab[1], b = ab[2]),
+        160L, "certificate.minimum.selected"
+      ))
+      expect_s3_class(err, "dpprior_schema_error")
+      expect_identical(err$code, "certificate_metric")
+    }
+    expect_identical(anyDuplicated(names(metric$provenance)), 0L)
+    expect_true(is.finite(metric$error_bound) && metric$error_bound > 0)
+  }
+})
+
+test_that("a binding inequality is distinguished from a loose sensitivity analysis", {
+  start <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
+  for (cap in c(.25, .80)) {
+    fit <- DPprior_dual_hard(start, .hard21_constraint(cap), M = 160L, M_verify = 320L)
+    expect_identical(.dp_effective_state(fit)$scope, "sensitivity_only")
+    expect_true(fit$verified && fit$usable && fit$constraint$satisfied)
+    expect_identical(fit$constraint$active, cap == .25)
+    expect_identical(fit$status, if (cap == .25) "boundary" else "converged")
+    residual <- exp(-fit$parameters$a * log1p(log(2) / fit$parameters$b)) - cap
+    expect_equal(fit$constraint$residual, residual, tolerance = 1e-12)
+    if (cap == .25) expect_lte(abs(residual), 1e-8) else expect_lt(residual, -1e-8)
+    altered <- fit
+    altered$target$weight$request$bound <- cap + .01
+    expect_error(.dpprior_validate_object(altered), class = "dpprior_schema_error")
+  }
+})
+
+test_that("a strictly slack constraint preserves a verified exact K fit", {
+  fit <- DPprior_fit(50L, 5, 10)
+  p <- exp(-fit$parameters$a * log1p(log(2) / fit$parameters$b))
+  for (sign in c(-1, 1)) {
+    relation <- if (sign > 0) "<=" else ">="
+    x <- DPprior_dual_hard(fit, list(metric = "wsb_tail", relation = relation,
+                                    threshold = .5, bound = p + sign * 5e-6))
+    expect_identical(x$status, "converged")
+    expect_true(x$verified && x$usable && x$constraint$satisfied)
+    expect_false(x$constraint$active)
+    expect_lt(x$constraint$residual, -x$constraint$tolerance$effective)
+    expect_lt(abs(x$achieved$K$mean - 5), 1e-7)
+    expect_lt(abs(x$achieved$K$variance - 10), 1e-7)
+  }
+  for (value in c(1e-6 + 2^(-72), .3)) {
+    for (key in c("abs", "rel")) {
+      tol <- list(abs = 0, rel = 0)
+      tol[[key]] <- value
+      expect_error(DPprior_dual_hard(fit, constraint_tol = tol),
+                   class = "dpprior_dual_control_error")
+    }
+  }
+})
+
+test_that("hard scalar labels do not alter the estimand or tolerance", {
+  base <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
+  label <- function(x) c(input = x)
+  plain <- function(x) x
+  fit <- function(f) DPprior_dual_hard(
+    base,
+    constraint = list(metric = f("wsb_tail"), relation = f("<="),
+                      threshold = f(.5), bound = f(.8)),
+    constraint_tol = list(abs = f(1e-6), rel = f(1e-6)),
+    control = list(scan_points = 7L, scan_keep = 5L, profile_starts = 2L,
+                   maxit = 40L, boundary_tol = f(1e-5),
+                   verification_abs_tol = f(1e-8))
+  )
+  x <- fit(plain)
+  y <- fit(label)
+  expect_true(x$usable && y$usable && y$verified)
+  expect_identical(y$target, x$target)
+  expect_identical(y$parameters, x$parameters)
+  expect_identical(y$constraint$tolerance, x$constraint$tolerance)
+  expect_error(
+    DPprior_dual_hard(base, log_bounds = structure(c(-3, 3), units = "u")),
+    class = "dpprior_dual_control_error"
+  )
+})
+
+test_that("labels in dual weight requests fail before result assembly", {
+  fit <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
+  for (field in c("metric", "relation")) {
+    spec <- list(metric = "wsb_tail", relation = "<=", threshold = .5, value = .25)
+    spec[[field]] <- structure(spec[[field]], units = "u")
+    hard <- spec
+    names(hard)[4L] <- "bound"
+    expect_error(DPprior_dual_hard(fit, hard), class = "dpprior_type_error")
+    expect_error(DPprior_dual_soft(fit, spec, .7), class = "dpprior_type_error")
+    expect_error(compute_tradeoff_curve(50L, list(mu_K = 5, var_K = 10),
+                                         target = spec, lambda_seq = c(.3, 1)),
+                 class = "dpprior_type_error")
+  }
 })

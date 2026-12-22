@@ -1,42 +1,37 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{summary_pmf_K_given_alpha}
 \alias{summary_pmf_K_given_alpha}
-\title{Summary of Conditional PMF}
+\title{Summarize the cluster count distribution at a fixed concentration}
 \usage{
 summary_pmf_K_given_alpha(J, alpha, logS)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J} or a
+larger number of units.}
 }
 \value{
-A list with components:
-\describe{
-\item{\code{J}}{Sample size}
-\item{\code{alpha}}{Concentration parameter}
-\item{\code{mean}}{Conditional mean \eqn{E[K_J \mid \alpha]}}
-\item{\code{var}}{Conditional variance \eqn{Var(K_J \mid \alpha)}}
-\item{\code{sd}}{Conditional standard deviation}
-\item{\code{mode}}{Most likely value of K}
-\item{\code{median}}{Median of K}
-\item{\code{quantiles}}{25th, 50th, and 75th percentiles}
-\item{\code{pmf}}{Full PMF vector}
-\item{\code{cdf}}{Full CDF vector}
-}
+A list with \code{J} and \code{alpha}, the conditional \code{mean}, \code{var}
+and \code{sd}, the \code{mode}, \code{median} and the three \code{quantiles} named
+\code{q25}, \code{q50} and \code{q75}. A tie for the mode gives the smaller count.
+Element \code{k + 1} of \code{pmf} gives the probability of exactly \code{k}
+clusters. The same element of \code{cdf} gives the probability of at
+most \code{k} clusters. Both vectors start with zero.
 }
 \description{
-Returns a comprehensive summary of the conditional distribution
-\eqn{K_J \mid \alpha}.
+Compute the moments and quantiles from the conditional probabilities
+of the number of occupied clusters.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-summary <- summary_pmf_K_given_alpha(50, 2.0, logS)
-print(summary)
-
+s <- DPprior:::summary_pmf_K_given_alpha(50, 2, logS)
+s[c("mean", "var", "mode", "quantiles")]
+k <- s$median
+c(below = s$cdf[k], through = s$cdf[k + 1])
 }
 }
 \keyword{internal}

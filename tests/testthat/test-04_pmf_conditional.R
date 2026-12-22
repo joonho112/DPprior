@@ -402,7 +402,7 @@ test_that("verify_pmf_all passes", {
 
 
 # =============================================================================
-# Phase 4 independent oracle and extreme-domain regression contract
+# Independent checks of the conditional probabilities at extreme inputs
 # =============================================================================
 
 test_that("frozen small-J oracle has complete support and provenance", {

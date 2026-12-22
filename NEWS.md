@@ -1,3 +1,139 @@
+# DPprior 3.0.0
+
+* Install 3.0.0 in a separate library. Start a clean R session with that
+  library first. See the [installation instructions](https://joonho112.github.io/DPprior/#choose-the-version-for-your-analysis).
+  The package still requires R 4.0.0 or later. Running the development
+  tests requires testthat 3.2.1 or later.
+* Keep DPprior 2.0.0 (commit 16919d3) to
+  [reproduce the paper](https://joonho112.github.io/DPprior-paper-replication/).
+  Lee's paper is in press at the *Journal of Educational and Behavioral
+  Statistics*. The [preprint](https://arxiv.org/abs/2602.06301v3) is
+  version 3 on arXiv. Use `citation("DPprior")` to cite the method and
+  the installed software separately.
+* Keep the 1.1.0 library for the original Studio analysis. The
+  [Explorer](https://joonho112.github.io/dpprior-explorer/) uses tables
+  from 2.0.0 and independent integration in R. Check which version
+  produced any results you export.
+
+### Starting a new analysis
+
+* With two units the count distribution cannot identify both Gamma
+  parameters. Use 3 to 500 units to fit a count target. The package
+  distinguishes impossible variances, limiting cases and numerical
+  failures.
+* For an interval, specify the family. `normal_proxy` uses a central
+  normal approximation. `maxent_moments` uses the mean and variance
+  of a discrete maximum entropy distribution. `maxent` retains that
+  distribution. Check the probability the fitted prior assigns to
+  the interval.
+* `DPprior_fit()` still uses medium confidence by default. With low
+  confidence and A2-MN, if the moments pass but a numerical check of
+  the diagnostics fails, the function can retry once at 160 and 320
+  nodes. Supplying `M` disables the retry. Integer and double inputs
+  for the same scalar give the same result.
+* Read `status`, `scope`, `complete`, `verified` and `usable` together
+  in `as.data.frame(fit)`. A count fit can have all three flags true
+  with scope `"fit_only"`. Repeat it with diagnostics before using it
+  in a model. Check for scope `"verified"` and three true flags, then
+  inspect the prior. Use `fit$parameters$a` and `fit$parameters$b`
+  for shape and rate in place of `fit$a` and `fit$b`.
+
+### Adjusting the weights
+
+* Start each call to `DPprior_dual_soft()` or `DPprior_dual_hard()`
+  from the original count fit. A previous adjustment cannot serve as
+  the starting fit, even at a soft endpoint or when the hard constraint
+  left the count fit unchanged. The older equality criterion in
+  `DPprior_dual()` remains available for historical comparisons with
+  a warning.
+* Both methods accept named numeric scalars. In soft fits replace
+  `M_f` and `M_v` with `M_fit` and `M_verify`. The exact name `M` is
+  also accepted for `M_fit`. If two attempts have identical loss,
+  the successful one takes precedence. Both remain in the record.
+* For a hard constraint, the absolute and relative tolerances must
+  each lie between 0 and 1e-6 inclusive. If the first attempt fails,
+  the optimizer may try again when the constraint holds with room
+  to spare and the verified count loss is nearly zero. The first
+  attempt remains in the record.
+* Trade-off curves now record the same metric and relation as single
+  fits for `prob`, `<=` and `>=`. Use plain strings for metrics and
+  relations. These may have names. For a soft fit,
+  `dual_anchor_diagnostics()` retains its first three columns and adds
+  `dual_status`, `dual_scope`, `dual_verified` and `dual_usable`.
+* A verified hard fit is for sensitivity analysis. An active weight
+  constraint can give status `"boundary"` while the parameters remain
+  inside the search region. A solution at a limit of the parameter
+  search requires review.
+
+### Numerical checks and known limitations
+
+* A direct call to `DPprior_a1()` can fail if `J`, `mu_K` or `var_K`
+  retains a name. For example, extract a target mean from a named
+  vector with `x[["mean"]]` or `unname(x["mean"])`.
+* Independent integration now checks count moments, the probability
+  of one cluster, the count distribution and weight summaries. When
+  two Gauss-Laguerre orders agree on an inaccurate result, the package
+  can retain an alternative calculation. For weight adjustments, an
+  independent integral checks both sets of moments and the reported
+  values, including solutions at a search limit. See
+  `origin$independent_K` for checks on the original count fit. A result
+  previously accepted at the same order can now be approximate.
+* `kl_divergence_K()` verifies the fitted log probabilities before
+  returning the divergence. Use `M` from 10 to 256. An unsupported
+  verification order or an unresolved distribution gives an error.
+* A2-KL can stop on a flat part of the objective. For 100 units, a
+  target mean of 1.05 and variance of 0.09895, the default search gave
+  a divergence of 0.00318423 after a change in starting values, compared
+  with 0.00281084 in 2.0.0. Convergence and numerical checks do not
+  establish a minimum. Compare tolerances, fitted probabilities and
+  distances to the search limits.
+* Checks of the largest weight now examine each independent estimate
+  and its relative uncertainty. A small probability may be withheld
+  even when the absolute discrepancy is small. For fixed concentration
+  the integral rescales the remainder and postpones rounding of very
+  small values until the final product. The printed result requires
+  a consistent interval and numerical record before indicating approval.
+* In `DPprior_fit()`, a warning for `estimand = "W_SB"` with
+  `direction = "below"` prints the wrong sign inside the probability.
+  The probability is still that the weight **exceeds** the threshold.
+  Check it with `prob_wsb_exceeds()`. The warning policy for `"W_max"`
+  returns `"indeterminate"`. See the [fitting help](https://joonho112.github.io/DPprior/reference/DPprior_fit.html).
+* Expected total variation bounds include Gamma probability below the
+  integration range even if the scaled endpoint rounds to zero. The
+  optional Gauss-Laguerre check must agree with adaptive integration.
+* Convert measurements to the intended units before passing plain
+  numbers. Weight distributions, KL divergence, Stirling numbers and
+  Gauss-Laguerre rules reject inputs with units. The package checks
+  node counts before converting to integers and omits caller labels
+  from cached values.
+
+### Verification and saved fits
+
+* Save binary files with `saveRDS()` and restore them with `readRDS()`.
+  ASCII files can round values that must agree exactly. Keep the
+  original files, scripts, software versions and independent checksums.
+  Validation cannot authenticate a version label or detect every
+  coordinated change to a file.
+* New Newton and KL fits record the request and package version. The
+  reader checks whether each target is admissible. Requests and
+  derived results can use `dpprior.result/2`. Changing the format of
+  a 2.0.0 result cannot supply a missing request. Some development
+  versions omitted settings or integration results and require a rerun.
+* Use saved 1.1 and 2.0.0 results for inspection. For a new analysis,
+  refit from the original inputs. The [migration example](https://joonho112.github.io/DPprior/#read-a-result-and-migrate-saved-work)
+  checks the method, explicit moments, convergence and settings before
+  repeating a 2.0.0 A2-MN fit. Direct conversion of 2.0.0 sensitivity
+  collections or saved conditions to a data frame is unsupported.
+  Refit each scenario separately. Use `conditionMessage()` to inspect
+  a saved condition.
+* For previously accepted 2.0.0 Newton fits, the reader checks both
+  quadrature orders, including direct 40-node fits and low-confidence
+  fits without diagnostics. For some attached quadrature summaries
+  it allows a rounding difference of at most 128 machine epsilons
+  times the larger absolute value. Status flags and settings must
+  agree exactly. If a file fails other checks after a move between
+  systems, open it in the original environment.
+
 # DPprior 2.0.0
 
 ### Canonical Schema and Decision-Ready Calibration

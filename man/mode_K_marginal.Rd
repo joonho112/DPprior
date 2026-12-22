@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{mode_K_marginal}
 \alias{mode_K_marginal}
-\title{Mode of Marginal K Distribution}
+\title{Most likely cluster count under a Gamma prior}
 \usage{
 mode_K_marginal(
   J,
@@ -16,45 +16,50 @@ mode_K_marginal(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{logS}{Log Stirling numbers from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional independent order satisfying the package
-verification rule (at least \code{max(2*M, M+40)}).}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative selected-versus-verification tolerances.}
-
-\item{strict}{Logical; require successful higher-order verification.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-Integer; the value \eqn{k} that maximizes \eqn{P(K_J = k \mid a, b)},
-carrying the PMF's \code{"marginal_metadata"} attribute.
+One integer between 1 and \code{J}. Inspect \code{status} in the
+\code{"marginal_metadata"} attribute. If the check cannot resolve the
+mode, the function retains the first mode as \code{"approximate"}
+or signals an error when \code{strict = TRUE}.
 }
 \description{
-Computes the mode (most likely value) of the marginal distribution of \eqn{K_J}.
+Find the most probable number of clusters among \code{J} units. If the
+largest computed probability occurs at several counts, the function
+takes the smallest of them.
 }
 \details{
-The mode is always >= 1 since \eqn{P(K_J = 0) = 0}.
-When \code{M_verify} is supplied, the selected and verification modes must
-be identical for converged mode metadata. Disagreement is explicit and
-never causes substitution of the verification-order mode.
+With \code{M_verify}, both calculations must give the same mode. The
+independent integration check must also separate its probability
+from the next largest one. A close tie can thus leave the mode
+uncertain even when the probabilities have been estimated accurately.
 }
 \examples{
 logS <- compute_log_stirling(50)
-mode_K_marginal(50, 1.5, 0.5, logS)
+k <- mode_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+p <- pmf_K_marginal(50, 1.5, 0.5, logS, M_verify = 160, strict = TRUE)
+c(mode = as.integer(k), probability = p[k + 1L])
 
 }
 \seealso{
-\code{\link{pmf_K_marginal}}, \code{\link{summary_K_marginal}}
-
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=K_moments]{K_moments()}},
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=exact_K_moments]{exact_K_moments()}},
@@ -62,4 +67,5 @@ Other marginal_K:
 \code{\link[=quantile_K_marginal]{quantile_K_marginal()}},
 \code{\link[=summary_K_marginal]{summary_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

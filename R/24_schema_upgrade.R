@@ -3,6 +3,7 @@
 # =============================================================================
 
 .DPPRIOR_RESULT_SCHEMA_V1 <- "dpprior.result/1"
+.DPPRIOR_RESULT_SCHEMA_V2 <- "dpprior.result/2"
 .DPPRIOR_TARGET_SCHEMA_V1 <- "dpprior.target/1"
 .DPPRIOR_WEIGHT_TARGET_SCHEMA_V1 <- "dpprior.weight-target/1"
 .DPPRIOR_LEGACY_FIT_V1_1 <- "DPprior/1.1/fit"
@@ -95,6 +96,9 @@
     "iterations", "termination", "fit", "solver_diagnostics", "trace"
   )
   wrapper_diagnostics <- c(wrapper, "diagnostics")
+  wrapper_warning <- c(wrapper_diagnostics, "dominance_warning")
+  original_dual <- c("a", "b", "J", "target", "method", "converged",
+                     "iterations", "fit", "dual_anchor")
   dual <- c(wrapper, "dual_anchor")
   moment_target <- c("mu_K", "var_K", "type")
   wrapper_target <- c(
@@ -125,12 +129,23 @@
     return(FALSE)
   }
   if (identical(names(raw), wrapper) ||
-      identical(names(raw), wrapper_diagnostics)) {
+      identical(names(raw), wrapper_diagnostics) ||
+      identical(names(raw), wrapper_warning)) {
     method <- raw[["method", exact = TRUE]]
-    return((identical(method, "A1") || identical(method, "A2-MN")) &&
+    return((identical(method, "A1") || identical(method, "A2-MN") ||
+              identical(method, "A2-KL")) &&
              .dpprior_upgrade_exact_names(
                raw[["target", exact = TRUE]], wrapper_target
              ))
+  }
+  if (identical(names(raw), original_dual)) {
+    return(identical(raw[["method", exact = TRUE]], "dual-anchor") &&
+      .dpprior_upgrade_exact_names(raw[["target"]], wrapper_target) &&
+      .dpprior_upgrade_exact_names(
+        raw[["dual_anchor"]],
+        c("w1_target", "lambda", "loss_type", "w1_achieved", "K_loss",
+          "w_loss", "total_loss", "init", "scaling", "optim")
+      ))
   }
   if (identical(names(raw), dual)) {
     return(identical(raw[["method", exact = TRUE]], "dual-anchor") &&
@@ -340,7 +355,7 @@
   if (identical(kind, "auto")) {
     return(TRUE)
   }
-  if (identical(detected, .DPPRIOR_RESULT_SCHEMA_V1)) {
+  if (detected %in% c(.DPPRIOR_RESULT_SCHEMA_V1, .DPPRIOR_RESULT_SCHEMA_V2)) {
     return(.dpprior_upgrade_kind_matches(x, kind))
   }
   if (identical(detected, .DPPRIOR_TARGET_SCHEMA_V1)) {
@@ -363,7 +378,7 @@
   detected <- .dpprior_detect_schema(x, kind)
 
   if (detected %in% c(
-    .DPPRIOR_RESULT_SCHEMA_V1,
+    .DPPRIOR_RESULT_SCHEMA_V1, .DPPRIOR_RESULT_SCHEMA_V2,
     .DPPRIOR_TARGET_SCHEMA_V1,
     .DPPRIOR_WEIGHT_TARGET_SCHEMA_V1
   )) {
@@ -383,6 +398,10 @@
     .DPPRIOR_LEGACY_FIT_V1_1,
     .DPPRIOR_LEGACY_DIAGNOSTICS_V1_1
   )
+  if (identical(detected, .DPPRIOR_LEGACY_FIT_V1_1) &&
+      identical(unclass(x)[["method"]], "dual-anchor")) {
+    .dpprior_v11_dual_stop(x)
+  }
   if (is_v1 && allow_legacy) {
     return(upgrade_DPprior_object(
       x, verify = TRUE, M_verify = NULL, allow_legacy = TRUE
@@ -518,7 +537,7 @@
       }
     }
   }
-  list(
+  summary <- list(
     source_schema = source_schema,
     source_package_version = "1.1.0",
     source_class = class(x),
@@ -543,6 +562,8 @@
       NULL
     }
   )
+  summary$diagnostic_archive <- .dpprior_v11_archive(x, summary)
+  summary
 }
 
 
@@ -845,7 +866,9 @@
   )
   method <- raw[["method", exact = TRUE]]
 
-  if (mode == "a2_kl") {
+  # The v1.1 wrapper saved only moments, even for a KL fit. Never synthesize
+  # its missing target distribution from those moments.
+  if (mode == "a2_kl" && !"solver_diagnostics" %in% names(raw)) {
     pmf <- target[["pmf", exact = TRUE]]
     ok <- is.numeric(pmf) && !is.object(pmf) && is.null(dim(pmf)) &&
       length(pmf) == J && !anyNA(pmf) && all(is.finite(pmf)) &&
@@ -884,9 +907,10 @@
       )
     }
     variance_upper <- (mu_K - 1) * (J - mu_K)
-    if (var_K > variance_upper + 1e-12) {
+    variance_lower <- (mu_K - floor(mu_K)) * (ceiling(mu_K) - mu_K)
+    if (var_K > variance_upper + 1e-12 || var_K < variance_lower - 1e-12) {
       .dpprior_abort_serialization(
-        "Legacy target variance exceeds the exact finite-support bound",
+        "Legacy target variance is outside the exact finite-support bounds",
         "dpprior_legacy_object_error", "legacy_target_outside_support",
         detected_schema = source_schema,
         upgrade_action = "Refit from a feasible K_J target."
@@ -1003,7 +1027,7 @@
   b <- raw[["b", exact = TRUE]]
   J <- as.integer(raw[["J", exact = TRUE]])
 
-  if (mode == "a2_kl") {
+  if (mode == "a2_kl" && !"solver_diagnostics" %in% names(raw)) {
     target <- raw[["target", exact = TRUE]]
     target_pmf <- unname(target[["pmf", exact = TRUE]])
     logS <- compute_log_stirling(J)
@@ -1130,9 +1154,9 @@
     is.numeric(variance) && !is.object(variance) &&
     is.null(dim(variance)) && length(variance) == 1L &&
     !is.na(variance) && is.finite(variance) && variance >= 0
-  if (!valid) {
+  if (!valid || !.dpprior_v11_K_supported(mean, variance, raw[["J"]])) {
     .dpprior_abort_serialization(
-      "Legacy stored K_J moments are not finite scalar values",
+      "Legacy stored K_J moments must be finite and supported on 1,...,J",
       "dpprior_legacy_object_error", "legacy_invalid_achieved",
       detected_schema = source_schema,
       upgrade_action = "Refit from the original target specification."
@@ -1169,58 +1193,6 @@
     achieved$distribution_fit <- list(
       kl = as.numeric(kl),
       l1 = NULL,
-      source = "legacy_serialized_selected_values"
-    )
-  }
-  if (mode == "dual_legacy") {
-    dual <- raw[["dual_anchor", exact = TRUE]]
-    weight_achieved <- dual[["w1_achieved", exact = TRUE]]
-    if (!.dpprior_upgrade_exact_names(
-      weight_achieved, c("mean", "prob_gt_50", "prob_gt_90")
-    )) {
-      .dpprior_abort_serialization(
-        paste(
-          "Legacy Dual-Anchor achieved weight evidence has an",
-          "unsupported shape."
-        ),
-        "dpprior_legacy_object_error", "legacy_missing_weight_achieved",
-        detected_schema = source_schema,
-        upgrade_action = "Refit with the current explicit weight target API."
-      )
-    }
-    threshold <- dual[["w1_target", exact = TRUE]][[
-      "prob", exact = TRUE
-    ]][["threshold", exact = TRUE]]
-    weight_field <- if (identical(as.numeric(threshold), 0.5)) {
-      "prob_gt_50"
-    } else if (identical(as.numeric(threshold), 0.9)) {
-      "prob_gt_90"
-    } else {
-      NULL
-    }
-    weight_value <- if (is.null(weight_field)) {
-      NULL
-    } else {
-      weight_achieved[[weight_field, exact = TRUE]]
-    }
-    valid_weight <- is.numeric(weight_value) && !is.object(weight_value) &&
-      is.null(dim(weight_value)) && length(weight_value) == 1L &&
-      !is.na(weight_value) && is.finite(weight_value) &&
-      weight_value >= 0 && weight_value <= 1
-    if (!valid_weight) {
-      .dpprior_abort_serialization(
-        paste(
-          "Legacy Dual-Anchor fit does not retain a supported achieved",
-          "W_SB tail probability at its target threshold."
-        ),
-        "dpprior_legacy_object_error", "legacy_missing_weight_achieved",
-        detected_schema = source_schema,
-        upgrade_action = "Refit with the current explicit weight target API."
-      )
-    }
-    achieved$weight <- list(
-      metric = "wsb_tail",
-      value = as.numeric(weight_value),
       source = "legacy_serialized_selected_values"
     )
   }
@@ -1268,7 +1240,7 @@
 }
 
 
-.dpprior_upgrade_fit_extension <- function(raw, mode, usable) {
+.dpprior_upgrade_fit_extension <- function(raw, mode) {
   if (mode == "a1_proxy") {
     return(list(proxy = list(
       mapping = list(
@@ -1290,83 +1262,7 @@
       caveats = "A1 is a proxy and is not exact prior verification."
     )))
   }
-  if (mode == "dual_legacy") {
-    dual <- raw[["dual_anchor", exact = TRUE]]
-    return(list(legacy = list(
-      contract = "v1.1_path_scaled_soft_equality_loss",
-      lambda = dual[["lambda", exact = TRUE]],
-      losses = list(
-        K_loss = dual[["K_loss", exact = TRUE]],
-        loss_type = dual[["loss_type", exact = TRUE]]
-      ),
-      approximation_opt_in = usable,
-      warning_code = "legacy_object_upgraded"
-    )))
-  }
   list()
-}
-
-
-.dpprior_upgrade_weight_target <- function(raw, source_schema) {
-  dual <- raw[["dual_anchor", exact = TRUE]]
-  weight_target <- dual[["w1_target", exact = TRUE]]
-  if (!.dpprior_upgrade_exact_names(weight_target, "prob") ||
-      !.dpprior_upgrade_exact_names(
-        weight_target[["prob", exact = TRUE]], c("threshold", "value")
-      )) {
-    .dpprior_abort_serialization(
-      "Legacy Dual-Anchor weight target has an unsupported shape",
-      "dpprior_legacy_object_error", "legacy_weight_target_unrecognized",
-      detected_schema = source_schema,
-      upgrade_action = "Refit with DPprior_dual() for legacy reproduction."
-    )
-  }
-  probability_target <- weight_target[["prob", exact = TRUE]]
-  threshold <- probability_target[["threshold", exact = TRUE]]
-  value <- probability_target[["value", exact = TRUE]]
-  valid <- is.numeric(threshold) && !is.object(threshold) &&
-    is.null(dim(threshold)) && length(threshold) == 1L &&
-    !is.na(threshold) && is.finite(threshold) &&
-    threshold > 0 && threshold < 1 &&
-    is.numeric(value) && !is.object(value) && is.null(dim(value)) &&
-    length(value) == 1L && !is.na(value) && is.finite(value) &&
-    value >= 0 && value <= 1
-  if (!valid) {
-    .dpprior_abort_serialization(
-      "Legacy Dual-Anchor probability target is outside [0,1]",
-      "dpprior_legacy_object_error", "legacy_invalid_weight_target",
-      detected_schema = source_schema,
-      upgrade_action = "Refit with a valid explicit W_SB target."
-    )
-  }
-  record <- list(
-    metric = "wsb_tail",
-    relation = "target",
-    value = as.numeric(value),
-    threshold = as.numeric(threshold),
-    probability = NULL
-  )
-  .dpprior_new_weight_target(
-    request = record,
-    normalized = record,
-    used = record,
-    metric = "wsb_tail",
-    relation = "target",
-    operator = "target",
-    value = as.numeric(value),
-    threshold = as.numeric(threshold),
-    probability = NULL,
-    estimand = "P(W_SB > threshold)",
-    units = "probability",
-    certification = list(),
-    provenance = list(
-      source_schema = source_schema,
-      transformation = NULL,
-      selection = NULL,
-      legacy_request = weight_target,
-      legacy_semantics = "soft_equality_target_not_a_hard_certificate"
-    )
-  )
 }
 
 
@@ -1393,16 +1289,11 @@
     )
   }
 
+  if (identical(mode, "dual_legacy")) .dpprior_v11_dual_stop(x)
+  .dpprior_v11_check_fit(raw, mode)
   source_summary <- .dpprior_upgrade_source_summary(x, source_schema)
   target_K <- .dpprior_upgrade_target(raw, mode, source_schema)
-  target <- if (mode == "dual_legacy") {
-    list(
-      K = target_K,
-      weight = .dpprior_upgrade_weight_target(raw, source_schema)
-    )
-  } else {
-    list(K = target_K)
-  }
+  target <- list(K = target_K)
   stored <- .dpprior_upgrade_stored_achieved(raw, mode, source_schema)
   audit_warnings <- list()
   audit <- if (verify) {
@@ -1457,13 +1348,11 @@
       source = "fresh_migration_fixed_candidate_recomputation"
     ))
   }
-  candidate_complete <- "K" %in% names(stored$achieved) &&
-    (!identical(mode, "dual_legacy") ||
-       "weight" %in% names(stored$achieved))
+  candidate_complete <- "K" %in% names(stored$achieved)
   quarantine_candidate <- mode %in% c("a2_moment", "a2_kl") ||
     !candidate_complete
   approximate_usable <- allow_legacy && !quarantine_candidate &&
-    mode %in% c("a1_proxy", "dual_legacy")
+    identical(mode, "a1_proxy") && is.null(source_summary$diagnostic_archive)
   missing_evidence <- .dpprior_upgrade_missing_evidence(mode)
   if (quarantine_candidate) {
     missing_evidence <- c(
@@ -1495,12 +1384,7 @@
     source_schema = source_schema,
     missing_evidence = missing_evidence,
     approximation_opt_in = approximate_usable,
-    legacy_active = identical(mode, "dual_legacy"),
-    legacy_contract = if (identical(mode, "dual_legacy")) {
-      "v1.1_path_scaled_soft_equality_loss"
-    } else {
-      NULL
-    }
+    legacy_active = FALSE
   )
   message <- paste(
     "Migrated v1.1 candidate is approximate and unverified because optimizer",
@@ -1526,7 +1410,7 @@
     verification = verification,
     provenance = provenance,
     compatibility = .dpprior_upgrade_compatibility(source_summary, audit),
-    extension = .dpprior_upgrade_fit_extension(raw, mode, approximate_usable)
+    extension = .dpprior_upgrade_fit_extension(raw, mode)
   )
   .dpprior_validate_object(result)
   .dpprior_warn_legacy_upgrade(source_schema, missing_evidence)
@@ -1535,118 +1419,10 @@
 
 
 .dpprior_upgrade_diagnostics_truth <- function(parameters, J, orders) {
-  absolute <- 1e-10
-  relative <- 1e-8
-  pmf_mass <- .TOL_PMF_SUM
-  a <- parameters[["a", exact = TRUE]]
-  b <- parameters[["b", exact = TRUE]]
-  K <- .get_K_pmf_support(
-    J, a, b,
-    M = orders$M_selected,
-    M_verify = orders$M_verify,
-    abs_tol = absolute,
-    rel_tol = relative
-  )
-  selected_pmf <- unname(as.numeric(K[["pmf", exact = TRUE]]))
-  verifier_pmf <- unname(as.numeric(
-    K[["verification_pmf", exact = TRUE]]
-  ))
-  selected_K <- .dpprior_target_pmf_moments(selected_pmf)
-  verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, orders$M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, orders$M_verify))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, orders$M_selected)),
-    variance = as.numeric(var_rho(a, b, orders$M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, orders$M_verify)),
-    variance = as.numeric(var_rho(a, b, orders$M_verify))
-  )
-  delta <- c(
-    K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
-    K.variance = abs(
-      selected_K[["variance"]] - verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = sum(abs(selected_pmf - verifier_pmf)),
-    weights.mean = abs(selected_weight - verifier_weight),
-    coclustering.mean = abs(selected_rho[["mean"]] - verifier_rho[["mean"]]),
-    coclustering.variance = abs(
-      selected_rho[["variance"]] - verifier_rho[["variance"]]
-    )
-  )
-  scalar_tolerance <- function(selected, verifier) {
-    absolute + relative * max(abs(selected), abs(verifier), 1)
-  }
-  refinement <- c(
-    K.mean = scalar_tolerance(
-      selected_K[["mean"]], verifier_K[["mean"]]
-    ),
-    K.variance = scalar_tolerance(
-      selected_K[["variance"]], verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = absolute + relative,
-    weights.mean = scalar_tolerance(selected_weight, verifier_weight),
-    coclustering.mean = scalar_tolerance(
-      selected_rho[["mean"]], verifier_rho[["mean"]]
-    ),
-    coclustering.variance = scalar_tolerance(
-      selected_rho[["variance"]], verifier_rho[["variance"]]
-    )
-  )
-  component_pass <- c(
-    alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
-              refinement[c("K.mean", "K.variance", "K.pmf_l1")]) &&
-      abs(sum(selected_pmf) - 1) <= pmf_mass &&
-      abs(sum(verifier_pmf) - 1) <= pmf_mass,
-    weights = delta[["weights.mean"]] <= refinement[["weights.mean"]],
-    coclustering = all(delta[c(
-      "coclustering.mean", "coclustering.variance"
-    )] <= refinement[c(
-      "coclustering.mean", "coclustering.variance"
-    )])
-  )
-  list(
-    controls = list(
-      absolute_tolerance = absolute,
-      relative_tolerance = relative,
-      pmf_mass_tolerance = pmf_mass
-    ),
-    tolerances = list(diagnostics = list(
-      absolute = absolute,
-      relative = relative,
-      pmf_mass = pmf_mass,
-      refinement = refinement
-    )),
-    residuals = list(diagnostics = delta),
-    selected = list(
-      alpha = list(mean = a / b, CV = 1 / sqrt(a)),
-      K = list(
-        mean = unname(selected_K[["mean"]]),
-        variance = unname(selected_K[["variance"]]),
-        estimand = "K_J",
-        source = "fresh_diagnostics_selected_order",
-        M = orders$M_selected,
-        pmf = selected_pmf
-      ),
-      weights = list(mean = selected_weight),
-      coclustering = as.list(selected_rho)
-    ),
-    verifier = list(
-      alpha = list(mean = a / b, CV = 1 / sqrt(a)),
-      K = list(
-        mean = unname(verifier_K[["mean"]]),
-        variance = unname(verifier_K[["variance"]]),
-        estimand = "K_J",
-        source = "fresh_diagnostics_verifier_evidence",
-        M = orders$M_verify,
-        pmf = verifier_pmf
-      ),
-      weights = list(mean = verifier_weight),
-      coclustering = as.list(verifier_rho)
-    ),
-    component_pass = component_pass
+  # Fresh conditional calculations use the same current engines, evidence
+  # and comparisons as native diagnostics. The source fit remains historical.
+  .diagnostic_canonical_truth(
+    parameters, J, orders$M_selected, orders$M_verify, 1e-10, 1e-8
   )
 }
 
@@ -1717,6 +1493,8 @@
     ),
     trace = NULL,
     resources = list(
+      diagnostic_contract = "component_integration",
+      diagnostic_evidence = truth$evidence,
       component_elapsed_seconds = stats::setNames(
         rep(0, length(.DPPRIOR_DIAGNOSTIC_COMPONENTS)),
         .DPPRIOR_DIAGNOSTIC_COMPONENTS
@@ -1806,6 +1584,7 @@
     raw[["J", exact = TRUE]], source_schema
   )
   orders <- .dpprior_upgrade_recompute_orders(M_verify)
+  source_summary <- .dpprior_upgrade_source_summary(x, source_schema)
   parameters <- .dpprior_new_parameters(a, b, "Gamma(shape=a, rate=b)")
   caught_warnings <- list()
   truth <- tryCatch(
@@ -1835,7 +1614,6 @@
     )
   }
 
-  source_summary <- .dpprior_upgrade_source_summary(x, source_schema)
   component_status <- ifelse(
     truth$component_pass, "converged", "approximate"
   )
@@ -1993,37 +1771,64 @@
 }
 
 
-#' Upgrade a serialized DPprior object conservatively
+#' Check a saved DPprior object or convert a version 1.1 result
 #'
-#' Converts an exactly recognized DPprior 1.1 fit or diagnostics object into
-#' the canonical result schema. A migrated fit never inherits the former
-#' `success` or `converged` claim: it remains approximate and unverified because
-#' v1.1 did not serialize candidate-selection and independent-verifier lineage.
+#' Use this function to inspect a previous analysis. Keep the original
+#' binary file, the call that produced it, and the R and package versions.
+#' For a new analysis, rerun the call with the current package and check
+#' the fit again.
 #'
-#' @param x A canonical object, or an exactly recognized DPprior 1.1 fit or
-#'   diagnostics object.
-#' @param verify Logical. For fits, record a fresh fixed-candidate numerical
-#'   audit without changing the candidate or scientific status. Diagnostics
-#'   migration requires `TRUE` and recomputes all metrics from `a`, `b`, and
-#'   `J`.
-#' @param M_verify Optional current verifier order used only for the fresh
-#'   migration audit or diagnostics recomputation.
-#' @param allow_legacy Logical. When `TRUE`, only migrated A1 and retained
-#'   legacy Dual-Anchor fits may be usable approximations. It never makes an
-#'   A2, hard, or soft result decision-ready.
+#' @param x A saved result, count target or weight target in a supported
+#'   format, or a fit or diagnostics object from DPprior 1.1.
+#' @param verify For a 1.1 fit, check the stored parameter values without
+#'   fitting a new prior. For 1.1 diagnostics, `TRUE` is required to
+#'   recompute the diagnostics from the shape, rate and number of units.
+#' @param M_verify Optional quadrature order for these new calculations.
+#' @param allow_legacy If `TRUE`, conversion can set `recorded_usable`
+#'   in `as.data.frame(fit)` to `TRUE` for a 1.1 A1 approximation
+#'   without attached diagnostics. The achieved count moments must
+#'   be available from the saved fit or from recomputation. The
+#'   `usable` column remains `FALSE`.
 #'
-#' @return A validated canonical object. Current \code{dpprior.result/1},
-#'   \code{dpprior.target/1}, and \code{dpprior.weight-target/1} inputs are
-#'   returned after validation. An exactly recognized 1.1 object is converted
-#'   conservatively and retains explicit migration and quarantine evidence;
-#'   it is never promoted to a verified current calibration merely because a
-#'   fixed-candidate audit succeeds. The input is not modified.
+#' @details
+#' The function checks results marked `dpprior.result/1` or
+#' `dpprior.result/2` and targets marked `dpprior.target/1` or
+#' `dpprior.weight-target/1`. It returns valid objects in these formats
+#' unchanged. For a fit from 2.0.0, read `as.data.frame(fit)$scope`.
+#' A fit recorded as converged can have scope `"history_only"`. An
+#' incomplete fit remains unsuitable for use.
 #'
-#' @details Objects that are not exactly recognized fail closed with a typed
-#'   serialization condition. Refit with the current API when decision-ready
-#'   calibration is required; compatibility views are not scientific fields.
+#' For version 1.1, pass the whole fit when available. A separate
+#' diagnostics object can fail conversion even when recomputation
+#' succeeds. Inspect 1.1 dual-anchor fits in the original environment.
 #'
-#' @seealso \code{\link{DPprior_fit}}, \code{\link{DPprior_target_K}}
+#' Every converted 1.1 fit remains an unverified approximation. In
+#' `as.data.frame(fit)`, `scope` is `"history_only"` and `complete`,
+#' `verified` and `usable` are all `FALSE`. A fresh calculation can
+#' check a stored parameter pair without establishing how it was
+#' chosen. For A2-MN and A2-KL, the converted fit has `parameters = NULL`
+#' and [DPprior_diagnostics()] cannot use it. The same holds for an
+#' A1 fit without saved count moments if `verify = FALSE`. Diagnostics
+#' on a retained A1 pair have scope `"conditional_only"`.
+#' Refit from the original
+#' targets and run the diagnostics on the new fit.
+#'
+#' When moving an analysis between systems, save the object with
+#' `saveRDS()` in binary form. Text conversion can round a stored quantity.
+#' Even when `readRDS()` succeeds, a numerical check on another system
+#' can fail. Leave the original unchanged, refit from the original inputs,
+#' and compare the results before using them.
+#'
+#' @return The checked object or a converted fit or diagnostics object.
+#'   The function leaves `x` unchanged. If it cannot recognize, validate
+#'   or convert the object, it signals an error. An unsupported format
+#'   gives a `dpprior_serialization_error`.
+#'
+#' @examples
+#' target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)
+#' identical(upgrade_DPprior_object(target), target)
+#'
+#' @seealso [DPprior_fit()], [DPprior_target_K()]
 #' @export
 upgrade_DPprior_object <- function(x,
                                    verify = TRUE,
@@ -2037,7 +1842,7 @@ upgrade_DPprior_object <- function(x,
   detected <- .dpprior_detect_schema(x, "auto")
 
   if (detected %in% c(
-    .DPPRIOR_RESULT_SCHEMA_V1,
+    .DPPRIOR_RESULT_SCHEMA_V1, .DPPRIOR_RESULT_SCHEMA_V2,
     .DPPRIOR_TARGET_SCHEMA_V1,
     .DPPRIOR_WEIGHT_TARGET_SCHEMA_V1
   )) {

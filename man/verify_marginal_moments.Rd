@@ -1,29 +1,30 @@
 % Please edit documentation in R/05_moments_marginal.R
 \name{verify_marginal_moments}
 \alias{verify_marginal_moments}
-\title{Verify Marginal Moments Properties}
+\title{Check the range and decomposition of the count moments}
 \usage{
 verify_marginal_moments(J, a, b, verbose = TRUE)
 }
 \arguments{
-\item{J}{Integer; sample size to test.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter to test.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter to test.}
-
-\item{verbose}{Logical; if \code{TRUE}, print detailed results.}
+\item{verbose}{If \code{TRUE}, print the calculations.}
 }
 \value{
-Logical; \code{TRUE} if all verifications pass.
+Invisibly, \code{TRUE} if all four checks pass and \code{FALSE} otherwise.
+These checks do not compare quadrature orders.
 }
 \description{
-Runs verification tests on the marginal moment computations.
+At a single order of 100 nodes, check the mean against the count
+range, the variance and its components for nonnegativity, and the
+coefficient of variation for a finite, nonnegative value. The
+variance components must sum to the variance within \code{1e-10}.
 }
 \examples{
 \dontrun{
-verify_marginal_moments(50, 2.0, 1.0)
-
+DPprior:::verify_marginal_moments(50, 2, 1)
 }
 }
 \keyword{internal}

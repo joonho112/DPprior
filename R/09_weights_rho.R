@@ -30,40 +30,39 @@
 # Conditional Moments Given alpha
 # =============================================================================
 
-#' Conditional Mean of rho Given Alpha
+#' Probability that two units share a cluster at a fixed concentration
 #'
-#' Computes the conditional mean E(rho | alpha) for the co-clustering
-#' probability rho = sum_h w_h^2 under a Dirichlet Process.
+#' Given population weights \eqn{w_h}, two independently drawn units
+#' belong to the same cluster with probability
+#' \eqn{\rho=\sum_{h=1}^{\infty}w_h^2}{rho = sum(h=1,...,Inf) w_h^2}. Average this probability over
+#' the Dirichlet process weights at a fixed concentration.
 #'
-#' @param alpha Numeric vector; concentration parameter(s) (must be positive).
+#' @param alpha One or more finite, positive concentration parameters.
 #'
-#' @return Numeric vector; `E(rho | alpha) = 1/(1+alpha)`.
+#' @return A numeric vector with one mean \eqn{1/(1+\alpha)}{1/(1+alpha)} for each
+#'   value of `alpha`.
 #'
 #' @details
-#' The co-clustering probability rho = sum(w_h^2) over h >= 1 has conditional mean:
-#' \deqn{E[\rho | \alpha] = \frac{1}{1 + \alpha}}
+#' For fixed weights, the probability that the second unit joins the
+#' first is the weight of the first unit's component. This size-biased
+#' weight has a \eqn{\mathrm{Beta}(1,\alpha)}{Beta(1,alpha)} distribution. Its mean
+#' therefore equals the mean of \eqn{\rho}{rho}.
 #'
-#' This equals `E(w1 | alpha)` since w1 ~ Beta(1, alpha) has mean 1/(1+alpha).
-#'
-#' \strong{Interpretation:}
-#' \itemize{
-#'   \item alpha -> 0: E(rho|alpha) -> 1 (all observations in one cluster)
-#'   \item alpha -> Inf: E(rho|alpha) -> 0 (infinitely many small clusters)
-#'   \item alpha = 1: E(rho|alpha) = 0.5 (moderate clustering)
-#' }
+#' The probability approaches one as \eqn{\alpha}{alpha} approaches zero from
+#' above and approaches zero as \eqn{\alpha}{alpha} increases without bound.
+#' At `alpha = 1` the probability is one half.
 #'
 #' @examples
-#' mean_rho_given_alpha(1.0)
 #' mean_rho_given_alpha(c(0.5, 1, 2, 5, 10))
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{var_rho_given_alpha}}, \code{\link{mean_rho}}
-#'
-#' @family co_clustering
-#'
+#' @concept co_clustering
+#' @family functions for co-clustering
 #' @export
 mean_rho_given_alpha <- function(alpha) {
 
@@ -72,17 +71,22 @@ mean_rho_given_alpha <- function(alpha) {
 }
 
 
-#' Conditional Second Moment of rho Given Alpha
+#' Second moment of the probability of sharing a cluster at fixed concentration
 #'
-#' Computes `E(rho^2 | alpha) = (alpha + 6) / ((alpha+1)(alpha+2)(alpha+3))`.
+#' For given population weights, \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2} is the
+#' probability that two independent draws share a cluster. Average
+#' its square over the weights at each fixed concentration.
 #'
-#' @param alpha Numeric vector; concentration parameter(s) (must be positive).
+#' @param alpha One or more finite, positive concentrations.
 #'
-#' @return Numeric vector; `E(rho^2 | alpha)`.
+#' @return A numeric vector with one second moment per concentration,
+#'   \eqn{E(\rho^2\mid\alpha)=(\alpha+6)/\{(\alpha+1)(\alpha+2)(\alpha+3)\}}{E(rho^2 | alpha) = (alpha+6) / ((alpha+1)*(alpha+2)*(alpha+3))}.
+#'   Subtracting the squared conditional mean gives the variance.
 #'
 #' @details
-#' Used internally for variance computation via the identity:
-#' `Var(rho|alpha) = E(rho^2|alpha) - E(rho|alpha)^2`
+#' The calculation uses ratios to avoid a large denominator. For
+#' the variance itself, [var_rho_given_alpha()] avoids the loss of
+#' precision that can arise from subtracting nearly equal moments.
 #'
 #' @keywords internal
 mean_rho_sq_given_alpha <- function(alpha) {
@@ -96,41 +100,46 @@ mean_rho_sq_given_alpha <- function(alpha) {
 }
 
 
-#' Conditional Variance of rho Given Alpha
+#' Variation in the probability of sharing a cluster at fixed concentration
 #'
-#' Computes the conditional variance Var(rho | alpha).
+#' For given weights, \eqn{\rho=\sum_{h=1}^{\infty}w_h^2}{rho = sum(h=1,...,Inf) w_h^2} is the
+#' probability that two independent draws share a cluster. Compute
+#' how much this probability varies across draws of the weights at
+#' the same Dirichlet process concentration.
 #'
-#' @param alpha Numeric vector; concentration parameter(s) (must be positive).
+#' @param alpha One or more finite, positive concentration parameters.
 #'
-#' @return Numeric vector; Var(rho | alpha).
+#' @return A numeric vector with one conditional variance for each
+#'   value of `alpha`.
 #'
 #' @details
-#' The conditional variance is:
-#' \deqn{Var(\rho | \alpha) = \frac{2\alpha}{(1+\alpha)^2(2+\alpha)(3+\alpha)}}
-#'
-#' This is derived from the GEM recursion:
-#' rho = V^2 + (1-V)^2 * rho' where V ~ Beta(1, alpha) and rho' is an
-#' independent copy of rho.
-#'
-#' \strong{Properties:}
-#' \itemize{
-#'   \item Var(rho|alpha) = 0 when alpha -> 0 (degenerate at rho = 1)
-#'   \item Var(rho|alpha) -> 0 when alpha -> Inf (degenerate at rho = 0)
-#'   \item Maximum variance occurs at intermediate alpha
-#' }
+#' The first stick has weight \eqn{V} with distribution
+#' \eqn{\mathrm{Beta}(1,\alpha)}{Beta(1,alpha)}. The remaining weights, rescaled to
+#' sum to one, give an independent copy \eqn{\rho'}{rho'} of \eqn{\rho}{rho}.
+#' Thus \eqn{\rho=V^2+(1-V)^2\rho'}{rho = V^2 + (1-V)^2 * rho'}. Squaring and taking expectations
+#' gives
+#' \deqn{E(\rho^2\mid\alpha)=
+#' \frac{\alpha+6}{(\alpha+1)(\alpha+2)(\alpha+3)}.}{E(rho^2 | alpha) = (alpha+6) / ((alpha+1)*(alpha+2)*(alpha+3)).}
+#' Subtracting the square of the mean \eqn{1/(1+\alpha)}{1/(1+alpha)} gives
+#' \deqn{\mathrm{Var}(\rho\mid\alpha)=
+#' \frac{2\alpha}{(1+\alpha)^2(2+\alpha)(3+\alpha)}.}{Var(rho | alpha) = 2*alpha / ((1+alpha)^2*(2+alpha)*(3+alpha)).}
+#' The variance approaches zero as \eqn{\alpha}{alpha} approaches zero from
+#' above or increases without bound. It reaches its maximum between
+#' these limits.
 #'
 #' @examples
-#' var_rho_given_alpha(2)
-#' var_rho_given_alpha(c(0.5, 1, 2, 5, 10))
+#' # Variation in the probability and variation in a single pair's outcome.
+#' p <- mean_rho_given_alpha(1)
+#' c(probability = var_rho_given_alpha(1), indicator = p * (1 - p))
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{mean_rho_given_alpha}}, \code{\link{var_rho}}
-#'
-#' @family co_clustering
-#'
+#' @concept co_clustering
+#' @family functions for co-clustering
 #' @export
 var_rho_given_alpha <- function(alpha) {
   assert_positive(alpha, "alpha")
@@ -147,143 +156,162 @@ var_rho_given_alpha <- function(alpha) {
 # Marginal Moments (alpha ~ Gamma(a, b))
 # =============================================================================
 
-#' Marginal Mean of rho
+#' Prior probability that two units share a cluster
 #'
-#' Computes E(rho | a, b) when alpha ~ Gamma(a, b) (shape-rate).
+#' Average the probability that two independent draws from the same
+#' population share a cluster, first over the Dirichlet process weights
+#' and then over the Gamma prior on the concentration \eqn{\alpha}{alpha}.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return Numeric; `E(rho | a, b)`.
+#' @return One probability. The function raises an error if it cannot
+#'   verify the numerical calculation independently.
 #'
 #' @details
-#' Uses Gauss-Laguerre quadrature via \code{integrate_gamma}. A key identity is
-#' `E(rho | alpha) = E(w1 | alpha) = 1/(1+alpha)`, so `E(rho | a, b)` equals
-#' `E(w1 | a, b)` (but the full distributions differ).
+#' Given the population weights, the probability is
+#' \eqn{\rho=\sum_{h=1}^{\infty}w_h^2}{rho = sum(h=1,...,Inf) w_h^2}. Its conditional mean given
+#' \eqn{\alpha}{alpha} is \eqn{1/(1+\alpha)}{1/(1+alpha)}. The marginal mean averages
+#' this expression over the prior. Fixing `alpha` at `a / b` generally
+#' gives a different answer.
 #'
-#' The result is the marginal probability that two exchangeable units share a
-#' cluster, averaged over both the random DP weights and the Gamma hyperprior.
-#' No qualitative category or action threshold is imposed by this function.
+#' The size-biased weight of a random unit's component has the same
+#' mean as \eqn{\rho}{rho}, though the two distributions differ. Whether
+#' the probability is plausible depends on the units being clustered.
+#'
+#' The function checks the quadrature result using the Gamma Laplace
+#' transform. If these calculations disagree, the Laplace integral
+#' can replace the quadrature result after a separate check by
+#' integration over \eqn{\log\alpha}{log(alpha)}.
 #'
 #' @examples
-#' mean_rho(a = 2, b = 1)
-#' mean_rho(a = 1.6, b = 1.22)
+#' # Compare a random concentration with one fixed at its prior mean.
+#' c(mixed = mean_rho(a = 2, b = 1), fixed = mean_rho_given_alpha(2))
+#' mean_w1(a = 2, b = 1)
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{var_rho}}, \code{\link{cv_rho}}, \code{\link{mean_w1}}
+#' @seealso [mean_w1()]
 #'
-#' @family co_clustering
-#'
+#' @concept co_clustering
+#' @family functions for co-clustering
 #' @export
 mean_rho <- function(a, b, M = .QUAD_NODES_DEFAULT) {
   assert_positive(a, "a")
   assert_positive(b, "b")
-
-  integrate_gamma(function(alpha) 1 / (1 + alpha), a, b, M)
+  .dp_weight_scalar(a, b, M, "mean")
 }
 
 
-#' Marginal Second Moment of rho
+#' Prior second moment of the probability of sharing a cluster
 #'
-#' Computes `E(rho^2 | a, b)` by mixing `E(rho^2 | alpha)` over alpha ~ Gamma(a, b).
+#' Average the squared probability \eqn{\rho^2}{rho^2} over the Dirichlet
+#' process weights and the Gamma prior on the concentration. For
+#' given weights, \eqn{\rho}{rho} is the probability that two independent
+#' draws share a cluster.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior on concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return Numeric; `E(rho^2 | a, b)`.
+#' @return One second moment, \eqn{E(\rho^2)}{E(rho^2)}. The calculation adds
+#'   the prior variance to the square of the prior mean. It raises an
+#'   error if either moment cannot be verified.
 #'
 #' @keywords internal
 mean_rho_sq <- function(a, b, M = .QUAD_NODES_DEFAULT) {
   assert_positive(a, "a")
   assert_positive(b, "b")
-
-  integrate_gamma(mean_rho_sq_given_alpha, a, b, M)
+  moments <- .dp_weight_moments(a, b, M, components = "var_rho")
+  .dp_weight_require(moments)
+  moments$value[["mean"]]^2 + moments$value[["var_rho"]]
 }
 
 
-#' Marginal Variance of rho
+#' Prior variance of the probability of sharing a cluster
 #'
-#' Computes Var(rho | a, b) when alpha ~ Gamma(a, b) (shape-rate).
+#' Compute the variance of \eqn{\rho=\sum_{h=1}^{\infty}w_h^2}{rho = sum(h=1,...,Inf) w_h^2} across
+#' draws of the Dirichlet process weights and their concentration.
+#' For given weights, \eqn{\rho}{rho} is the probability that two independent
+#' draws belong to the same cluster.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior on the concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return Numeric; Var(rho | a, b).
+#' @return One variance. The function raises an error if it cannot
+#'   verify the numerical calculation independently.
 #'
 #' @details
-#' Uses the law of total variance:
-#' \deqn{Var(\rho | a, b) = E[Var(\rho | \alpha)] + Var(E[\rho | \alpha])}
+#' The law of total variance gives
+#' \deqn{\mathrm{Var}(\rho)=E\{\mathrm{Var}(\rho\mid\alpha)\}
+#' +\mathrm{Var}\{E(\rho\mid\alpha)\}.}{Var(rho) = E[Var(rho | alpha)] + Var[E(rho | alpha)].}
+#' The first term averages [var_rho_given_alpha()] over the Gamma
+#' prior. The second measures how much the conditional mean
+#' \eqn{1/(1+\alpha)}{1/(1+alpha)} varies under that prior.
 #'
-#' where:
-#' \itemize{
-#'   \item `Var(rho | alpha) = 2*alpha / ((1+alpha)^2*(2+alpha)*(3+alpha))`
-#'   \item `E(rho | alpha) = 1/(1+alpha)`
-#' }
-#'
-#' \strong{Note:} Unlike E(rho), Var(rho) != Var(w1) in general, because
-#' the conditional variances differ.
+#' The size-biased weight of a random unit's component has the same
+#' conditional mean as \eqn{\rho}{rho} but a different conditional variance.
+#' The marginal variances therefore differ as well.
 #'
 #' @examples
-#' var_rho(a = 2, b = 1)
+#' c(pair_probability = var_rho(a = 2, b = 1),
+#'   size_biased_weight = var_w1(a = 2, b = 1))
 #'
 #' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 #'
-#' @seealso \code{\link{mean_rho}}, \code{\link{cv_rho}}, \code{\link{var_w1}}
+#' @seealso [var_w1()]
 #'
-#' @family co_clustering
-#'
+#' @concept co_clustering
+#' @family functions for co-clustering
 #' @export
 var_rho <- function(a, b, M = .QUAD_NODES_DEFAULT) {
   assert_positive(a, "a")
   assert_positive(b, "b")
-
-  # Use a centered law-of-total-variance calculation.  Subtracting
-  # E[m(alpha)^2] - E[m(alpha)]^2 loses the between-alpha component when the
-  # hyperprior is concentrated, even though every component is non-negative.
-  quad <- build_gamma_quadrature(a, b, M)
-  weights <- quad$weights_normalized
-  conditional_mean <- mean_rho_given_alpha(quad$alpha_nodes)
-  marginal_mean <- .quadrature_weighted_sum(weights, conditional_mean)
-  within_alpha <- .quadrature_weighted_sum(
-    weights, var_rho_given_alpha(quad$alpha_nodes)
-  )
-  between_alpha <- .quadrature_weighted_sum(
-    weights, (conditional_mean - marginal_mean)^2
-  )
-
-  as.numeric(within_alpha + between_alpha)
+  .dp_weight_scalar(a, b, M, "var_rho")
 }
 
 
-#' Coefficient of Variation of rho
+#' Coefficient of variation of the probability of sharing a cluster
 #'
-#' Computes CV(rho) = SD(rho) / E(rho) under alpha ~ Gamma(a, b).
+#' For given population weights, \eqn{\rho}{rho} is the probability that
+#' two independent draws share a cluster. Divide its prior standard
+#' deviation by its prior mean, allowing both the weights and the
+#' Dirichlet process concentration to vary.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior on the concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return Numeric; coefficient of variation.
+#' @return One ratio, \eqn{\sqrt{\mathrm{Var}(\rho)}/E(\rho)}{sqrt(Var(rho))/E(rho)}.
+#'   The function raises an error if it cannot verify the moments.
 #'
 #' @examples
 #' cv_rho(a = 2, b = 1)
-#' cv_rho(a = 1.6, b = 1.22)
+#' sqrt(var_rho(2, 1)) / mean_rho(2, 1)
 #'
-#' @seealso \code{\link{mean_rho}}, \code{\link{var_rho}}
-#'
-#' @family co_clustering
-#'
+#' @concept co_clustering
+#' @family functions for co-clustering
 #' @export
 cv_rho <- function(a, b, M = .QUAD_NODES_DEFAULT) {
-  sqrt(var_rho(a, b, M)) / mean_rho(a, b, M)
+  assert_positive(a, "a")
+  assert_positive(b, "b")
+  moments <- .dp_weight_moments(a, b, M, components = "var_rho")
+  .dp_weight_require(moments)
+  sqrt(moments$value[["var_rho"]]) / moments$value[["mean"]]
 }
 
 
@@ -291,49 +319,60 @@ cv_rho <- function(a, b, M = .QUAD_NODES_DEFAULT) {
 # Summary Functions
 # =============================================================================
 
-#' Summary Statistics for rho Distribution
+#' Summarize the prior probability of sharing a cluster
 #'
-#' Computes comprehensive summary statistics for the co-clustering probability
-#' rho under the hierarchical prior alpha ~ Gamma(a, b).
+#' Given the population weights, \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2} is the
+#' probability that two independent draws belong to the same cluster.
+#' Summarize its variation over the weights and the Gamma prior on
+#' the concentration. Compare this with fixing the concentration at
+#' its prior mean.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; selected quadrature order. Default is 80.
-#' @param M_verify Optional independent verification order. When omitted and
-#'   available, the package-wide minimum refinement order is used.
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; if \code{TRUE}, require verified rho moments.
-#'
-#' @return A list of class "rho_summary" containing:
-#'   \describe{
-#'     \item{mean}{E(rho | a, b)}
-#'     \item{var}{Var(rho | a, b)}
-#'     \item{sd}{SD(rho | a, b) = sqrt(Var)}
-#'     \item{cv}{Coefficient of variation SD/mean}
-#'     \item{status, usable, verified, message}{Numerical verification state}
-#'     \item{estimand, label, units}{Explicit estimand metadata}
-#'     \item{params}{List of input parameters (a, b)}
-#'     \item{alpha_prior}{Summary of the alpha prior (mean, sd, cv)}
-#'     \item{conditional_at_alpha_mean}{Conditional moments evaluated at E(alpha)}
-#'     \item{verification, provenance}{Quadrature comparison and method metadata}
-#'   }
+#' @param a Positive, finite shape of the Gamma prior.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80. Use at most 256 to allow a higher-order check.
+#' @param M_verify Number of nodes for the check, an integer from
+#'   `max(2 * M, M + 40)` to 512. The default uses the lower limit
+#'   if available. For `M > 256`, leave this argument `NULL` and
+#'   `strict = FALSE` to inspect an unverified calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for comparing the moments. The defaults are `1e-10` and `1e-8`.
+#' @param strict If `TRUE`, stop when the check is unavailable or the
+#'   moments cannot be verified. By default the function warns and
+#'   returns the unverified summary for inspection.
 #'
 #' @details
-#' The co-clustering probability rho indicates how likely two randomly
-#' chosen observations are to belong to the same cluster a priori.
+#' The function compares quadrature results at two orders and checks
+#' them against a Gamma Laplace integral. If quadrature fails, a separate
+#' integration over \eqn{\log\alpha}{log(alpha)} must confirm the Laplace result
+#' before it can be used. For each comparison, the tolerance is at most
+#' `1e-10`. The checks also account for numerical uncertainty and limit
+#' relative discrepancies for small moments.
 #'
-#' The \code{conditional_at_alpha_mean} component provides a "plug-in" estimate
-#' for comparison: what the moments would be if alpha were fixed at its prior
-#' mean. The function reports numerical values and verification status only;
-#' scientific action thresholds must be supplied explicitly by an analysis
-#' policy rather than inferred from uncalibrated labels.
+#' @return A `rho_summary` list. The marginal `mean`, `var`, `sd` and
+#'   `cv` describe \eqn{\rho}{rho}. The list `params` holds the Gamma shape
+#'   and rate. The list `alpha_prior` gives the mean, standard deviation
+#'   and coefficient of variation of the concentration.
+#'
+#'   The list `conditional_at_alpha_mean` gives `alpha = a / b` and the
+#'   conditional mean and variance of \eqn{\rho}{rho} at that concentration.
+#'   These entries are `NA` if the prior mean cannot be represented as
+#'   a finite, positive number.
+#'
+#'   Check `status`, `verified` and `usable` before using the results.
+#'   For `"approximate"` both flags are `FALSE`. Read `message` and
+#'   examine `verification` for each moment. The field `method` names
+#'   the calculation and `provenance$evidence` retains the comparisons.
+#'   The fields `estimand`, `label` and `units` identify the probability.
+#'   These checks concern numerical accuracy. The plausibility of the
+#'   probability depends on the study.
 #'
 #' @examples
-#' summary_rho(a = 2, b = 1)
-#' summary_rho(a = 1.6, b = 1.22)
+#' s <- summary_rho(a = 2, b = 1, strict = TRUE)
+#' s[c("status", "verified", "usable")]
+#' c(mixed = s$mean, fixed = s$conditional_at_alpha_mean$mean)
 #'
-#' @seealso \code{\link{mean_rho}}, \code{\link{var_rho}}, \code{\link{summary_w1}}
-#'
+#' @seealso [mean_rho()], [var_rho()], [summary_w1()]
 #' @export
 summary_rho <- function(
     a, b, M = .QUAD_NODES_DEFAULT, M_verify = NULL,
@@ -346,6 +385,7 @@ summary_rho <- function(
     b, "b", lower = 0, lower_open = TRUE,
     .subclass = "dpprior_gamma_parameter_error"
   )
+  strict <- .dpprior_validate_control(strict, "strict", type = "logical")
   controls <- .marginal_verification_controls(
     M, M_verify, abs_tol, rel_tol, strict = FALSE
   )
@@ -363,41 +403,16 @@ summary_rho <- function(
     )
   }
 
-  # Marginal moments
-  mean_val <- mean_rho(a, b, controls$M)
-  var_val <- var_rho(a, b, controls$M)
+  moments <- .rho_verified_pair(a, b, controls)
+  mean_val <- moments$value[["mean"]]
+  var_val <- moments$value[["var_rho"]]
   sd_val <- sqrt(var_val)
-  mean_verification <- var_verification <- NULL
-  if (!is.null(controls$M_verify)) {
-    mean_verification <- mean_rho(a, b, controls$M_verify)
-    var_verification <- var_rho(a, b, controls$M_verify)
-  }
-  audit <- function(selected, verification) {
-    difference <- if (is.null(verification)) NA_real_ else {
-      abs(selected - verification)
-    }
-    tolerance <- if (is.null(verification)) NA_real_ else {
-      controls$abs_tol + controls$rel_tol *
-        max(abs(selected), abs(verification))
-    }
-    list(
-      selected = as.numeric(selected),
-      verification = if (is.null(verification)) NA_real_ else {
-        as.numeric(verification)
-      },
-      difference = difference,
-      tolerance = tolerance,
-      passed = if (is.null(verification)) NA else {
-        is.finite(difference) && difference <= tolerance
-      }
-    )
-  }
-  mean_audit <- audit(mean_val, mean_verification)
-  var_audit <- audit(var_val, var_verification)
-  verified <- isTRUE(mean_audit$passed) && isTRUE(var_audit$passed)
+  mean_audit <- moments$audit$mean
+  var_audit <- moments$audit$var_rho
+  verified <- moments$verified
   status <- if (verified) "converged" else "approximate"
   message <- if (verified) {
-    "rho mean and variance passed higher-order quadrature verification"
+    "rho mean and variance passed independent verification"
   } else {
     "rho moments are unverified or disagree at the required refinement order"
   }
@@ -408,10 +423,12 @@ summary_rho <- function(
         "dpprior_rho_convergence_error", "dpprior_numerical_error",
         "dpprior_error", "error"
       ),
-      result = list(mean = mean_audit, variance = var_audit),
+      result = list(mean = mean_audit, variance = var_audit, evidence = moments$evidence),
       code = "rho_quadrature_disagreement"
     ))
   }
+
+  if (!verified) warning(message, call. = FALSE)
 
   # alpha prior summary
   alpha_mean <- a / b
@@ -419,8 +436,13 @@ summary_rho <- function(
   alpha_cv <- 1 / sqrt(a)
 
   # Conditional moments at E[alpha] (plug-in estimate)
-  cond_mean <- mean_rho_given_alpha(alpha_mean)
-  cond_var <- var_rho_given_alpha(alpha_mean)
+  # The plug-in comparison can exceed machine range even when the
+  # independently integrated marginal distribution is well resolved.
+  plugin_ok <- is.finite(alpha_mean) && alpha_mean > 0
+  cond_mean <- if (plugin_ok) mean_rho_given_alpha(alpha_mean) else NA_real_
+  cond_var <- if (plugin_ok) var_rho_given_alpha(alpha_mean) else NA_real_
+  if (!plugin_ok) alpha_mean <- NA_real_
+  if (!is.finite(alpha_sd) || alpha_sd == 0) alpha_sd <- NA_real_
 
   result <- list(
     status = status,
@@ -445,31 +467,63 @@ summary_rho <- function(
       mean = cond_mean,
       var = cond_var
     ),
-    method = "gauss-laguerre-marginal-moments",
+    method = moments$label,
     verification = list(mean = mean_audit, variance = var_audit),
-    provenance = list(
+    provenance = c(list(
       schema_version = 2L,
-      selected_method = "gauss_laguerre",
-      selected_order = controls$M,
-      verification_order = controls$M_verify,
-      verification_order_required = controls$M_verification_required,
-      verification_available = controls$verification_available,
-      is_fallback = FALSE
-    )
+      plugin_available = plugin_ok
+    ), moments$provenance)
   )
 
   class(result) <- "rho_summary"
   result
 }
 
+# Keep the selected value and its actual verifier together. Two scalar
+# calls can independently return the very same Laplace replacement.
+.rho_verified_pair <- function(a, b, controls) {
+  x <- .dp_weight_moments(
+    a, b, controls$M, controls$M_verify, components = "var_rho",
+    abs_tol = controls$abs_tol, rel_tol = controls$rel_tol, require_order = TRUE
+  )
+  x$label <- if (x$is_fallback) "log-laplace-marginal-moments" else
+    "gauss-laguerre-marginal-moments"
+  x$provenance <- list(
+    selected_method = if (x$is_fallback) x$method else "gauss_laguerre",
+    verification_method = if (x$is_fallback) x$evidence$fallback_verifier$engine else
+      if (!is.na(x$evidence$orders$used)) "gauss_laguerre",
+    evidence = x$evidence,
+    selected_order = if (!x$is_fallback) controls$M,
+    verification_order = if (!x$is_fallback && !is.null(controls$M_verify))
+      x$evidence$orders$used,
+    verification_order_required = controls$M_verification_required,
+    verification_available = controls$verification_available,
+    is_fallback = x$is_fallback
+  )
+  x
+}
 
-#' Print Method for rho_summary Objects
+
+#' Print a summary of the probability of sharing a cluster
 #'
-#' @param x An object of class "rho_summary".
-#' @param digits Integer; number of digits for printing.
-#' @param ... Additional arguments (ignored).
+#' Display the numerical checks and compare the marginal distribution
+#' of \eqn{\rho}{rho} with its distribution at the prior mean concentration.
 #'
-#' @return Invisibly returns the input object.
+#' @param x A result from [summary_rho()].
+#' @param digits Decimal places for the marginal mean and standard
+#'   deviation of \eqn{\rho}{rho} and the conditional mean and variance.
+#'   The default is four. The Gamma parameters, concentration mean
+#'   and standard deviation always use four decimal places. Both
+#'   coefficients of variation are percentages with one decimal place.
+#' @param ... Unused.
+#'
+#' @return `x`, invisibly. The stored coefficients of variation are
+#'   ratios and all values retain their original precision.
+#'
+#' @examples
+#' s <- summary_rho(a = 2, b = 1)
+#' print(s, digits = 2)
+#' s$cv
 #'
 #' @export
 print.rho_summary <- function(x, digits = 4, ...) {
@@ -509,24 +563,28 @@ print.rho_summary <- function(x, digits = 4, ...) {
 # Verification Functions
 # =============================================================================
 
-#' Verify the Identity E(w1) = E(rho)
+#' Check the mean identity for a size-biased weight and the pair probability
 #'
-#' Checks the mean identity `E(w1 | a, b) = E(rho | a, b)`, which follows from
-#' `E(rho | alpha) = E(w1 | alpha) = 1/(1+alpha)`.
+#' The weight of a random unit's component and the probability
+#' \eqn{\rho}{rho} that two independent draws share a cluster both have
+#' conditional mean \eqn{1/(1+\alpha)}{1/(1+alpha)}. Averaging over the same Gamma
+#' prior preserves this equality.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param tol Numeric; absolute tolerance. Default is 1e-10.
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior on concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param tol Absolute tolerance for the means. The default is `1e-10`.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return Logical; TRUE if the identity holds within tolerance.
+#' @return One logical value. It is `TRUE` when the values returned by
+#'   [mean_w1()] and [mean_rho()] differ by less than `tol`. Both use
+#'   the same numerical calculation for the mean.
 #'
 #' @examples
 #' \dontrun{
-#' verify_w1_rho_identity(2, 1)
-#' verify_w1_rho_identity(1.6, 1.22)
+#' DPprior:::verify_w1_rho_identity(2, 1)
+#' DPprior:::verify_w1_rho_identity(1.6, 1.22)
 #' }
-#'
 #' @keywords internal
 verify_w1_rho_identity <- function(a, b, tol = 1e-10, M = .QUAD_NODES_DEFAULT) {
   assert_positive(a, "a")
@@ -536,17 +594,30 @@ verify_w1_rho_identity <- function(a, b, tol = 1e-10, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Verify Variance Decomposition
+#' Check the two contributions to the prior variance of the pair probability
 #'
-#' Verifies the law of total variance decomposition for Var(rho).
+#' Compare [var_rho()] with the sum of the mean conditional variance
+#' and the variance of the conditional mean,
+#' \deqn{E\{\mathrm{Var}(\rho\mid\alpha)\}+
+#' \mathrm{Var}\{1/(1+\alpha)\}.}{E[Var(rho | alpha)] + Var[1/(1+alpha)].}
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param tol Numeric; tolerance for comparison. Default is 1e-10.
-#' @param M Integer; number of quadrature nodes. Default is 80.
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param a Positive, finite shape of the Gamma prior on concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param tol Absolute tolerance for the difference. The default is `1e-10`.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
+#' @param verbose If `TRUE`, print both terms, their sum, the prior
+#'   variance and the result. The default is `FALSE`.
 #'
-#' @return Logical; TRUE if decomposition holds within tolerance.
+#' @return One logical value. It is `TRUE` when the absolute difference
+#'   is strictly less than `tol`.
+#'
+#' @details
+#' The comparison uses [integrate_gamma()] at order `M` for the first
+#' term and the mean of \eqn{1/(1+\alpha)^2}{1/(1+alpha)^2}. It subtracts the square
+#' of [mean_rho()] to obtain the second term. At too low an order this
+#' difference can be negative. A failed numerical comparison can reflect
+#' inaccurate quadrature.
 #'
 #' @keywords internal
 verify_rho_variance_decomposition <- function(a, b, tol = 1e-10,
@@ -579,14 +650,17 @@ verify_rho_variance_decomposition <- function(a, b, tol = 1e-10,
 }
 
 
-#' Verify Conditional Variance Formula
+#' Check the variance of the pair probability at fixed concentrations
 #'
-#' Verifies that `Var(rho|alpha) = E(rho^2|alpha) - E(rho|alpha)^2`.
+#' Compare [var_rho_given_alpha()] with the difference
+#' \eqn{E(\rho^2\mid\alpha)-E(\rho\mid\alpha)^2}{E(rho^2 | alpha)-E(rho | alpha)^2}. The latter calculation
+#' can lose precision when the two terms are close.
 #'
-#' @param alpha Numeric; concentration parameter (must be positive).
-#' @param tol Numeric; tolerance for comparison. Default is 1e-12.
+#' @param alpha One or more finite, positive concentrations.
+#' @param tol Absolute tolerance for each difference. The default is `1e-12`.
 #'
-#' @return Logical; TRUE if formula holds.
+#' @return A logical vector with one result per concentration. Each
+#'   entry is `TRUE` if the absolute difference is less than `tol`.
 #'
 #' @keywords internal
 verify_rho_conditional_variance <- function(alpha, tol = 1e-12) {
@@ -603,39 +677,38 @@ verify_rho_conditional_variance <- function(alpha, tol = 1e-12) {
 # Comparison Functions
 # =============================================================================
 
-#' Compare rho and w1 Distributions
+#' Compare the probability of sharing a cluster with a size-biased weight
 #'
-#' Compares the marginal distributions of rho and w1 under the same
-#' hyperprior alpha ~ Gamma(a, b).
+#' Compare the prior moments of \eqn{\rho}{rho}, the probability that two
+#' independent draws share a cluster given the weights, and \eqn{w_1},
+#' the weight of a random unit's component. Both calculations use
+#' the same Gamma prior on the concentration.
 #'
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param M Integer; number of quadrature nodes. Default is 80.
+#' @param a Positive, finite shape of the Gamma prior on concentration.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param M Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+#'   The default is 80.
 #'
-#' @return A list containing:
-#'   \describe{
-#'     \item{mean_rho}{E(rho)}
-#'     \item{mean_w1}{E(w1)}
-#'     \item{mean_equal}{Logical; whether means are equal}
-#'     \item{var_rho}{Var(rho)}
-#'     \item{var_w1}{Var(w1)}
-#'     \item{var_ratio}{Var(rho) / Var(w1)}
-#'   }
+#' @return A list with `mean_rho`, `mean_w1`, `var_rho` and `var_w1`.
+#'   The entry `mean_equal` is `TRUE` if the absolute difference in
+#'   means is less than `1e-10`. The entry `var_ratio` gives `var_rho`
+#'   divided by `var_w1`.
 #'
 #' @details
-#' While E(rho) = E(w1), the variances differ because:
-#' \itemize{
-#'   \item `Var(rho | alpha) = 2*alpha / ((1+alpha)^2*(2+alpha)*(3+alpha))`
-#'   \item `Var(w1 | alpha) = alpha / ((1+alpha)^2*(2+alpha))`
-#' }
-#'
-#' Generally, Var(rho) < Var(w1) because rho averages over all squared weights.
+#' Both conditional means equal \eqn{1/(1+\alpha)}{1/(1+alpha)}. The conditional
+#' variance of the size-biased weight is
+#' \eqn{\alpha/\{(1+\alpha)^2(2+\alpha)\}}{alpha / ((1+alpha)^2 * (2+alpha))}. The conditional variance
+#' of \eqn{\rho}{rho} is
+#' \eqn{2\alpha/\{(1+\alpha)^2(2+\alpha)(3+\alpha)\}}{2*alpha / ((1+alpha)^2 * (2+alpha) * (3+alpha))}. Their
+#' ratio, taking the variance of \eqn{\rho}{rho} as the numerator, is
+#' \eqn{2/(3+\alpha)}{2/(3+alpha)}. Averaging over \eqn{\alpha}{alpha} and
+#' adding the same variance of the conditional mean to each gives
+#' a smaller marginal variance for \eqn{\rho}{rho}.
 #'
 #' @examples
 #' \dontrun{
-#' compare_rho_w1(a = 2, b = 1)
-#' compare_rho_w1(a = 1.6, b = 1.22)
-#'
+#' DPprior:::compare_rho_w1(a = 2, b = 1)
+#' DPprior:::compare_rho_w1(a = 1.6, b = 1.22)
 #' }
 #' @keywords internal
 compare_rho_w1 <- function(a, b, M = .QUAD_NODES_DEFAULT) {
@@ -674,60 +747,62 @@ compare_rho_w1 <- function(a, b, M = .QUAD_NODES_DEFAULT) {
   exp(log_bound)
 }
 
-#' Random Generation from rho Distribution
+#' Simulate the prior probability of sharing a cluster
 #'
-#' Generates random samples from the rho = sum w_h^2 distribution by
-#' stick-breaking simulation.
+#' Draw population weights under a Dirichlet process with a Gamma
+#' prior on its concentration. Each draw gives an approximation to
+#' \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2}, the probability that two independent draws
+#' from that population belong to the same cluster.
 #'
-#' @param n Integer; number of samples to generate.
-#' @param a Numeric; shape parameter of the Gamma prior on alpha (a > 0).
-#' @param b Numeric; rate parameter of the Gamma prior on alpha (b > 0).
-#' @param n_sticks Integer; minimum number of sticks generated for each draw.
-#'   The sampler continues adaptively when the remaining squared mass is above
-#'   \code{remainder_tol}. Default is 500.
-#' @param remainder_tol Numeric; maximum allowed deterministic upper bound on
-#'   the omitted contribution to rho. Because all ungenerated weights sum to
-#'   remainder \eqn{R}, their contribution satisfies
-#'   \eqn{0 <= \sum_{\mathrm{tail}} w_h^2 <= R^2}. Default is \code{1e-10}.
-#' @param max_sticks Integer; hard per-draw stick ceiling. Default is 100,000.
-#' @param strict Logical; if \code{TRUE} (the default), reaching
-#'   \code{max_sticks} before the remainder contract is met raises a typed
-#'   \code{dpprior_rho_truncation_error}. If \code{FALSE}, the finite lower
-#'   approximation is returned with status \code{"approximate"} and its
-#'   deterministic remainder bound in the \code{"rrho_diagnostics"}
-#'   attribute.
-#'
-#' @return Numeric vector of length n. The \code{"rrho_diagnostics"} attribute
-#'   records the adaptive method, status, tolerance, sticks used, and the
-#'   per-draw deterministic omitted-rho bounds on both ordinary and log scales.
-#'   When a positive bound is smaller than the floating-point range, its
-#'   ordinary-scale representation is rounded upward to the smallest positive
-#'   double rather than silently reported as zero.
+#' @param n Positive integer giving the number of simulated probabilities.
+#' @param a Positive, finite shape of the Gamma prior.
+#' @param b Positive, finite rate of the Gamma prior.
+#' @param n_sticks Minimum number of weights per draw, an integer from
+#'   10 to `max_sticks`. The default is 500.
+#' @param remainder_tol Tolerance for the contribution of omitted
+#'   weights, greater than zero and at most one. The default is `1e-10`.
+#' @param max_sticks Maximum number of weights per draw, an integer
+#'   from `n_sticks` to 10000000. The default is 100000.
+#' @param strict If `TRUE` (the default), stop at the first draw that
+#'   reaches `max_sticks` without meeting the tolerance. The error
+#'   `dpprior_rho_truncation_error` records the draw and its bound.
+#'   With `FALSE` the function retains the partial sums for inspection.
 #'
 #' @details
-#' Uses the hierarchical representation:
-#' \enumerate{
-#'   \item alpha ~ Gamma(a, b)
-#'   \item v_h | alpha ~ Beta(1, alpha) independently
-#'   \item w_1 = v_1, w_h = v_h * prod(1 - v_l) for l < h
-#'   \item Generate at least \code{n_sticks} terms and continue until the
-#'     unallocated remainder \eqn{R} obeys \eqn{R^2 <= remainder_tol}
-#'   \item Return the partial sum; its omitted contribution is in
-#'     \eqn{[0,R^2]}
-#' }
+#' For each simulation, draw \eqn{\alpha}{alpha} from the Gamma prior and
+#' then draw independent \eqn{V_h} from \eqn{\mathrm{Beta}(1,\alpha)}{Beta(1,alpha)}.
+#' Starting with \eqn{R_0=1}, set \eqn{w_h=R_{h-1}V_h}{w_h = R_(h-1) * V_h} and
+#' \eqn{R_h=R_{h-1}(1-V_h)}{R_h = R_(h-1) * (1-V_h)} for \eqn{h=1,2,\ldots}{h=1,2,...}.
 #'
-#' Thus finite-stick error is controlled draw by draw rather than being
-#' silently discarded. Useful for Monte Carlo validation of analytical
-#' formulas.
+#' After \eqn{H} weights, the omitted contribution satisfies
+#' \deqn{0\leq \rho-\sum_{h=1}^H w_h^2 \leq R_H^2.}{0 <= rho - sum(h=1,...,H) w_h^2 <= R_H^2.}
+#' Once `n_sticks` weights have been included, the function continues
+#' until this upper bound meets the tolerance or it reaches `max_sticks`.
+#' The bound applies to each partial sum. Monte Carlo error in the
+#' average of the draws depends on the number of simulations.
+#'
+#' @return A numeric vector of `n` partial sums. Its `"rrho_diagnostics"`
+#'   attribute records the method and tolerance. It gives
+#'   `sticks_used`, `remainder_bounds` and
+#'   `log_remainder_bounds` in draw order. A positive bound too small
+#'   to represent is rounded up to the smallest positive double.
+#'
+#'   The status is `"converged"` when every draw meets the tolerance.
+#'   Otherwise, with `strict = FALSE` the status is `"approximate"`,
+#'   `verified` and `usable` are `FALSE` and `failed_indices` gives the
+#'   positions of the draws that missed the tolerance, starting at one.
 #'
 #' @examples
 #' set.seed(42)
-#' rho_samples <- rrho(1000, a = 2, b = 1)
-#' mean(rho_samples)
-#' mean_rho(a = 2, b = 1)
+#' rho <- rrho(1000, a = 2, b = 1)
+#' info <- attr(rho, "rrho_diagnostics")
+#' info[c("status", "max_remainder_bound")]
 #'
-#' @seealso \code{\link{rw1}} for w1 random generation
+#' # Compare a simulated mean and its Monte Carlo standard error with the integral.
+#' c(simulated = mean(rho), mcse = sd(rho) / sqrt(length(rho)),
+#'   integrated = mean_rho(a = 2, b = 1))
 #'
+#' @seealso [mean_rho()], [rw1()]
 #' @export
 rrho <- function(n, a, b, n_sticks = 500L, remainder_tol = 1e-10,
                  max_sticks = 100000L, strict = TRUE) {
@@ -916,27 +991,27 @@ rrho <- function(n, a, b, n_sticks = 500L, remainder_tol = 1e-10,
 # Grid Computation (for visualization)
 # =============================================================================
 
-#' Compute rho Conditional Moments on alpha Grid
+#' Compare the probability of sharing a cluster across concentrations
 #'
-#' Computes conditional mean and variance of rho on a grid of alpha values.
-#' Useful for visualization of how rho varies with alpha.
+#' For each fixed concentration, summarize how the probability that
+#' two independent draws share a cluster varies across draws of the
+#' Dirichlet process weights.
 #'
-#' @param alpha_grid Numeric vector; grid of alpha values.
-#'   Default is \code{seq(0.1, 10, length.out = 100)}.
+#' @param alpha_grid One or more finite, positive concentrations.
+#'   The default gives 100 equally spaced values from 0.1 to 10.
 #'
-#' @return A data frame with columns:
-#'   \describe{
-#'     \item{alpha}{Grid points}
-#'     \item{mean}{E(rho | alpha)}
-#'     \item{var}{Var(rho | alpha)}
-#'     \item{sd}{SD(rho | alpha)}
-#'   }
+#' @return A data frame with one row per concentration in the order
+#'   supplied. The column `alpha` gives the concentration. The columns
+#'   `mean`, `var` and `sd` give the conditional mean, variance and
+#'   standard deviation of \eqn{\rho=\sum_h w_h^2}{rho = sum over h of w_h^2}.
 #'
 #' @examples
-#' df <- rho_conditional_grid()
-#' plot(df$alpha, df$mean, type = "l",
-#'      xlab = expression(alpha), ylab = expression(E(rho)))
+#' rho_conditional_grid(c(0.5, 1, 2))
+#' g <- rho_conditional_grid()
+#' plot(g$alpha, g$mean, type = "l", xlab = expression(alpha),
+#'      ylab = "Probability that two units share a cluster")
 #'
+#' @seealso [mean_rho_given_alpha()], [var_rho_given_alpha()]
 #' @export
 rho_conditional_grid <- function(alpha_grid = seq(0.1, 10, length.out = 100)) {
   assert_positive(alpha_grid, "alpha_grid")

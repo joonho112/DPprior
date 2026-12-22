@@ -1,7 +1,7 @@
 % Please edit documentation in R/05_moments_marginal.R
 \name{K_moments}
 \alias{K_moments}
-\title{Convenience Wrapper for Marginal Moments}
+\title{Return the prior mean and variance of the cluster count as a vector}
 \usage{
 K_moments(
   J,
@@ -15,38 +15,39 @@ K_moments(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (positive integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional quadrature order satisfying the same verification
-contract as \code{exact_K_moments()}: at least \code{max(2*M, M+40)} and
-no greater than 512.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative selected-versus-verification tolerances.}
-
-\item{strict}{Logical; require successful higher-order verification.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-Named numeric vector \code{c(mean = ..., var = ...)} carrying a
-\code{"marginal_metadata"} attribute with status, variance decomposition,
-and quadrature verification details.
+A numeric vector with elements \code{mean} and \code{var}. Its
+\code{"marginal_metadata"} attribute gives \code{status}, \code{decomposition}
+and \code{quadrature}. The status is \code{"approximate"} when \code{M_verify}
+is omitted.
 }
 \description{
-Returns marginal mean and variance as a named numeric vector.
+Use the two moments in a calculation. For a list with the variance
+decomposition and numerical checks, see \code{\link[=exact_K_moments]{exact_K_moments()}}.
 }
 \examples{
-K_moments(50, 2.0, 1.0)
+m <- K_moments(50, 2, 1, M_verify = 160, strict = TRUE)
+attr(m, "marginal_metadata")$status
+m[["var"]] / m[["mean"]]
 
 }
 \seealso{
-\code{\link{exact_K_moments}} for full output
-
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=exact_K_moments]{exact_K_moments()}},
 \code{\link[=mode_K_marginal]{mode_K_marginal()}},
@@ -54,4 +55,5 @@ Other marginal_K:
 \code{\link[=quantile_K_marginal]{quantile_K_marginal()}},
 \code{\link[=summary_K_marginal]{summary_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

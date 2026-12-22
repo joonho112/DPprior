@@ -1,42 +1,33 @@
 % Please edit documentation in R/00_constants.R
 \name{logsumexp_vec}
 \alias{logsumexp_vec}
-\title{Vectorized Log-Sum-Exp}
+\title{Sum a vector of terms on the log scale}
 \usage{
 logsumexp_vec(x)
 }
 \arguments{
-\item{x}{Numeric vector of log-scale values.}
+\item{x}{A nonempty numeric vector of log values.}
 }
 \value{
-Scalar value equal to \code{log(sum(exp(x)))}.
+One number. If all entries are \code{-Inf} the result is \code{-Inf}.
+An entry of \code{Inf} gives \code{Inf} unless there is a missing value.
+Missing values propagate. An empty vector raises an error.
 }
 \description{
-Computes \code{log(sum(exp(x)))} for a numeric vector in a numerically
-stable way.
+Given the natural logarithms of the terms, compute a single
+logarithm of their sum, \code{log(sum(exp(x)))}.
 }
 \details{
-Subtracts the maximum before exponentiating to prevent overflow:
-\deqn{\log\sum_i \exp(x_i) = \max_i x_i + \log\sum_i \exp(x_i - \max_i x_i)}
-
-Special cases:
-\itemize{
-\item If all entries are \code{-Inf}, returns \code{-Inf}.
-\item If any entry is \code{Inf}, returns \code{Inf}.
-\item Empty vector throws an error.
-}
+For a finite maximum \eqn{m = \max_i x_i}{m = max_i x_i}, subtracting it before
+exponentiation avoids overflow. The function evaluates
+\deqn{m + \log\left(\sum_i e^{x_i - m}\right).}{m + log(sum over i of exp(x_i-m)).}
 }
 \examples{
-# Sum of equal values
-logsumexp_vec(c(0, 0, 0, 0))
-
-# Extreme values
-logsumexp_vec(c(1000, 1000, 1000))
-
-# All -Inf
+logsumexp_vec(log(c(2, 3, 5)))  # log(10)
+logsumexp_vec(rep(1000, 3))     # 1000 + log(3)
 logsumexp_vec(c(-Inf, -Inf))
 
 }
 \seealso{
-\code{\link{logsumexp}} for binary operation
+\code{\link[=logsumexp]{logsumexp()}} for pairwise sums.
 }

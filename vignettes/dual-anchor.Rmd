@@ -1,803 +1,704 @@
 ---
-title: "Beyond Cluster Counts: Dual-Anchor Elicitation for Weight Control"
+title: "Dual-Anchor calibration for cluster counts and population weights"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  Learn to control both expected cluster count AND weight concentration 
-  using the dual-anchor framework for Dirichlet Process prior elicitation.
+  Compare priors for a trial with 50 sites. How much does the expected
+  cluster count change when we reduce the chance that a site belongs
+  to a component with more than half the population weight?
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Beyond Cluster Counts: Dual-Anchor Elicitation for Weight Control}
+  %\VignetteIndexEntry{Dual-Anchor calibration for cluster counts and population weights}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 3.8, out.width = "100%",
+                      dpi = 130)
+options(width = 78)
+```
+
+## Could most sites belong to one group? {#overview}
+
+Five clusters in a trial with 50 sites might bring to mind five
+groups of ten. A group of 46 sites and four groups of one would
+give the same count. How much weight does our prior give to large
+components?
+
+Consider a site drawn at random from the population the trial represents.
+How likely is it to belong to a group accounting for more than half
+the population? Under the prior we fit below, the chance is nearly one
+in two. If this seems too high, how much are we willing to change our
+initial judgment about the count?
+
+We use the example in Lee (in press, *Worked Example, Software, and
+Reporting*). We refit the priors with DPprior 3.0.0. The original
+[replication guide](https://joonho112.github.io/DPprior-paper-replication/)
+uses DPprior 2.0.0
+([commit 16919d3](https://github.com/joonho112/DPprior/commit/16919d3a36f97cad1d257c3610d9e022ecf0f0ab)).
+
+## What follows from the count judgment? {#the-hidden-problem-unintended-weight-priors}
+
+### A prior for 50 sites {#what-k-only-calibration-misses}
+
+Let $K_{50}$ count the mixture components occupied by the 50 sites.
+Sites in the same component can have different treatment effects.
+We specify a mean of five clusters and a variance of ten, the variance
+given by `confidence = "medium"` at this mean. The
+[applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+discusses other ways to express uncertainty.
+
+```{r count-fit}
 library(DPprior)
-library(ggplot2)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
-
-# Define a consistent color palette
-palette_2 <- c("#E41A1C", "#377EB8")
-palette_3 <- c("#E41A1C", "#377EB8", "#4DAF4A")
-palette_4 <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3")
+target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)
+count <- DPprior_fit(50, target_K = target, method = "A2-MN", M = 160)
+fields <- c("status", "scope", "complete", "verified", "usable")
+state <- function(fit) as.data.frame(fit)[fields]
+state(count)
 ```
 
-## Overview
+The fit includes diagnostics. Before considering the prior for the
+main analysis we require scope `"verified"` and three true flags.
+We also compare the implied moments with the ones we specified.
 
-The previous vignettes focused on calibrating a Gamma hyperprior for $\alpha$ 
-based on your expectations about the **number of clusters** $K_J$. This 
-approach is intuitive: you specify how many groups you expect, and the 
-DPprior package finds the corresponding prior on $\alpha$.
- 
-However, as [Vicentini & Jermyn (2025)](https://doi.org/10.48550/arXiv.2502.00864) 
-have pointed out, matching $K_J$ alone can lead to **unintended prior 
-behavior** on the cluster weights. Specifically, a prior that produces 
-the "right" expected number of clusters may simultaneously imply a large
-tail probability for the first size-biased cluster mass $W_{SB}$. This is not
-the same estimand as the largest cluster mass $W_{max}$.
-
-This vignette introduces the **dual-anchor framework**, which allows you 
-to control both:
-
-1. **Anchor 1**: The number of occupied clusters $K_J$ (as before)
-2. **Anchor 2**: A named weight quantity (e.g., $W_{SB}$ or $\rho$) that
-   captures how mass is distributed across clusters
-
-By the end of this vignette, you will understand:
-
-+ Why K-only calibration can produce surprising weight behavior
-+ Two key weight quantities: $W_{SB}$ and $\rho$ (co-clustering probability)
-+ How to use `DPprior_dual_hard()` for a verified inequality
-+ How to use `DPprior_dual_soft()` for an explicit fixed-scale trade-off
-+ When and how to choose between hard constraints, soft targets, and
-  different $\lambda$ values
-
-
-## 1. The Hidden Problem: Unintended Weight Priors
-
-### 1.1 What K-Only Calibration Misses
-
-Consider a researcher analyzing a multisite educational trial with 50 sites, 
-expecting that treatment effects will cluster into approximately 5 distinct 
-patterns. Using the K-only calibration approach from the 
-[Applied Guide](applied-guide.html), they obtain:
-
-```{r k-only-example}
-J <- 50
-mu_K <- 5
-
-target_K <- DPprior_target_K(J = J, mu_K = mu_K, var_K = 8)
-fit_K <- DPprior_fit(
-  J = J, target_K = target_K, method = "A2-MN",
-  check_diagnostics = FALSE
-)
-print(fit_K)
+```{r count-comparison}
+checked <- function(fit, scope = "verified") {
+  d <- state(fit)
+  isTRUE(d$scope == scope && d$complete && d$verified && d$usable)
+}
+stopifnot(checked(count))
+moments <- function(x) unlist(x[c("mean", "variance")])
+rbind(target = moments(count$target$K$implied),
+      fitted = moments(count$achieved$K))
 ```
 
-The fit looks reasonable: the prior expects about 5 clusters with 
-appropriate uncertainty. But what does this prior imply about how 
-*mass is distributed* across those clusters?
+Write $W_{\mathrm{SB}}$ for the population share of the component
+containing a randomly drawn site. The subscript denotes a *size-biased*
+draw. A component with twice the population share is twice as likely to
+contain the site. We will use $S(t)=\Pr(W_{\mathrm{SB}}>t)$.
 
-```{r k-only-weight-diagnostics}
-# Examine the implied weight behavior
-cat("Weight diagnostics for K-only prior:\n")
-cat("  E[W_SB] =",
-    round(mean_w1(fit_K$parameters$a, fit_K$parameters$b), 3), "\n")
-cat("  P(W_SB > 0.3) =",
-    round(prob_wsb_exceeds(0.3, fit_K$parameters$a, fit_K$parameters$b), 3), "\n")
-cat("  P(W_SB > 0.5) =",
-    round(prob_wsb_exceeds(0.5, fit_K$parameters$a, fit_K$parameters$b), 3), "\n")
-cat("  P(W_SB > 0.9) =",
-    round(prob_wsb_exceeds(0.9, fit_K$parameters$a, fit_K$parameters$b), 3), "\n")
+```{r count-tails}
+tail_prob <- function(fit, t) {
+  prob_wsb_exceeds(t, a = fit$parameters$a, b = fit$parameters$b)
+}
+tail_prob(count, c(0.3, 0.5, 0.9))
 ```
 
-Here is the key insight: even though we expect only 5 clusters on average, 
-there is a **substantial probability** (nearly 50%!) that a randomly 
-selected unit belongs to a cluster containing more than half of all units. 
-This is much more concentrated than many researchers would intuitively 
-expect from "5 clusters."
+Both count moments agree with their targets. Yet the probability that
+a randomly drawn site belongs to a component accounting for more than
+half the population is 0.497. Even for a component accounting for more
+than 90% of the population, the probability is 0.200. Neither calculation
+gives the probability that more than 25 of the 50 trial sites fall in
+the same cluster. That question concerns sample cluster sizes.
 
-### 1.2 Why Does This Happen?
+For comparison, a variance of eight at the same mean gives
+$S(0.5)=0.481$ to three decimal places. We keep the variance at ten
+for the rest of the example.
 
-The relationship between $K_J$ and the cluster weights is not as tight 
-as one might expect. The expected number of clusters follows approximately:
+```{r narrower}
+narrower <- DPprior_fit(50, mu_K = 5, var_K = 8, M = 160)
+stopifnot(checked(narrower))
+tail_prob(narrower, 0.5)
+```
 
+### Why the count and the weights move together {#why-does-this-happen}
+
+In a Dirichlet process mixture, the same concentration parameter
+$\alpha$ affects both quantities. At fixed $\alpha$,
 $$
-\mathbb{E}[K_J \mid \alpha] \approx 1 + \alpha \log J
+E(K_J\mid\alpha) = 1+\sum_{i=1}^{J-1}\frac{\alpha}{\alpha+i},
+\qquad E(W_{\mathrm{SB}}\mid\alpha)=\frac{1}{1+\alpha}.
 $$
+The first site starts a cluster. As $\alpha$ increases, subsequent sites
+are more likely to start new clusters, while the average share of a
+random site's component decreases. At $\alpha=1$ the expected count for
+50 sites is about 4.50 and the expected share is one half.
 
-while the expected first stick-breaking weight is:
+The approximation $1+\alpha\log J$ to the expected count helps obtain
+starting values. The calibration uses the finite sum and averages over
+a Gamma prior for $\alpha$ with shape $a$ and rate $b$. Substituting the
+mean $a/b$ for $\alpha$ would generally give different answers.
 
+```{r conditional-tails, echo=FALSE, fig.cap="Probability that a randomly drawn site belongs to a component with population share greater than t, at three fixed concentrations.", fig.alt="At a share of one half, the three curves give probabilities of about 0.71, 0.50 and 0.25 for concentrations 0.5, 1 and 2."}
+t <- seq(0, 1, length.out = 301)
+alpha <- c(0.5, 1, 2)
+ink <- c("#145B79", "#AA491D", "#4A466C")
+par(mar = c(4.1, 4.4, 0.7, 0.9), las = 1, mgp = c(2.7, 0.8, 0))
+matplot(t, outer(1 - t, alpha, "^"), type = "l", lty = 1:3,
+        col = ink, lwd = 2.4, xlab = "Population share, t",
+        ylab = "Probability of exceeding t", bty = "l")
+abline(v = 0.5, lty = 3, col = "grey55")
+points(rep(0.5, 3), 0.5^alpha, col = ink, pch = 19)
+legend("topright", legend = paste("Concentration", alpha),
+       col = ink, lty = 1:3, lwd = 2.4, bty = "n", cex = 0.93)
+```
+
+## Which population share matters? {#understanding-weight-distributions}
+
+### The first weight and the largest weight {#stick-breaking-weights-refresher}
+
+In Sethuraman's (1994) construction, the random mixing distribution
+is $G=\sum_h w_h\delta_{\theta_h}$. Given $\alpha$, draw independent
+fractions $v_h$ from a $\mathrm{Beta}(1,\alpha)$ distribution and set
 $$
-\mathbb{E}[w_1 \mid \alpha] = \frac{1}{1 + \alpha}
+w_1=v_1,\qquad w_h=v_h\prod_{\ell<h}(1-v_\ell),\quad h\ge 2.
 $$
- 
-For $J = 50$ and an expected cluster count around 5, we need 
-$\alpha \approx 1$, which implies $\mathbb{E}[w_1 \mid \alpha] \approx 0.5$. 
-But because $\alpha$ is *random* under our Gamma hyperprior, the tails 
-of the $\alpha$ distribution can induce extreme weight behavior: small 
-$\alpha$ values lead to $w_1$ close to 1, while large $\alpha$ values 
-fragment the weights.
+These weights, in size-biased order, have the $\mathrm{GEM}(\alpha)$
+distribution. The first weight $w_1$ has the same distribution as
+$W_{\mathrm{SB}}$. A later component can be larger.
 
-```{r mechanism-illustration, fig.height=5, fig.cap="When α is small, w₁ concentrates near 1; when α is large, w₁ concentrates near 0. A diffuse prior on α spans both extremes."}
-# Illustrate the conditional relationship
-alpha_grid <- c(0.5, 1, 2, 5, 10, 20)
-w_grid <- seq(0.01, 0.99, length.out = 200)
+If we ask whether *any* component accounts for more than half the
+population, we need the largest weight, $W_{\max}=\max_h w_h$.
 
-cond_df <- do.call(rbind, lapply(alpha_grid, function(a) {
-  data.frame(
-    w = w_grid,
-    density = dbeta(w_grid, 1, a),
-    alpha = paste0("α = ", a)
+```{r largest}
+a <- count$parameters$a
+b <- count$parameters$b
+largest <- prob_wmax_exceeds(0.5, a = a, b = b)
+stopifnot(largest$status == "converged", largest$verified,
+          largest$estimate_usable)
+c(random_site = tail_prob(count, 0.5), any_component = largest$estimate)
+```
+
+The chance that such a component exists is about 0.642. Even when it
+exists, a randomly chosen site can fall outside it. This accounts for
+the smaller probability of 0.497.
+
+### The share seen by a randomly drawn site {#anchor-2a-the-first-stick-breaking-weight-w_1}
+
+The curves above follow from $\Pr(W_{\mathrm{SB}}>t\mid\alpha) =
+(1-t)^\alpha$. Averaging over the Gamma prior gives, for $0<t<1$,
+$$
+S(t)=\left\{\frac{b}{b-\log(1-t)}\right\}^{a}.
+$$
+The cumulative probability through $t$ is $1-S(t)$. Solving for the
+share below which a fraction $u$ of draws fall gives the quantile
+$Q(u)=1-\exp\{b[1-(1-u)^{-1/a}]\}$ for $0<u<1$. Vicentini and
+Jermyn (2025, Appendix A) derive the marginal distribution.
+
+```{r weight-quantiles}
+quantile_w1(c(0.5, 0.9), a, b)
+```
+
+The median share is close to half. The 90th percentile is about 0.988,
+so a group covering almost the whole population is quite plausible
+under this prior.
+
+### Would two sites share a component? {#related-diagnostic-co-clustering-probability-rho}
+
+Given the population weights, two independent draws share a component
+with probability $\rho=\sum_h w_h^2$. To see the connection, first draw
+one site. The probability that a second site joins it equals the weight
+of the first site's component. Averaging over that first draw gives
+$\rho$. Thus $\rho$ and $W_{\mathrm{SB}}$ have the same mean.
+
+```{r pair}
+rbind(site = c(mean = mean_w1(a, b, M = 160), var = var_w1(a, b, M = 160)),
+      pair = c(mean = mean_rho(a, b, M = 160), var = var_rho(a, b, M = 160)))
+```
+
+Both means are about 0.518. The variances differ because $W_{\mathrm{SB}}$
+also varies with which component the first site occupies. At fixed
+$\alpha$, $E(\rho\mid\alpha)=1/(1+\alpha)$ and
+$\mathrm{Var}(\rho\mid\alpha)=2\alpha/[(1+\alpha)^2(2+\alpha)(3+\alpha)]$.
+The table averages over the prior on $\alpha$. Each marginal variance
+includes the variation in its conditional mean.
+
+## How much should the count change? {#the-dual-anchor-framework}
+
+### A preference or a limit? {#the-core-idea}
+
+Suppose we would prefer a probability of 0.25 that a randomly chosen
+site belongs to a component with more than half the population weight.
+Would we accept 0.35 if it let us retain more of our judgment about the
+count? If so, a *soft* target lets us examine the compromise. If we
+require $S(0.5)\le 0.25$, a *hard* constraint lets us examine the cost
+of meeting that requirement. Lee considers both, using the hard
+constraint for a separate sensitivity analysis.
+
+### What stays fixed across comparisons? {#fixed-input-derived-scaling}
+
+We start with two Gamma parameters and two count moments to match. If
+the moments identify the parameters locally, moving the weight probability
+even a little generally changes at least one moment. Let $m$ and $v$
+denote the fitted mean and variance of $K_{50}$. Here the loss for
+departing from the count judgment is
+$$
+D_K=\left(\frac{m-5}{5}\right)^2+\left(\frac{v-10}{10}\right)^2.
+$$
+An increase of one cluster in the mean contributes as much as a change
+of two in the variance. For other targets, each denominator is the
+larger of one and the absolute value of that target. The denominators
+stay fixed throughout the comparison.
+
+### How much weight to give the count {#the-role-of-lambda-in-soft-mode}
+
+The soft fit seeks to minimize
+$$
+\lambda D_K+(1-\lambda)\{S(0.5)-0.25\}^2,\qquad 0<\lambda\le 1.
+$$
+At $\lambda=0.5$ the two losses have equal coefficients. Larger values
+give more weight to the count and smaller values to the weight target.
+At one, the function checks the original count fit without optimizing
+again. No value guarantees the target probability. The hard fit instead
+seeks the smallest $D_K$ subject to the inequality and takes no
+`lambda` argument.
+
+## Compare adjustments to the same count fit {#using-the-dual-anchor-apis}
+
+Both adjustments start from the original, complete, verified and usable
+A2 count fit. A deliberate `"fit_only"` request can also supply this
+starting point if all three flags are true. A failed diagnostic request
+or a previous adjustment, even one at $\lambda=1$, cannot. Before using
+the count prior itself in a model, repeat a `"fit_only"` fit with
+diagnostics.
+
+We use 160 quadrature nodes for fitting and an independent check at
+320, as in Lee's example. A lower order can fail the check even when
+the optimizer converges.
+
+### Require a probability of at most 0.25 {#basic-usage-verified-probability-inequality}
+
+The default upper limit in `DPprior_dual_hard()` is 0.30. We supply the
+study's limit of 0.25 explicitly.
+
+```{r hard}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.25)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160, M_verify = 320)
+state(hard)
+stopifnot(checked(hard, "sensitivity_only"), hard$constraint$satisfied)
+hard$constraint[c("satisfied", "active", "residual")]
+hard$constraint$tolerance$effective
+```
+
+The residual is the fitted probability minus 0.25. It is essentially
+zero, within the tolerance of $1.25\times 10^{-6}$. The constraint
+is active, so the fit has status `"boundary"`. The Gamma parameters
+are inside the search limits. The scope `"sensitivity_only"` limits
+the use of this fit to examining how the weight restriction changes
+the prior and the results of the analysis.
+
+### Treat 0.25 as a preference {#comparing-hard-and-soft-semantics}
+
+```{r soft}
+goal <- list(metric = "wsb_tail", threshold = 0.5,
+             relation = "target", value = 0.25)
+soft <- DPprior_dual_soft(count, target = goal, lambda = 0.5,
+                          M_fit = 160, M_verify = 320)
+state(soft)
+stopifnot(checked(soft))
+soft$tradeoff[c("K_loss", "weight_loss", "total_loss")]
+```
+
+The soft fit records the two losses and their weighted sum. The scales
+are in `soft$tradeoff$scales` and `soft$computation$scaling`. Only the
+hard fit checks an inequality. For a soft fit, `M` can replace `M_fit`
+if supplied by name. Supply just one of these arguments.
+
+```{r compare}
+describe <- function(fit) {
+  c(shape = fit$parameters$a, rate = fit$parameters$b,
+    moments(fit$achieved$K), S50 = tail_prob(fit, 0.5),
+    S90 = tail_prob(fit, 0.9))
+}
+round(rbind(count = describe(count), soft = describe(soft),
+            hard = describe(hard)), 3)
+```
+
+The soft adjustment lowers $S(0.5)$ from 0.497 to 0.439 and raises
+the expected count by about half a cluster. The hard limit lowers it
+to 0.250 and raises the expected count by nearly two and a half
+clusters. The last column shows how often a randomly drawn site belongs
+to a component with more than 90% of the population weight.
+
+```{r count-weight-comparison, echo=FALSE, fig.height=3.9, fig.cap="Prior probabilities for the occupied count among 50 sites (left) and the share of a random site's component (right). Counts above 20 have total probability below 0.001 for each prior. The vertical line marks a population share of one half.", fig.alt="Under the hard limit the count distribution shifts to the right and the size-biased tail drops. The soft fit at lambda 0.5 falls between the original count fit and the hard fit."}
+fits <- list(Count = count, `Soft (0.5)` = soft, Hard = hard)
+logS <- compute_log_stirling(50)
+count_probs <- function(fit) {
+  p <- pmf_K_marginal(50, fit$parameters$a, fit$parameters$b, logS,
+                      M = 160, M_verify = 320, strict = TRUE)
+  stopifnot(length(p) == 51, p[1] == 0, sum(p[22:51]) < 0.001,
+            abs(sum((0:50) * p) - fit$achieved$K$mean) < 1e-6)
+  p[(1:20) + 1L]
+}
+counts <- sapply(fits, count_probs)
+tails <- sapply(fits, tail_prob, t = t)
+par(mfrow = c(1, 2), mar = c(4.2, 4.2, 1, 0.8), las = 1,
+    mgp = c(2.75, 0.7, 0), cex = 0.91)
+matplot(1:20, counts, type = "o", pch = c(16, 17, 1), lty = 1:3,
+        lwd = 1.6, col = ink, xlab = "Occupied clusters",
+        ylab = "Probability", bty = "l")
+legend("topright", names(fits), col = ink, lty = 1:3, lwd = 1.8,
+       pch = c(16, 17, 1), bty = "n", cex = 0.91)
+matplot(t, tails, type = "l", lty = 1:3, col = ink, lwd = 2.4,
+        xlab = "Population share, t", ylab = "Probability of exceeding t",
+        bty = "l")
+abline(v = 0.5, col = "grey55", lty = 3)
+points(rep(0.5, 3), sapply(fits, tail_prob, t = 0.5),
+       col = ink, pch = c(16, 17, 1))
+```
+
+### Limit the 90th percentile {#alternative-hard-constraint-quantile}
+
+Suppose instead that in nine draws out of ten the site's component
+should account for at most 60% of the population. This places an upper
+limit on a quantile.
+
+```{r quantile}
+q_limit <- list(metric = "wsb_quantile", probability = 0.9,
+                relation = "<=", bound = 0.6)
+q_fit <- DPprior_dual_hard(count, q_limit, M = 160, M_verify = 320)
+stopifnot(checked(q_fit, "sensitivity_only"), q_fit$constraint$satisfied)
+c(quantile = q_fit$achieved$weight$value, mean_K = q_fit$achieved$K$mean)
+```
+
+Meeting this limit would raise the expected count to about 8.57.
+We would need to be comfortable with that change even for a
+sensitivity analysis.
+
+### Specify a mean share {#alternative-soft-target-mean}
+
+Suppose the judgment concerns the average share, with 0.35 as a
+preferred value. For illustration we give the count a coefficient of
+0.6 in the loss.
+
+```{r mean-share}
+mean_goal <- list(metric = "wsb_mean", relation = "target", value = 0.35)
+mean_fit <- DPprior_dual_soft(count, mean_goal, lambda = 0.6,
+                              M_fit = 160, M_verify = 320)
+stopifnot(checked(mean_fit))
+c(share = mean_fit$achieved$weight$value, mean_K = mean_fit$achieved$K$mean)
+```
+
+The expected share moves only from 0.518 to 0.496. The fitted
+mean share remains far above the preferred value of 0.35.
+
+## What judgment can we elicit? {#elicitation-questions-for-weight-anchors}
+
+### Start with one site {#for-w_1-size-biased-weight}
+
+Imagine drawing a site from the population and identifying the component
+it belongs to. What fraction of sites would we expect in that component?
+Would we be surprised if it included more than half the population?
+The first question concerns the mean share. For the second we need a
+probability as well as a cutoff on the share.
+
+### Start with a pair of sites {#for-rho-co-clustering-probability}
+
+An investigator may find it easier to judge how often two independent
+draws would belong to the same component. A probability of 0.20 for
+this event gives a target of 0.20 for $E(W_{\mathrm{SB}})$. The same
+argument would fail for a judgment about the median of $\rho$.
+
+### Translate the statement into a target {#translation-examples}
+
+| Judgment about the population | Specification |
+|:---|:---|
+| The median share of a random site's component is at most 0.25. | Hard `wsb_quantile` with `probability = 0.5`, `relation = "<="` and `bound = 0.25`. |
+| The chance that a random site's component accounts for more than half the population is at most 0.20. | Hard `wsb_tail` with `threshold = 0.5`, `relation = "<="` and `bound = 0.20`. |
+| Two randomly drawn sites have about a 0.20 chance of belonging to the same component. | Soft `wsb_mean` with `relation = "target"` and `value = 0.20`. |
+
+These are alternative judgments. Neither adjustment fits a distribution
+for $\rho$ directly. A soft one-sided target, such as `relation = "at_most"`,
+penalizes only departures on the undesired side. It still allows departures.
+
+## What can a short grid tell us? {#exploring-the-trade-off-lambda-sensitivity}
+
+Lee's example uses 0.40 to decide whether to reconsider the count prior.
+The probability of 0.497 exceeds this threshold. Suppose we first try
+five values of $\lambda$, keeping the soft target at 0.25.
+
+```{r short-grid}
+compare <- function(grid) {
+  compute_tradeoff_curve(
+    J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
+    lambda_seq = grid, M = 160, M_verify = 320,
+    allow_approximate = TRUE, verbose = FALSE
   )
-}))
-cond_df$alpha <- factor(cond_df$alpha, levels = paste0("α = ", alpha_grid))
-
-ggplot(cond_df, aes(x = w, y = density, color = alpha)) +
-  geom_line(linewidth = 0.8) +
-  scale_color_viridis_d(option = "plasma", end = 0.85) +
-  labs(
-    x = expression(w[1]),
-    y = "Conditional Density",
-    title = expression("Conditional Distribution of " * w[1] * " | " * alpha),
-    color = NULL
-  ) +
-  theme_minimal() +
-  theme(legend.position = "right")
+}
+short <- compare(c(0.10, 0.20, 0.40, 0.60, 1))
+short[c("lambda", "mu_K", "var_K", "achieved_weight", "verified", "usable")]
 ```
 
+Here `mu_K` and `var_K` are the **fitted** count moments, and
+`achieved_weight` is $S(0.5)$. At $\lambda=0.40$ this probability is
+about 0.421. At $\lambda=0.20$ it is 0.369, at the cost of raising the
+expected count to 6.17. Could we get below 0.40 with a smaller change
+to the count? The short grid skips the values in between.
 
-## 2. Understanding Weight Distributions
+All five fits pass the numerical checks. For example, the fit at
+$\lambda=0.40$ has scope `"verified"` and both flags are true, yet its
+probability exceeds 0.40. We use `allow_approximate = TRUE` to keep
+unsuccessful candidates available for inspection. Below, `interior()`
+checks each stored fit before we apply the study criterion.
 
-Before diving into dual-anchor calibration, let us examine the two 
-weight anchors available in the DPprior package.
+The function fits the same count target internally and evaluates
+$\lambda$ from largest to smallest. A verified, usable solution can
+supply starting values for the next fit. The table lists the results
+in increasing order. Changing the grid can change the starting
+values. Fitting $\lambda=0.30$ on its own can do so as well. Here the
+single fit and the fit on the full grid give the same probability
+to four decimal places, but their Gamma shapes differ by about
+0.000009. We retain the fit from the full grid.
+The default grid has ten points from 0.1 through 1. No grid selects
+a prior automatically.
 
-### 2.1 Stick-Breaking Weights Refresher
+## Which prior would we use? {#practical-recommendations}
 
-Under Sethuraman's stick-breaking representation of the Dirichlet Process, 
-the random mixing measure $G$ is:
+### Set the rule before fitting the outcome model {#when-to-use-dual-anchor-calibration}
 
-$$
-G = \sum_{h=1}^{\infty} w_h \, \delta_{\theta_h}
-$$
+Lee's rule retains the checked count prior if $S(0.5)\le 0.40$.
+Otherwise it calls for a prespecified grid of 29 soft fits. The choice of 0.40 reflects a judgment about
+this example. Another study might tolerate a higher probability, or
+might have little basis for specifying a weight target. In particular,
+when the data say little about the weights, it is worth examining how
+the conclusions change under several plausible priors.
 
-where the weights are constructed via:
+### Separate the decision from the sensitivity analysis {#choosing-hard-or-soft-mode}
 
-$$
-v_h \overset{iid}{\sim} \text{Beta}(1, \alpha), \quad 
-w_1 = v_1, \quad 
-w_h = v_h \prod_{\ell < h} (1 - v_\ell) \quad (h \geq 2)
-$$
+The soft target of 0.25 guides the search. The threshold of 0.40
+determines which solutions we will consider. Among those that qualify,
+the study takes the largest $\lambda$, giving as much weight as the grid
+allows to the original count judgment. The hard fit at 0.25 answers a
+separate question about what enforcing that limit would cost.
 
-The sequence $(w_1, w_2, \ldots)$ follows the **GEM($\alpha$) distribution** 
-and is in *size-biased* order, not ranked by magnitude.
+### Apply the rule to all 29 candidates {#choosing-lambda-in-soft-mode}
 
-### 2.2 Anchor 2a: The First Stick-Breaking Weight ($w_1$)
+We now refit the full grid from Lee's online supplement, Appendix G.
+The replication code allows $10^{-10}$ for numerical comparisons with
+0.40. We compare unrounded probabilities. The first check below confirms
+that we need the grid in this example.
 
-The first weight $w_1$ has a particularly tractable distribution. 
-Conditionally, $w_1 \mid \alpha \sim \text{Beta}(1, \alpha)$.
-
-Under the hyperprior $\alpha \sim \text{Gamma}(a, b)$, the marginal 
-distribution of $w_1$ has **fully closed-form** expressions:
-
-**CDF:**
-$$
-F_{w_1}(x \mid a, b) = 1 - \left( \frac{b}{b - \log(1-x)} \right)^a
-$$
-
-**Quantile function:**
-$$
-Q_{w_1}(u \mid a, b) = 1 - \exp\left( b \left[ 1 - (1-u)^{-1/a} \right] \right)
-$$
-
-**First-size-biased-weight tail probability:**
-$$
-P(w_1 > t \mid a, b) = \left( \frac{b}{b - \log(1-t)} \right)^a
-$$
-
-**Important interpretability caveat:** $w_1$ is in GEM (size-biased) 
-order, *not* the largest cluster weight. A faithful interpretation is:
-
-> "$w_1$ is the asymptotic proportion of the cluster containing a 
-> randomly selected unit."
-
-This is a meaningful named tail diagnostic: if $P(W_{SB}>0.5)$ is high, then
-a randomly selected unit is likely to belong to a cluster that contains more
-than half the population. It is not $P(W_{max}>0.5)$.
-
-```{r w1-functions-demo}
-# Using the closed-form w1 functions
-a <- fit_K$parameters$a
-b <- fit_K$parameters$b
-
-cat("W_SB distribution under K-only prior:\n")
-cat("  Mean:     ", round(mean_w1(a, b), 4), "\n")
-cat("  Variance: ", round(var_w1(a, b), 4), "\n")
-cat("  Median:   ", round(quantile_w1(0.5, a, b), 4), "\n")
-cat("  90th %ile:", round(quantile_w1(0.9, a, b), 4), "\n")
-cat("\nNamed W_SB tail probabilities:\n")
-cat("  P(W_SB > 0.3):", round(prob_wsb_exceeds(0.3, a, b), 4), "\n")
-cat("  P(W_SB > 0.5):", round(prob_wsb_exceeds(0.5, a, b), 4), "\n")
-cat("  P(W_SB > 0.9):", round(prob_wsb_exceeds(0.9, a, b), 4), "\n")
+```{r study-grid}
+cutoff <- 0.40 + 1e-10
+stopifnot(tail_prob(count, 0.5) > cutoff)
+grid <- c((1:20) / 100, 0.25, 0.30, (4:10) / 10)
+path <- compare(grid)
+stopifnot(nrow(path) == 29, !anyDuplicated(path$point_id))
+candidates <- attr(path, "fits")
 ```
 
-### 2.3 Anchor 2b: Co-Clustering Probability ($\rho$)
+The study excludes unverified solutions, parameter estimates on a
+search limit and Gamma priors close to a point mass. The last check
+uses the coefficient of variation of $\alpha$, $1/\sqrt{a}$. Values
+below 0.01 are too small under this rule. We look up each fit by its
+`point_id` so the match survives a change in row order.
 
-The co-clustering probability is defined as:
-
-$$
-\rho = \sum_{h=1}^{\infty} w_h^2
-$$
-
-This has a natural interpretation: $\rho$ equals the probability that 
-two randomly selected units belong to the *same* cluster. This may be 
-more intuitive for applied researchers to elicit.
-
-The conditional moments are simple:
-
-$$
-\mathbb{E}[\rho \mid \alpha] = \frac{1}{1 + \alpha}, \quad
-\text{Var}(\rho \mid \alpha) = \frac{2\alpha}{(1+\alpha)^2(2+\alpha)(3+\alpha)}
-$$
-
-Note that $\mathbb{E}[\rho \mid \alpha] = \mathbb{E}[w_1 \mid \alpha]$, 
-so their *means* are equal, but their full distributions differ.
-
-```{r rho-functions-demo}
-# Using the rho (co-clustering) functions
-cat("Co-clustering probability ρ under K-only prior:\n")
-cat("  E[ρ]:     ", round(mean_rho(a, b), 4), "\n")
-cat("  Var(ρ):   ", round(var_rho(a, b), 6), "\n")
-cat("  SD(ρ):    ", round(sqrt(var_rho(a, b)), 4), "\n")
-
-# Compare with w1
-cat("\nNote: E[w₁] = E[ρ] =", round(mean_w1(a, b), 4), "\n")
-cat("But: Var(w₁) =", round(var_w1(a, b), 4), "≠ Var(ρ) =", 
-    round(var_rho(a, b), 6), "\n")
+```{r candidate-checks}
+interior <- function(fit) {
+  if (is.null(fit) || !checked(fit) || fit$status != "converged") {
+    return(FALSE)
+  }
+  theta <- c(fit$parameters$a, fit$parameters$b)
+  if (length(theta) != 2 || any(!is.finite(theta)) || any(theta <= 0)) {
+    return(FALSE)
+  }
+  settings <- fit$computation$request$controls
+  limits <- settings$log_bounds
+  gap <- min(log(theta) - limits[1], limits[2] - log(theta))
+  isTRUE(fit$verification$passed && gap > settings$boundary_tol &&
+         1 / sqrt(theta[1]) >= 0.01)
+}
+ok <- vapply(path$point_id, function(id) interior(candidates[[id]]),
+             logical(1), USE.NAMES = FALSE)
+eligible <- ok & is.finite(path$achieved_weight) &
+  path$achieved_weight <= cutoff
+c(examined = nrow(path), passed_checks = sum(ok), eligible = sum(eligible))
 ```
 
+An approximate fit may appear in the table for inspection. Failed
+points also retain their rows. For a failed point, the corresponding
+entry in `attr(path, "conditions")` records the problem. If no candidate
+qualifies, the study rule calls for reporting the conflict and stopping
+before fitting the outcome model.
 
-## 3. The Dual-Anchor Framework
-
-### 3.1 The Core Idea
-
-The v2 dual-anchor framework starts from a usable, verified K-only fit and
-then selects one of two explicit contracts:
-
-+ **Anchor 1:** Match your beliefs about $K_J$ (number of clusters)
-+ **Anchor 2:** Match a named $W_{SB}$ estimand (tail probability, mean, or
-  quantile), or use the separately certified $W_{max}$ tail upper bound
-
-Use **hard mode** when Anchor 2 is a genuine inequality that must be
-independently verified. It minimizes the fixed-input-scale K loss subject to
-the named constraint,
-
-$$
-\min_{a>0,b>0} L_K(a,b)
-\quad\text{subject to}\quad g_w(a,b) \leq 0.
-$$
-
-Use **soft mode** when both anchors are preferences and a trade-off is
-scientifically appropriate:
-
-$$
-(a^*, b^*) = \arg\min_{a > 0, b > 0} \left[ 
-  \lambda \cdot L_K(a, b) + 
-  (1 - \lambda) \cdot L_w(a, b) 
-\right]
-$$
-
-where $L_K$ measures the discrepancy from the K target and $L_w$ measures 
-the discrepancy from the weight target.
-
-Hard mode has no $\lambda$. A hard result is decision-ready only when its
-mode-specific contract and the result quartet show an approved status with
-`usable = TRUE` and `verified = TRUE`; the independent certificate is in
-`constraint$satisfied`.
-
-### 3.2 The Role of $\lambda$ in Soft Mode
-
-The parameter $\lambda \in (0, 1]$ controls the soft trade-off between the
-two anchors:
-
-| $\lambda$ Value | Interpretation |
-|-----------------|----------------|
-| $\lambda = 1$ | K-only calibration (ignores weight anchor) |
-| $0.5 \leq \lambda < 1$ | K remains primary, weight provides secondary control |
-| $0 < \lambda < 0.5$ | Weight becomes primary (rare in practice) |
-
-In most applications, we recommend $\lambda \in [0.5, 0.9]$, keeping 
-the cluster count as the primary anchor while using the weight constraint 
-to avoid unintended dominance behavior.
-
-Soft-mode $\lambda$ is not a probability and never certifies an inequality.
-Inspect `tradeoff`, `residuals`, and the result quartet before using a soft
-fit downstream.
-
-### 3.3 Fixed Input-Derived Scaling
-
-The K and weight losses have different units. `DPprior_dual_soft()` records
-fixed scales derived from the input fit and target, then uses those same
-scales throughout optimization and verification. They are available in
-`fit$tradeoff$scales` and `fit$computation$scaling`. New code does not choose
-among legacy `loss_type` heuristics.
-
-
-## 4. Using the v2 Dual-Anchor APIs
-
-Begin with `DPprior_target_K()` and `DPprior_fit()`. Then choose hard or soft
-mode from the meaning of the weight statement—not from which optimizer happens
-to return a convenient answer.
-
-### 4.1 Basic Usage: Verified Probability Inequality
-
-Suppose you want to ensure that the probability of extreme dominance 
-is limited. Specifically, you want $P(w_1 > 0.5) \leq 0.25$:
-
-```{r dual-basic-prob}
-# Step 1: construct and fit a canonical K target
-target_K <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
-fit_K <- DPprior_fit(
-  J = 50, target_K = target_K, method = "A2-MN",
-  check_diagnostics = FALSE
-)
-
-cat("K-only prior:\n")
-cat("  Gamma(", round(fit_K$parameters$a, 3), ",",
-    round(fit_K$parameters$b, 3), ")\n")
-cat("  P(w₁ > 0.5) =",
-    round(prob_wsb_exceeds(
-      0.5, fit_K$parameters$a, fit_K$parameters$b
-    ), 3), "\n\n")
-
-# Step 2: impose and independently verify an at-most constraint
-fit_dual <- DPprior_dual_hard(
-  fit = fit_K,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.25
-  )
-)
-
-cat("Hard dual-anchor prior:\n")
-cat("  Gamma(", round(fit_dual$parameters$a, 3), ",",
-    round(fit_dual$parameters$b, 3), ")\n")
-cat("  P(w₁ > 0.5) =", round(fit_dual$achieved$weight$value, 3), "\n")
-cat("  Constraint verified:", fit_dual$constraint$satisfied, "\n")
-fit_dual[c("status", "usable", "verified", "message")]
+```{r choose}
+primary <- NULL
+if (!any(eligible)) stop("No prior on the grid met the study criteria.")
+best <- which(eligible & path$lambda == max(path$lambda[eligible]))
+stopifnot(length(best) == 1)
+primary <- candidates[[path$point_id[best]]]
+path[path$lambda %in% c(0.25, 0.30, 0.40),
+     c("lambda", "mu_K", "var_K", "achieved_weight")]
 ```
 
-Let us visualize the effect on both the $K_J$ and $w_1$ distributions:
+All 29 candidates passed the numerical and boundary checks, and 22 met
+the probability criterion. The largest eligible $\lambda$ was 0.30.
+At this value $S(0.5)=0.398370$ to six decimal places. The next larger
+value, 0.40, gives 0.420639. Including 0.30 in the grid let us retain
+more of the original count judgment. The comparison concerns these
+grid points. A numerical search does not establish a global optimum.
 
-```{r dual-comparison-viz, fig.height=6, fig.cap="Comparison of K-only vs dual-anchor priors: the dual-anchor approach shifts mass away from extreme w₁ values while maintaining similar K expectations."}
-# Prepare data for visualization
-logS <- compute_log_stirling(J)
-
-# K distributions
-k_grid <- 1:20
-k_df <- data.frame(
-  K = rep(k_grid, 2),
-  probability = c(
-    pmf_K_marginal(
-      J, fit_K$parameters$a, fit_K$parameters$b, logS = logS
-    )[k_grid],
-    pmf_K_marginal(
-      J, fit_dual$parameters$a, fit_dual$parameters$b, logS = logS
-    )[k_grid]
-  ),
-  Prior = rep(c("K-only", "Dual-anchor"), each = length(k_grid))
-)
-
-# w1 distributions
-w_grid <- seq(0.01, 0.95, length.out = 200)
-w_df <- data.frame(
-  w1 = rep(w_grid, 2),
-  density = c(
-    density_w1(w_grid, fit_K$parameters$a, fit_K$parameters$b),
-    density_w1(w_grid, fit_dual$parameters$a, fit_dual$parameters$b)
-  ),
-  Prior = rep(c("K-only", "Dual-anchor"), each = length(w_grid))
-)
-
-# Create plots
-p1 <- ggplot(k_df, aes(x = K, y = probability, color = Prior)) +
-  geom_point(size = 1.5) +
-  geom_line(linewidth = 0.8) +
-  scale_color_manual(values = palette_2) +
-  labs(x = "Number of Clusters (K)", y = "Probability",
-       title = "Marginal PMF of K") +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-
-p2 <- ggplot(w_df, aes(x = w1, y = density, color = Prior)) +
-  geom_line(linewidth = 1) +
-  geom_vline(xintercept = 0.5, linetype = "dashed", color = "gray50") +
-  scale_color_manual(values = palette_2) +
-  labs(x = expression(w[1]), y = "Density",
-       title = expression("Marginal Density of " * w[1])) +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
+```{r frontier, echo=FALSE, fig.height=4.2, fig.cap="Each point represents one soft fit for the 50 sites. The dashed line marks the study criterion of 0.40. The dotted line marks the soft target of 0.25. The filled circle identifies the selected fit. Labels give the coefficient on the count loss.", fig.alt="Across 29 fitted priors the probability falls as the expected count rises. The probability is just below 0.40 at lambda 0.30 and just above it at lambda 0.40. No candidate reaches 0.25."}
+stopifnot(all(ok), sum(eligible) == 22, path$lambda[best] == 0.30)
+par(mar = c(4.2, 4.7, 0.7, 0.7), las = 1, mgp = c(2.8, 0.8, 0))
+x <- path$mu_K
+y <- path$achieved_weight
+plot(x, y, xlim = c(4.92, 7.6), ylim = c(0.225, 0.525),
+     xlab = "Expected number of clusters among 50 sites",
+     ylab = "Probability of a share above one half", bty = "l", type = "n")
+abline(h = c(0.4, 0.25), lty = c(2, 3), col = "grey45")
+lines(x, y, col = "grey65")
+points(x, y, pch = 21, bg = "white", col = ink[1], lwd = 1.4)
+points(x[best], y[best], pch = 21, bg = ink[2], col = ink[2], cex = 1.5)
+ids <- match(c(1, 0.40, 0.30, 0.01), path$lambda)
+text(x[ids], y[ids], labels = c("1.00", "0.40", "0.30", "0.01"),
+     pos = c(3, 3, 1, 4), offset = 0.55, cex = 0.9)
 ```
 
-### 4.2 Comparing Hard and Soft Semantics
+### Would a limit on the largest weight give the same answer? {#choosing-a-supported-weight-estimand}
 
-The same numeric value can express different scientific claims. Here the hard
-fit certifies an upper bound, while the soft fit treats 0.25 as an equality
-preference with $\lambda=0.5$:
+The selected fit gives a probability below 0.40 for the site we draw.
+For the probability that *some* component exceeds half the population,
+the analytic bounds are wider.
 
-```{r hard-soft-comparison}
-soft_target <- list(
-  metric = "wsb_tail", threshold = 0.5,
-  relation = "target", value = 0.25
-)
-fit_soft <- DPprior_dual_soft(
-  fit = fit_K, target = soft_target, lambda = 0.5
-)
-
-fits_compare <- list(K_only = fit_K, Hard = fit_dual, Soft = fit_soft)
-hard_soft_compare <- data.frame(
-  Method = names(fits_compare),
-  a = vapply(fits_compare, function(x) x$parameters$a, numeric(1)),
-  b = vapply(fits_compare, function(x) x$parameters$b, numeric(1)),
-  E_K = vapply(fits_compare, function(x) x$achieved$K$mean, numeric(1)),
-  P_w1_gt_50 = vapply(fits_compare, function(x) {
-    prob_wsb_exceeds(0.5, x$parameters$a, x$parameters$b)
-  }, numeric(1)),
-  Status = vapply(fits_compare, function(x) x$status, character(1)),
-  Usable = vapply(fits_compare, function(x) x$usable, logical(1)),
-  Verified = vapply(fits_compare, function(x) x$verified, logical(1))
-)
-
-knitr::kable(
-  hard_soft_compare,
-  digits = 3,
-  caption = paste(
-    "Hard inequality versus fixed-scale soft target for",
-    "P(w₁ > 0.5) = 0.25"
-  )
-)
+```{r bounds}
+limits_for <- function(t) {
+  z <- wmax_tail_bounds(t, a = primary$parameters$a, b = primary$parameters$b)
+  c(lower = z$lower_bound, upper = z$upper_bound)
+}
+rbind(half = limits_for(0.5), nine_tenths = limits_for(0.9))
 ```
 
-Only the hard result has `constraint$satisfied`; a soft result instead records
-component and total losses in `tradeoff`.
+The bounds at one half run from about 0.398 to 0.797. They leave open
+whether the largest weight exceeds one half with probability above 0.40.
+Here a checked numerical estimate resolves the question.
 
-### 4.3 Alternative Hard Constraint: Quantile
-
-You can also specify a quantile constraint. For example, to ensure that 
-the 90th percentile of $w_1$ does not exceed 0.6:
-
-```{r dual-quantile}
-fit_dual_q <- DPprior_dual_hard(
-  fit = fit_K,
-  constraint = list(
-    metric = "wsb_quantile", probability = 0.9,
-    relation = "<=", bound = 0.6
-  )
-)
-
-cat("Hard dual-anchor (quantile constraint):\n")
-cat("  Gamma(", round(fit_dual_q$parameters$a, 3), ",",
-    round(fit_dual_q$parameters$b, 3), ")\n")
-cat("  90th percentile of w₁:",
-    round(fit_dual_q$achieved$weight$value, 3), "\n")
-cat("  Constraint verified:", fit_dual_q$constraint$satisfied, "\n")
+```{r largest-selected}
+any_large <- prob_wmax_exceeds(0.5, a = primary$parameters$a,
+                               b = primary$parameters$b)
+stopifnot(any_large$status == "converged", any_large$verified,
+          any_large$estimate_usable)
+any_large$estimate
 ```
 
-### 4.4 Alternative Soft Target: Mean
+The probability is about 0.546. For a requirement on the largest
+weight, `metric = "wmax_tail_upper"` uses the analytic upper bound.
+A hard upper limit met by this bound also holds for the probability.
+If the bound exceeds the limit, the probability might still satisfy it.
+For $0<t<0.5$ the default `prob_wmax_exceeds()` calculation gives
+only bounds.
 
-For constraints based on $\mathbb{E}[w_1]$:
+## When a stricter limit reaches the edge of the search {#checking-a-demanding-constraint}
 
-```{r dual-mean}
-fit_dual_m <- DPprior_dual_soft(
-  fit = fit_K,
-  target = list(
-    metric = "wsb_mean", relation = "target", value = 0.35
-  ),
-  lambda = 0.6
-)
+Suppose the investigators require $S(0.5)\le 0.05$. A small residual
+would tell us little about whether the Gamma prior was well determined.
 
-cat("Soft dual-anchor (mean target):\n")
-cat("  Gamma(", round(fit_dual_m$parameters$a, 3), ",",
-    round(fit_dual_m$parameters$b, 3), ")\n")
-cat("  E[w₁]:", round(fit_dual_m$achieved$weight$value, 3), "\n")
-cat("  (Target was 0.35)\n")
-print(fit_dual_m$tradeoff[c("lambda", "K_loss", "weight_loss", "total_loss")])
-fit_dual_m[c("status", "usable", "verified", "message")]
-```
-
-
-## 5. Elicitation Questions for Weight Anchors
-
-Translating substantive knowledge into weight constraints requires 
-careful framing. Here are suggested elicitation questions:
-
-### For $w_1$ (Size-Biased Weight)
-
-These questions focus on what happens when you randomly sample a unit:
-
-> "If you randomly select a site from your study, what proportion of 
-> all sites would you expect to share its effect pattern? What's a 
-> reasonable median estimate?"
-
-> "Is there a significant chance (say, > 30%) that a randomly selected 
-> site belongs to an effect group that contains more than half of all sites?"
-
-### For $\rho$ (Co-Clustering Probability)
-
-These questions may be more intuitive for many researchers:
- 
-> "If you pick two sites at random, what's the probability that they 
-> belong to the same effect group?"
-
-> "How likely is it that any two randomly chosen sites would show 
-> substantively similar treatment effects?"
-
-### Translation Examples
-
-| Elicited Belief | Formal Constraint |
-|-----------------|-------------------|
-| "Randomly selected site's group is at most 25% (median)" | Hard: `metric="wsb_quantile", probability=.5, relation="<=", bound=.25` |
-| "At most 20% chance that a random site is in a dominant (>50%) group" | Hard: `metric="wsb_tail", threshold=.5, relation="<=", bound=.2` |
-| "Two random sites have about 20% chance of the same group" | Diagnose $\rho$ separately; do not relabel it as a v2 $W_{SB}$ target |
-
-
-## 6. Exploring the Trade-off: $\lambda$ Sensitivity
-
-Different values of $\lambda$ produce different trade-offs between 
-matching the K anchor and the weight anchor. Let us explore this 
-systematically:
-
-```{r lambda-sensitivity, fig.height=5, fig.cap="As λ decreases (giving more weight to the w₁ constraint), P(w₁ > 0.5) decreases but the K distribution may shift."}
-lambda_grid <- c(1.0, 0.9, 0.7, 0.5, 0.3)
-w1_target <- list(
-  metric = "wsb_tail", threshold = 0.5,
-  relation = "target", value = 0.2
-)
-
-lambda_results <- lapply(lambda_grid, function(lam) {
-  fit <- DPprior_dual_soft(
-    fit = fit_K, target = w1_target, lambda = lam
-  )
-  
-  list(
-    lambda = lam,
-    a = fit$parameters$a,
-    b = fit$parameters$b,
-    E_K = fit$achieved$K$mean,
-    P_w1_gt_50 = prob_wsb_exceeds(
-      0.5, fit$parameters$a, fit$parameters$b
-    ),
-    E_w1 = mean_w1(fit$parameters$a, fit$parameters$b),
-    status = fit$status,
-    usable = fit$usable,
-    verified = fit$verified
-  )
-})
-
-# Create comparison table
-lambda_df <- do.call(rbind, lapply(lambda_results, function(r) {
-  data.frame(
-    lambda = r$lambda,
-    a = round(r$a, 3),
-    b = round(r$b, 3),
-    E_K = round(r$E_K, 2),
-    P_w1_gt_50 = round(r$P_w1_gt_50, 3),
-    E_w1 = round(r$E_w1, 3),
-    status = r$status,
-    usable = r$usable,
-    verified = r$verified
-  )
-}))
-
-knitr::kable(
-  lambda_df,
-  col.names = c(
-    "λ", "a", "b", "E[K]", "P(w₁>0.5)", "E[w₁]",
-    "Status", "Usable", "Verified"
-  ),
-  caption = paste(
-    "Effect of λ under the fixed-scale soft contract",
-    "(target: P(w₁>0.5) = 0.2)"
-  )
-)
-```
-
-```{r lambda-tradeoff-viz, fig.height=4, fig.cap="Trade-off curve: reducing λ brings P(w₁ > 0.5) closer to target at the cost of K deviation."}
-# Visualize the trade-off
-tradeoff_df <- data.frame(
-  lambda = sapply(lambda_results, `[[`, "lambda"),
-  E_K = sapply(lambda_results, `[[`, "E_K"),
-  P_w1 = sapply(lambda_results, `[[`, "P_w1_gt_50")
-)
-
-ggplot(tradeoff_df, aes(x = E_K, y = P_w1)) +
-  geom_path(color = "gray50", linewidth = 0.8) +
-  geom_point(aes(color = factor(lambda)), size = 4) +
-  geom_hline(yintercept = 0.2, linetype = "dashed", color = "#E41A1C", alpha = 0.7) +
-  geom_vline(xintercept = 5, linetype = "dashed", color = "#377EB8", alpha = 0.7) +
-  annotate("text", x = 4.7, y = 0.22, label = "w₁ target", hjust = 1, color = "#E41A1C") +
-  annotate("text", x = 5.1, y = 0.45, label = "K target", hjust = 0, color = "#377EB8") +
-  scale_color_viridis_d(option = "viridis", begin = 0.2, end = 0.8) +
-  labs(
-    x = "E[K] (Cluster Count)",
-    y = expression(P(w[1] > 0.5)),
-    title = "Trade-off Between K and Weight Anchors",
-    color = "λ"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "right")
-```
-
-
-## 7. Practical Recommendations
-
-### 7.1 When to Use Dual-Anchor Calibration
-
-Consider dual-anchor calibration when:
-
-+ **A predeclared $W_{SB}$ policy is triggered:** For example, the reviewed
-  fit has $P(W_{SB}>0.5)$ above an application-specific action threshold
-  
-+ **Strong prior belief against concentration:** You believe effects 
-  should be reasonably spread across groups, not concentrated
-  
-+ **Low-information settings:** When the data may not strongly update 
-  the prior, unintended weight behavior can persist to the posterior
-
-Do **not** use dual-anchor when:
-
-+ You are comfortable with the weight implications of your K-only prior
-+ You have strong data that will overwhelm any prior specification
-+ The additional complexity is not justified for your application
-
-### 7.2 Choosing Hard or Soft Mode
-
-| Scientific statement | API | Evidence to inspect |
-|----------------------|-----|---------------------|
-| A weight inequality must hold | `DPprior_dual_hard()` | `constraint$satisfied`, residual, tolerance, verification |
-| K and weight targets are competing preferences | `DPprior_dual_soft()` | `tradeoff`, residuals, result quartet |
-
-Do not report a soft target as if it were a hard constraint. Conversely, do
-not introduce $\lambda$ into a hard inequality.
-
-### 7.3 Choosing $\lambda$ in Soft Mode
-
-| Situation | Recommended $\lambda$ |
-|-----------|----------------------|
-| K anchor is well-justified, weight is secondary constraint | 0.8 – 0.9 |
-| Both anchors are equally important | 0.5 – 0.7 |
-| Weight behavior is primary concern | 0.3 – 0.5 |
-
-In practice, we recommend starting with $\lambda = 0.7$ and adjusting 
-based on how closely each target is achieved.
-
-### 7.4 Choosing a Supported Weight Estimand
-
-| Estimand | Advantages | Best For |
-|----------|------------|----------|
-| $W_{SB}$ tail | Closed form; explicitly size-biased | Probability inequalities or targets |
-| $W_{SB}$ mean | Simple scalar interpretation | Mean preference or bound |
-| $W_{SB}$ quantile | Closed form | Quantile preference or bound |
-| certified $W_{max}$ tail upper bound | Conservative certified evidence | At-most safety constraints |
-
-The co-clustering quantity $\rho$ remains a useful diagnostic, and
-$\mathbb{E}[w_1]=\mathbb{E}[\rho]$, but the v2 hard/soft public target grammar
-does not silently relabel a $W_{SB}$ claim as a direct $\rho$ claim.
-
-
-## 8. When Dual-Anchor Constraints Are Infeasible
-
-Not all combinations of K and weight constraints are achievable. Hard mode
-does not return a failed inequality as if it were satisfied. It raises a typed
-condition whose `result` retains the complete canonical evidence:
-
-```{r infeasible-example}
-# An aggressive weight target that conflicts with K target
-hard_condition <- NULL
-fit_aggressive <- tryCatch(
-  DPprior_dual_hard(
-    fit = fit_K,
-    constraint = list(
-      metric = "wsb_tail", threshold = 0.5,
-      relation = "<=", bound = 0.05
-    )
-  ),
-  error = function(condition) {
-    hard_condition <<- condition
-    condition$result
+```{r demanding}
+tight <- limit
+tight$bound <- 0.05
+attempt <- tryCatch(
+  DPprior_dual_hard(count, tight, M = 160, M_verify = 320),
+  dpprior_dual_numerical_error = function(e) {
+    if (is.null(e$result)) stop(e)
+    e$result
   }
 )
-
-cat("Aggressive dual-anchor attempt:\n")
-cat("  Target: P(w₁ > 0.5) = 0.05\n")
-fit_aggressive[c("status", "usable", "verified", "message")]
-if (!is.null(fit_aggressive$parameters)) {
-  cat("  Achieved: P(w₁ > 0.5) =",
-      round(fit_aggressive$achieved$weight$value, 3), "\n")
-  cat("  Constraint satisfied:",
-      fit_aggressive$constraint$satisfied, "\n")
-}
-if (!is.null(hard_condition)) {
-  cat("  Typed condition:", class(hard_condition)[1], "\n")
+state(attempt)
+if (!is.null(attempt$parameters)) {
+  c(residual = attempt$constraint$residual,
+    log_shape = log(attempt$parameters$a),
+    cv = 1 / sqrt(attempt$parameters$a))
 }
 ```
 
-When constraints are too strict, consider:
+In this calculation the residual is close to zero, but the log shape
+reaches its upper search limit of 15. The coefficient of variation is
+about 0.00055. The scope is `"boundary_review"` and the fit is unusable.
+This differs from the active constraint at 0.25, where both log
+parameters were inside the limits.
 
-1. **Relaxing one of the targets:** Accept a higher named $W_{SB}$ tail
-   probability or a different K expectation
-   
-2. **Changing the scientific contract:** If compromise is defensible, use
-   soft mode and perform an explicit $\lambda$ sensitivity analysis
-   
-3. **Using a single anchor:** Sometimes K-only or weight-only 
-   calibration is more appropriate
+If the search fails to find a solution, that alone leaves feasibility
+unresolved. Check the limits and any result returned with the error
+before repeating the calculation. The investigators might reconsider
+how strongly they hold the count judgment or whether a preference
+would suffice. A change to either judgment needs a substantive reason.
 
+## Reporting the choice for the trial {#summary}
 
-## Summary
+```{r final-comparison}
+round(rbind(count = describe(count), selected = describe(primary),
+            sensitivity = describe(hard)), 4)
+```
 
-| Concept | Key Point |
-|---------|-----------|
-| K-only calibration | May induce unintended weight behavior |
-| $w_1$ (first weight) | Size-biased cluster mass; closed-form distribution |
-| $\rho$ (co-clustering) | P(two random units share a cluster); intuitive |
-| Hard dual anchor | Verified named inequality; no $\lambda$ |
-| Soft dual anchor | Fixed-scale trade-off between K and weight fit via $\lambda$ |
-| Recommended workflow | 1. `DPprior_target_K()` → 2. `DPprior_fit()` → 3. hard or soft dual API |
+How often would the 50 sites occupy at most two clusters? The soft
+fit verifies the count moments and the weight calculation. It does
+not compute the probabilities for each possible count. To answer
+this additional question, we run diagnostics on the selected fit.
 
-## Legacy v2.x Compatibility
+```{r selected-count-probability}
+selected_check <- DPprior_diagnostics(primary)
+stopifnot(checked(selected_check), selected_check$diagnostics$K$verified)
+c(original = sum(count$diagnostics$K$pmf[1:2]),
+  selected = sum(selected_check$diagnostics$K$pmf[1:2]))
+```
 
-`DPprior_dual()` is retained throughout v2.x for existing equality-loss
-workflows. It is an approximate legacy adapter, not a hard-constraint
-certificate: its canonical result is visibly `status = "approximate"`,
-`usable = TRUE`, and `verified = FALSE`. It will not be removed before v3.0
-and a migration review. New analyses should use `DPprior_dual_hard()` or
-`DPprior_dual_soft()`.
+The first two entries give the probabilities of one and two clusters.
+Their sum falls from about 0.243 to 0.129. We calculated these
+probabilities after choosing the prior. They played no role in the
+choice of $\lambda$.
 
-```{r legacy-dual-v2, eval=FALSE}
-# Compatibility only; do not interpret this as a verified inequality.
-legacy_fit <- DPprior_dual(
-  fit = fit_K,
-  w1_target = list(prob = list(threshold = 0.5, value = 0.25)),
-  lambda = 0.7,
-  loss_type = "adaptive"
+For this hypothetical trial we could report the comparison in a
+methods section.
+
+> For 50 sites we specified a prior mean of five occupied clusters
+> and a variance of ten. Under the fitted prior a randomly drawn site
+> had probability 0.497 of belonging to a component with more than
+> half the population weight. We therefore applied our prespecified
+> criterion of 0.40. Of 29 fits, 22 met this criterion and passed
+> the numerical checks. We chose the largest eligible coefficient
+> on the count loss, 0.30. The selected Gamma prior for the concentration
+> had shape 2.3158 and rate 1.4204. The probability fell to 0.398,
+> short of the desired reduction to 0.25. The expected count rose to
+> 5.884 and its variance fell to 9.738. In a separate sensitivity
+> analysis, enforcing the limit of 0.25 raised the expected count to
+> 7.488.
+
+We would use `primary$parameters$a` and `primary$parameters$b` at full
+precision in the outcome model. The probability criterion concerns
+the prior. It places no corresponding restriction on posterior weights
+or on the largest cluster observed among the 50 sites.
+
+## Reading an earlier equality-loss fit {#historical-equality-loss-fits}
+
+The deprecated `DPprior_dual()` penalizes departures on both sides of
+a target. The following historical call issues a warning. Its adaptive
+scaling can give a different answer from a current soft fit at the same
+$\lambda$.
+
+```{r historical}
+legacy <- DPprior_dual(
+  count, M = 160, lambda = 0.7, loss_type = "adaptive",
+  w1_target = list(prob = list(threshold = 0.5, value = 0.25))
 )
-legacy_fit[c("status", "usable", "verified", "message")]
+state(legacy)
 ```
 
-## What's Next?
+The scope is `"history_only"`. Even a successful optimization under the
+old loss cannot verify an inequality. Retain the original method and
+settings to reproduce an earlier analysis. For new work, return to the
+count fit and specify the intended comparison.
 
-+ **[Diagnostics](diagnostics.html)**: Deep dive into verifying your 
-  prior meets specifications
-  
-+ **[Case Studies](case-studies.html)**: Real-world examples applying 
-  dual-anchor calibration
-  
-+ **[Mathematical Foundations](theory-overview.html)**: Theoretical 
-  details of the DPprior framework
+## Related analyses {#whats-next}
 
+The [diagnostics article](https://joonho112.github.io/DPprior/articles/diagnostics.html)
+examines what a fitted prior implies. The
+[case studies](https://joonho112.github.io/DPprior/articles/case-studies.html)
+consider other designs. The
+[theory overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+develops the count calculations.
 
-## References
+## References {#references}
 
-Vicentini, S., & Jermyn, I. H. (2025). Prior selection for the precision 
-parameter of Dirichlet process mixture models. *arXiv:2502.00864*. 
-https://doi.org/10.48550/arXiv.2502.00864
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
 
-Sethuraman, J. (1994). A constructive definition of Dirichlet priors. 
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
 *Statistica Sinica*, 4(2), 639–650.
 
----
-
-*For questions or feedback, please visit the 
-[GitHub repository](https://github.com/joonho112/DPprior).*
+Vicentini, C., & Jermyn, I. H. (2025). Prior selection for the precision
+parameter of Dirichlet process mixtures.
+[arXiv:2502.00864](https://doi.org/10.48550/arXiv.2502.00864).

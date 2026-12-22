@@ -1,27 +1,26 @@
 % Please edit documentation in R/00_constants.R
 \name{assert_probability}
 \alias{assert_probability}
-\title{Assert Valid Probability}
+\title{Check probability values}
 \usage{
 assert_probability(p, name = "p")
 }
 \arguments{
-\item{p}{Numeric vector of probability values to validate.}
+\item{p}{Nonempty numeric vector of finite values in \verb{[0, 1]}.}
 
-\item{name}{Character string naming the parameter (for error messages).}
+\item{name}{Argument name to use in an error message.}
 }
 \value{
-Invisible \code{TRUE} if validation passes.
+\code{TRUE} invisibly when the input meets these conditions.
+Otherwise the function stops with an error.
 }
 \description{
-Validates that all elements of a numeric vector are valid probabilities
-in the range [0, 1] and finite.
+Check probability values
 }
 \examples{
 \dontrun{
-assert_probability(0.5, "p")
-assert_probability(1.5, "p")
+DPprior:::assert_probability(0.5, "p")
+DPprior:::assert_probability(1.5, "p")  # Expect an error
 }
-
 }
 \keyword{internal}

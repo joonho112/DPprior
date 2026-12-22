@@ -5,7 +5,8 @@
 .a2_kl_expect_valid_result <- function(fit, status = NULL) {
   expect_s3_class(fit, "DPprior_fit")
   expect_s3_class(fit, "dpprior_result")
-  expect_identical(fit$schema, list(name = "dpprior.result", version = 1L))
+  version <- if (identical(fit[["integration"]]$quantity, "distribution")) 2L else 1L
+  expect_identical(fit$schema, list(name = "dpprior.result", version = version))
   expect_identical(fit$object_type, "fit")
   expect_identical(fit$mode, "a2_kl")
   expect_identical(fit$method, "A2-KL")
@@ -146,7 +147,7 @@ test_that("A2-KL stores chi-square parameters for chisq method", {
 })
 
 
-test_that("A2-KL canonicalization preserves exact selected-order identity", {
+test_that("A2-KL matches the baseline and preserves exact selected-order aliases", {
   chisq <- DPprior_a2_kl(
     50L, list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -156,32 +157,30 @@ test_that("A2-KL canonicalization preserves exact selected-order identity", {
 
   .a2_kl_expect_valid_result(chisq, "converged")
   .a2_kl_expect_valid_result(explicit, "converged")
-  expect_identical(
-    sprintf("%.17g", c(
-      a = chisq$a, b = chisq$b, mean = chisq$achieved$K$mean,
-      variance = chisq$achieved$K$variance,
-      kl = chisq$residuals$distribution$kl,
-      l1 = chisq$residuals$distribution$l1
-    )),
-    c(
-      "2.2363025420148892", "1.7626540125938372",
-      "5.0199840940404021", "7.6403352607781523",
-      "0.0050296580334789698", "0.069116930667064411"
-    )
-  )
-  expect_identical(
-    sprintf("%.17g", c(
-      a = explicit$a, b = explicit$b, mean = explicit$achieved$K$mean,
-      variance = explicit$achieved$K$variance,
-      kl = explicit$residuals$distribution$kl,
-      l1 = explicit$residuals$distribution$l1
-    )),
-    c(
-      "8.8137350305399131", "7.2918393773854957",
-      "5.0237318007775178", "4.3913618182239045",
-      "0.0018771831867521467", "0.037877755676274862"
-    )
-  )
+  # Preserve the numerical baselines separately from exact same-run aliases.
+  check_projection <- function(fit, p, reference) {
+    k <- fit$achieved$K
+    d <- fit$residuals$distribution
+    actual <- c(fit$a, fit$b, k$mean, k$variance, d$kl, d$l1)
+    expect_length(actual, 6L)
+    expect_lte(max(abs(actual - reference)), 1e-10)
+    q <- pmf_K_marginal(50L, fit$a, fit$b, logS = compute_log_stirling(50L),
+                        M = 160L, M_verify = 320L, strict = TRUE)[-1L]
+    expect_length(q, 50L)
+    mu <- sum((1:50) * q)
+    expect_lte(abs(k$mean - mu), 1e-10)
+    expect_lte(abs(k$variance - sum((1:50 - mu)^2 * q)), 1e-10)
+    expect_lte(abs(d$kl - sum(p * log(p / q))), 1e-12)
+    expect_lte(abs(d$l1 - sum(abs(p - q))), 1e-12)
+  }
+  check_projection(chisq, discretize_chisq(50L, df = 6.25, scale = 0.8), c(
+    2.2363025420148892, 1.7626540125938372, 5.0199840940404021,
+    7.6403352607781523, 0.0050296580334789698, 0.069116930667064411
+  ))
+  check_projection(explicit, target_pmf, c(
+    8.8137350305399131, 7.2918393773854957, 5.0237318007775178,
+    4.3913618182239045, 0.0018771831867521467, 0.037877755676274862
+  ))
 
   for (fit in list(chisq, explicit)) {
     legacy <- fit$compatibility$views$a2_kl_v0
@@ -362,9 +361,14 @@ test_that("A2-KL handles edge cases gracefully", {
                              method = "chisq")
   expect_true(is.finite(fit_small$fit$kl))
 
-  # Target with low variance (may trigger A1 projection warning)
+  # At mean 10 the fixed-alpha floor is about 6.201. Variance 3 is
+  # impossible, while 7 lies below the A1 cutoff but is admissible here.
+  expect_error(
+    DPprior_a2_kl(J = 50, target = list(mu_K = 10, var_K = 3), method = "chisq"),
+    class = "dpprior_infeasible_error"
+  )
   fit_low_var <- suppressWarnings(
-    DPprior_a2_kl(J = 50, target = list(mu_K = 10, var_K = 3),
+    DPprior_a2_kl(J = 50, target = list(mu_K = 10, var_K = 7),
                   method = "chisq")
   )
   expect_true(is.finite(fit_low_var$fit$kl))
@@ -381,9 +385,13 @@ test_that("A2-KL preserves fallback provenance for challenging targets", {
 
   J <- 30
 
-  # Use a challenging but valid target
+  # The floor is about 1.694. Keep the former input as a rejection test.
+  expect_error(
+    DPprior_a2_kl(J, list(mu_K = 3, var_K = 1.5), method = "chisq"),
+    class = "dpprior_infeasible_error"
+  )
   fit <- suppressWarnings(
-    DPprior_a2_kl(J = J, target = list(mu_K = 3, var_K = 1.5),
+    DPprior_a2_kl(J = J, target = list(mu_K = 3, var_K = 1.7),
                   method = "chisq")
   )
 
@@ -953,9 +961,12 @@ test_that("verified solver-bound candidates receive boundary status", {
   )
 
   expect_identical(fit$status, "boundary")
-  expect_true(fit$usable)
-  expect_true(fit$verified)
-  expect_true(fit$converged)
+  expect_false(fit$usable)
+  expect_false(fit$verified)
+  expect_false(fit$converged)
+  expect_true(fit$boundary_review$calculation$usable)
+  expect_true(fit$boundary_review$calculation$verified)
+  expect_true(fit$boundary_review$calculation$converged)
   expect_identical(fit$computation$termination$code, "boundary")
   expect_identical(fit$verification$selected_snapshot$M, 120L)
   expect_identical(fit$verification$verifier_snapshot$M, 240L)
@@ -965,31 +976,14 @@ test_that("verified solver-bound candidates receive boundary status", {
 })
 
 
-test_that("unavailable higher-order verification returns an honest status", {
-  J <- 5L
-  target <- rep(1 / J, J)
-
-  fit <- DPprior_a2_kl(
-    J, target, method = "pmf", M = 257L, max_iter = 1L
-  )
-
-  expect_identical(fit$status, "approximate")
-  expect_false(fit$usable)
-  expect_false(fit$verified)
-  expect_true(fit$verification$performed)
-  expect_false(fit$verification$passed)
-  expect_identical(
-    fit$verification$settings$M_verification_required, 257L
-  )
-  expect_identical(fit$verification$settings$M_verification, 257L)
-  expect_true(fit$computation$resources$same_order_verifier_only)
-  expect_identical(
-    fit$computation$resources$source_required_M_verification, 514L
-  )
-  expect_false(
-    fit$compatibility$views$a2_kl_v0$verification$performed
-  )
-  expect_match(fit$message, "independent PMF verification did not pass")
+test_that("A2-KL cannot record the selected rule as its own verifier", {
+  err <- tryCatch(DPprior_a2_kl(5L, rep(.2, 5), method = "pmf",
+                                M = 257L, max_iter = 1L), error = identity)
+  expect_s3_class(err, "dpprior_marginal_verification_error")
+  expect_identical(err$code, "verification_unavailable")
+  expect_identical(err$value, 514L)
+  expect_match(conditionMessage(err), "ceiling")
+  expect_null(err$result)
 })
 
 
@@ -1240,4 +1234,68 @@ test_that("A2-KL method requires an ordinary character scalar", {
     ),
     class = "dpprior_a2_kl_control_error"
   )
+})
+
+
+test_that("A2-KL checks the original moments before building the chi-square target", {
+  local_mocked_bindings(
+    discretize_chisq = function(...) stop("must reject before discretizing"),
+    .package = "DPprior"
+  )
+  target <- list(mu_K = 5, var_K = 3)
+  e <- tryCatch(DPprior_a2_kl(50, target, method = "chisq"), error = identity)
+  expect_s3_class(e, "dpprior_infeasible_error")
+  expect_identical(e$request, target)
+  expect_identical(e$code, "variance_below_floor")
+  expect_error(DPprior_fit(50, 5, 3, method = "A2-KL"),
+               class = "dpprior_infeasible_error")
+  expect_error(DPprior_a2_kl(2, list(mu_K = 1.4, var_K = .24), method = "chisq"),
+               class = "dpprior_nonidentifiable_error")
+  expect_error(DPprior_a2_kl(2, list(mu_K = 1.4, var_K = .21), method = "chisq"),
+               class = "dpprior_infeasible_error")
+})
+
+
+test_that("J=2 PMF inversion uses both probabilities even at rounded means", {
+  for (target in list(c(.7, .3), c(0, .7, .3), c(1, 1e-25), c(1e-25, 1))) {
+    e <- tryCatch(DPprior_a2_kl(2, target, method = "pmf"), error = identity)
+    expect_s3_class(e, "dpprior_nonidentifiable_error")
+    expect_identical(e$request, target)
+  }
+  for (target in list(c(1, 0), c(0, 1))) {
+    expect_error(DPprior_a2_kl(2, target, method = "pmf"),
+                 class = "dpprior_infeasible_error")
+  }
+  expect_error(DPprior_a2_kl(2, c(.7, .2), method = "pmf"),
+               class = "dpprior_pmf_normalization_error")
+  # Its variance is below the fixed-alpha floor, yet projection is well-defined.
+  fit <- DPprior_a2_kl(3, c(.05, .9, .05), method = "pmf")
+  expect_s3_class(fit, "DPprior_fit")
+  expect_identical(fit$target$K$request$pmf, c(.05, .9, .05))
+})
+
+
+test_that("A2-KL admission requires selected as well as verification adequacy", {
+  solve <- function(limit) DPprior_a2_kl(
+    50, list(mu_K = 5, var_K = 8), method = "chisq", M = 40L, l1_tol = limit
+  )
+  regular <- solve(.11)
+  expect_true(regular$verified)
+  metric <- regular$verification$components$pmf_adequacy$value
+  # The calibrated limit lies between the two actual L1 distances.
+  threshold <- mean(metric[c("selected.l1", "refined.l1")])
+  expect_gt(metric[["selected.l1"]], threshold)
+  expect_lt(metric[["refined.l1"]], threshold)
+  withheld <- solve(threshold)
+  expect_identical(withheld$status, "approximate")
+  expect_false(withheld$verified)
+  expect_false(withheld$usable)
+  expect_false(withheld$verification$components$pmf_adequacy$passed)
+  expect_false(withheld$diagnostics$optim$adequate)
+  expect_match(withheld$message, "selected.l1", fixed = TRUE)
+})
+
+test_that("the internal KL verification includes the variance floor", {
+  invisible(capture.output(passed <- verify_a2_kl_all(verbose = FALSE)))
+  expect_true(passed)
 })

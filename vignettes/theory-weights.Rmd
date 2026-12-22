@@ -1,985 +1,646 @@
 ---
-title: "Weight Distributions: w₁, ρ, and the Dual-Anchor Framework"
+title: "Population weights and the probability of sharing a component"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  A comprehensive treatment of stick-breaking weight distributions under Gamma 
-  hyperpriors, the I_c functional for closed-form moments, and the mathematical 
-  foundations of dual-anchor elicitation.
+  Derive the distribution of a size-biased weight, compare it with
+  the largest weight and the probability of sharing a component, and
+  examine what a limit on large weights costs in expected clusters.
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Weight Distributions: w₁, ρ, and the Dual-Anchor Framework}
+  %\VignetteIndexEntry{Population weights and the probability of sharing a component}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 3.7, fig.align = "center", out.width = "100%")
+```
+
+## How likely is a majority? {#overview}
+
+Suppose a multisite trial includes $J=50$ sites. We model site effects
+with a Dirichlet process mixture. Before observing any outcomes, we
+would like to know how likely it is that one component accounts for
+more than half the population of sites.
+
+Consider a population in which one component accounts for 60% of the
+sites. There is a majority component. A site drawn from this population
+has probability 0.60 of belonging to it. Across possible populations,
+both the presence of a majority component and its size can vary. So
+we distinguish the chance that such a component exists from the chance
+that a random site belongs to one. A third question concerns the trial
+itself. What is the chance that more than 25 of the 50 sites fall in
+the same component?
+
+We derive the first two probabilities and examine how they change
+when we choose a prior for the number $K_J$ of components occupied by
+the $J$ sites. The third question concerns the sizes of the occupied
+clusters. Neither population probability answers it.
+
+### Which results enter the calculation? {#attribution-summary}
+
+We use Sethuraman's (1994) representation of the Dirichlet process and
+the size-biased ordering of its weights (Pitman, 1996). Vicentini and
+Jermyn (2025, Appendix A) derive the distribution of the first weight
+under a Gamma prior on the concentration. Lee (in press, online
+supplement, Appendix E) uses this distribution to examine a prior
+calibrated to cluster counts and to adjust it when the implied
+probability of a large component is hard to justify.
+
+## Drawing a component with probability proportional to its size {#stick-breaking-weights-review-and-interpretation}
+
+### The GEM distribution {#the-gemalpha-construction}
+
+Let $G$ have a Dirichlet process prior with concentration $\alpha>0$
+and nonatomic base probability measure $G_0$. Write
+$$
+ G=\sum_{h=1}^\infty w_h\,\delta_{\theta_h},
+ \qquad w_h=V_h\prod_{\ell<h}(1-V_\ell).
+$$
+Given $\alpha$, the fractions $V_h$ are independent
+$\mathrm{Beta}(1,\alpha)$ draws. Independently, the component parameters
+$\theta_h$ are drawn from $G_0$. Each $\delta_{\theta_h}$ puts unit
+mass at $\theta_h$. With a nonatomic base, the parameters are distinct
+with probability one. Sites assigned to the same component can still
+have different effects in a mixture model.
+
+The sequence $(w_1,w_2,\ldots)$ has the $\mathrm{GEM}(\alpha)$
+distribution. Its order is size biased. To see what this means for
+the first weight, let $p_1\ge p_2\ge\cdots$ denote the same masses
+arranged by size. Draw a site, writing $H$ for its component in this
+ordering. Then
+$$
+ \Pr(H=h\mid p)=p_h,\qquad
+ W_{\mathrm{SB}}=p_H,\qquad W_{\max}=p_1 .
+$$
+Given $\alpha$, $w_1=V_1$ and the fresh draw $W_{\mathrm{SB}}$ have the
+same distribution. Once we observe the weights in stick-breaking order,
+$w_1$ is fixed. A fresh draw can pick any of them.
+
+### When does a large component contain the site we draw? {#critical-interpretability-caveat}
+
+For $0<t<1$, the probability of drawing a site in a component of
+weight greater than $t$, given $p$, is
+$$
+ A(t)=\sum_h p_h\,\mathbf{1}\{p_h>t\}.
+$$
+If no weight exceeds $t$, $A(t)=0$. Otherwise the combined mass lies
+between $t$ and one. Taking expectations and writing
+$S(t)=\Pr(W_{\mathrm{SB}}>t)$ gives
+$$
+ S(t)\le\Pr(W_{\max}>t)\le\min\{1,S(t)/t\}.
+$$
+The bounds hold at a fixed $\alpha$ and after averaging over $\alpha$.
+
+For $t\ge 1/2$, at most one weight can exceed $t$. Dividing out the
+probability of picking it gives a more precise result. If the
+size-biased draw has density $f_{\mathrm{SB}}$, then for $1/2\le t<1$,
+$$
+ \Pr(W_{\max}>t)
+ =E\left[\frac{\mathbf{1}\{W_{\mathrm{SB}}>t\}}{W_{\mathrm{SB}}}\right]
+ =\int_t^1 \frac{f_{\mathrm{SB}}(w)}{w}\,dw .
+$$
+Indeed, conditioning on $p$ in the middle expression gives the number
+of weights exceeding $t$. Below one half, this number can exceed one.
+
+For fixed concentration, integrating the density of the largest
+weight in Pitman and Yor (1997, Proposition 19, pp. 867–868) gives
+the same result. Lee (in press, online supplement, equation E.5)
+uses the size-biased density to make this calculation both at a fixed
+concentration and under a Gamma prior.
+
+For $\alpha=1$, the first weight is uniform. At one half, the two
+probabilities are therefore $1/2$ and $\int_{1/2}^1 dw/w=\log 2$.
+
+```{r largest-weight}
 library(DPprior)
-library(ggplot2)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
+half <- prob_wmax_exceeds(0.5, alpha = 1)
+stopifnot(half$status == "converged", half$verified, half$estimate_usable)
+c(random_site = half$size_biased_tail, any_component = half$estimate)
 
-# Color palette for plots
-palette_main <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3")
-palette_extended <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3", "#FF7F00", "#A65628")
+below <- prob_wmax_exceeds(0.4, alpha = 1)
+stopifnot(below$bounds_usable)
+c(lower = below$lower_bound, upper = below$upper_bound,
+  estimate = below$estimate)
 ```
 
-## Overview
+At 0.4 the default calculation gives bounds alone. Even at or above
+one half a numerical estimate can fail its checks. In that case report
+the bounds if `bounds_usable` is true. At zero and one the probabilities
+are exactly one and zero, respectively. The optional Monte Carlo method
+at an interior threshold gives an exploratory estimate with sampling
+error. Its `verified` field concerns the sampling check, and
+`estimate_usable` remains false.
 
-This vignette provides a rigorous treatment of the stick-breaking weight 
-distributions in Dirichlet Process (DP) models and their role in the 
-dual-anchor elicitation framework. It is intended for statisticians and 
-methodological researchers who wish to understand:
- 
-1. The distributional properties of the first stick-breaking weight $w_1$
-2. The co-clustering probability $\rho = \sum_h w_h^2$ and its interpretation
-3. The $I_c$ functional for computing closed-form moments under Gamma hyperpriors
-4. The mathematical foundation of dual-anchor optimization
+## The weight of a random site's component {#distribution-of-w_1}
 
-Throughout, we carefully distinguish between **established results** from the 
-Bayesian nonparametrics literature and **novel contributions** of this work 
-(the DPprior package and associated research notes).
+### Holding the concentration fixed {#conditional-distribution}
 
-### Attribution Summary
-
-| Result | Attribution |
-|--------|-------------|
-| Stick-breaking construction | Sethuraman (1994) |
-| GEM distribution / size-biased ordering | Kingman (1975), Pitman (1996), Arratia et al. (2003) |
-| $\mathbb{E}[\rho \mid \alpha] = 1/(1+\alpha)$ | Kingman (1975), Pitman (1996) |
-| Closed-form $w_1$ distribution under Gamma prior | Vicentini & Jermyn (2025) |
-| Dual-anchor framework and $I_c$ functional formulas | This work (DPprior package) |
-
-
-## 1. Stick-Breaking Weights: Review and Interpretation
-
-### 1.1 The GEM($\alpha$) Construction
-
-Under Sethuraman's (1994) stick-breaking representation of the DP, a random 
-probability measure $G \sim \text{DP}(\alpha, G_0)$ can be written as:
+The $\mathrm{Beta}(1,\alpha)$ law gives, for $0<t<1$,
 $$
-G = \sum_{h=1}^{\infty} w_h \, \delta_{\theta_h},
+ f_{\mathrm{SB}}(t\mid\alpha)=\alpha(1-t)^{\alpha-1},\qquad
+ \Pr(W_{\mathrm{SB}}>t\mid\alpha)=(1-t)^\alpha .
 $$
-where $\{\theta_h\}_{h=1}^{\infty} \stackrel{iid}{\sim} G_0$ are the atom 
-locations and $\{w_h\}_{h=1}^{\infty}$ are the stick-breaking weights 
-constructed as:
+Thus the mean and second moment are
 $$
-v_h \stackrel{iid}{\sim} \text{Beta}(1, \alpha), \quad 
-w_1 = v_1, \quad 
-w_h = v_h \prod_{\ell < h}(1 - v_\ell) \quad (h \geq 2).
+ E(W_{\mathrm{SB}}\mid\alpha)=\frac{1}{1+\alpha},
+ \qquad E(W_{\mathrm{SB}}^2\mid\alpha)
+ =\frac{2}{(1+\alpha)(2+\alpha)} .
 $$
+Increasing $\alpha$ lowers the probability of exceeding any fixed
+interior threshold. For example, increasing $\alpha$ from one to two
+cuts the probability of exceeding one half from 0.50 to 0.25.
 
-The sequence $(w_1, w_2, \ldots)$ follows the **GEM($\alpha$) distribution** 
-(Griffiths-Engen-McCloskey), which represents a size-biased random permutation 
-of the Poisson-Dirichlet distribution (Pitman, 1996).
+### Averaging over a Gamma prior {#marginal-distribution-under-gamma-hyperprior}
 
-### 1.2 Critical Interpretability Caveat
-
-> **The GEM order is size-biased, NOT decreasing.**
-
-This distinction is essential for applied elicitation. Specifically:
-
-- $(w_1, w_2, \ldots) \neq (w_{(1)}, w_{(2)}, \ldots)$ where the latter denotes 
-  the ranked (decreasing) weights
-- $w_1$ is **not** "the largest cluster proportion"
-- A faithful interpretation: **$w_1$ is the asymptotic proportion of the cluster 
-  containing a randomly selected unit** (equivalently, a size-biased pick from 
-  the Poisson-Dirichlet distribution)
-
-Despite this caveat, $w_1=W_{SB}$ remains a meaningful named weight diagnostic.
-If $P(W_{SB}>0.5)$ is high, then a randomly selected unit is likely to belong
-to a cluster that contains more than half of the population. This is not a
-claim about $P(W_{max}>0.5)$.
-
-```{r gem-demo, fig.cap="Stick-breaking weights for different α values. Smaller α concentrates mass on early atoms."}
-# Demonstrate the stick-breaking construction
-n_atoms <- 15
-alpha_values <- c(0.5, 1, 2, 5)
-
-set.seed(123)
-sb_data <- do.call(rbind, lapply(alpha_values, function(a) {
-  v <- rbeta(n_atoms, 1, a)
-  w <- numeric(n_atoms)
-  w[1] <- v[1]
-  for (h in 2:n_atoms) {
-    w[h] <- v[h] * prod(1 - v[1:(h-1)])
-  }
-  data.frame(
-    atom = 1:n_atoms,
-    weight = w,
-    alpha = paste0("α = ", a)
-  )
-}))
-
-sb_data$alpha <- factor(sb_data$alpha, levels = paste0("α = ", alpha_values))
-
-ggplot(sb_data, aes(x = factor(atom), y = weight, fill = alpha)) +
-  geom_bar(stat = "identity") +
-  facet_wrap(~alpha, nrow = 1) +
-  scale_fill_manual(values = palette_main) +
-  labs(
-    x = "Atom Index (h)", 
-    y = expression(w[h]),
-    title = "Stick-Breaking Weights in GEM Order",
-    subtitle = "Single realization per α; NOT ranked by size"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "none")
-```
-
-
-## 2. Distribution of $w_1$
-
-### 2.1 Conditional Distribution
-
-The first stick-breaking weight has a particularly simple conditional 
-distribution, following directly from the construction.
-
-**Proposition 1** (Conditional distribution of $w_1$). *For $\alpha > 0$:*
+Suppose $\alpha$ has a Gamma distribution with shape $a>0$ and rate
+$b>0$. Its mean is $a/b$. Put $c_t=-\log(1-t)$. The conditional tail
+is $e^{-c_t\alpha}$, so averaging it over $\alpha$ gives the Gamma
+Laplace transform,
 $$
-w_1 \mid \alpha \sim \text{Beta}(1, \alpha).
+ S(t)=\left(\frac{b}{b+c_t}\right)^a,\qquad F(t)=1-S(t).
 $$
-
-*Consequently:*
-
-- $\mathbb{E}[w_1 \mid \alpha] = \frac{1}{1 + \alpha}$
-- $\text{Var}(w_1 \mid \alpha) = \frac{\alpha}{(1+\alpha)^2(2+\alpha)}$
-- $P(w_1 \leq x \mid \alpha) = 1 - (1-x)^{\alpha}$ for $x \in [0, 1]$
-
-**Attribution:** This follows immediately from the stick-breaking construction 
-(Sethuraman, 1994).
-
-```{r conditional-w1, fig.cap="Conditional density of w₁|α for different concentration parameter values."}
-x_grid <- seq(0.001, 0.999, length.out = 200)
-alpha_grid <- c(0.5, 1, 2, 5, 10)
-
-cond_df <- do.call(rbind, lapply(alpha_grid, function(a) {
-  data.frame(
-    x = x_grid,
-    density = dbeta(x_grid, 1, a),
-    alpha = paste0("α = ", a)
-  )
-}))
-cond_df$alpha <- factor(cond_df$alpha, levels = paste0("α = ", alpha_grid))
-
-ggplot(cond_df, aes(x = x, y = density, color = alpha)) +
-  geom_line(linewidth = 0.9) +
-  scale_color_viridis_d(option = "plasma", end = 0.85) +
-  labs(
-    x = expression(w[1]),
-    y = "Density",
-    title = expression("Conditional Density: " * w[1] * " | " * alpha * " ~ Beta(1, " * alpha * ")"),
-    color = NULL
-  ) +
-  coord_cartesian(ylim = c(0, 6)) +
-  theme_minimal() +
-  theme(legend.position = "right")
-```
-
-
-### 2.2 Marginal Distribution Under Gamma Hyperprior
-
-When $\alpha \sim \text{Gamma}(a, b)$ with shape $a > 0$ and rate $b > 0$, the 
-unconditional distribution of $w_1$ admits **fully closed-form** expressions.
-
-**Theorem 1** (Unconditional distribution of $w_1$; Vicentini & Jermyn, 2025, 
-Appendix A). *Let $\alpha \sim \text{Gamma}(a, b)$. Then:*
-
-**Density:**
+Differentiating $F$ gives the density. Solving $F(t)=u$ for $t$
+gives the quantile for $0<u<1$,
 $$
-p(w_1 \mid a, b) = \frac{a \, b^a}{(1 - w_1)[b - \log(1-w_1)]^{a+1}}, \quad w_1 \in (0, 1).
+ f_{\mathrm{SB}}(t)=\frac{a b^a}{(1-t)(b+c_t)^{a+1}},
+ \qquad Q(u)=1-\exp\left[b\{1-(1-u)^{-1/a}\}\right].
 $$
-
-**CDF:**
-$$
-F_{w_1}(x \mid a, b) = P(w_1 \leq x \mid a, b) = 1 - \left(\frac{b}{b - \log(1-x)}\right)^a.
-$$
-
-**First-size-biased-weight survival function:**
-$$
-P(w_1 > t \mid a, b) = \left(\frac{b}{b - \log(1-t)}\right)^a.
-$$
-
-**Quantile function:**
-$$
-Q_{w_1}(u \mid a, b) = 1 - \exp\left(b\left[1 - (1-u)^{-1/a}\right]\right).
-$$
-
-**Proof sketch.** Integrate out $\alpha$ from the conditional distribution:
-$$
-p(w_1 \mid a, b) = \int_0^\infty \alpha (1-w_1)^{\alpha-1} \cdot 
-\frac{b^a}{\Gamma(a)} \alpha^{a-1} e^{-b\alpha} \, d\alpha.
-$$
-The integral evaluates to a Gamma function, and the CDF follows by direct 
-integration with substitution $u = b - \log(1-w)$. $\square$
-
-**Computational significance.** These closed-form expressions enable $O(1)$ 
-computation of quantiles and tail probabilities—no Monte Carlo sampling is 
-required.
 
 ```{r marginal-w1-functions}
-# Demonstrate the closed-form w1 distribution functions
-a <- 1.6
-b <- 1.22  # The Lee et al. DP-inform prior
-
-cat("w₁ distribution under Gamma(a=1.6, b=1.22) hyperprior:\n")
-cat(sprintf("  Mean:     %.4f\n", mean_w1(a, b)))
-cat(sprintf("  Variance: %.4f\n", var_w1(a, b)))
-cat(sprintf("  Median:   %.4f\n", quantile_w1(0.5, a, b)))
-cat(sprintf("  90th %%:   %.4f\n", quantile_w1(0.9, a, b)))
-
-cat("\nNamed W_SB tail probabilities:\n")
-for (t in c(0.3, 0.5, 0.7, 0.9)) {
-  cat(sprintf("  P(w₁ > %.1f) = %.4f\n", t, prob_wsb_exceeds(t, a, b)))
-}
+a <- 2
+b <- 1
+c(median = quantile_w1(0.5, a, b),
+  below_half = cdf_w1(0.5, a, b),
+  above_half = prob_wsb_exceeds(0.5, a, b))
 ```
 
+### Does it matter whether we fix or average the concentration? {#visualization-of-the-marginal-distribution}
 
-### 2.3 Visualization of the Marginal Distribution
+Under $\mathrm{Gamma}(2,1)$ the probability of exceeding one half
+is about 0.349. Fixing $\alpha$ at its mean of two gave 0.25. For any
+interior threshold, $e^{-c_t\alpha}$ is strictly convex in $\alpha$.
+Jensen's inequality therefore gives a larger tail probability when we
+average over a nondegenerate prior than when we use its mean.
 
-```{r marginal-w1-viz, fig.cap="Marginal density and CDF of w₁ under the Gamma(1.6, 1.22) hyperprior."}
-# Visualize the marginal w1 distribution
-x_grid <- seq(0.01, 0.99, length.out = 200)
-a <- 1.6
-b <- 1.22
-
-# Compute density manually using the closed-form formula
-# p(w1 | a, b) = a * b^a / ((1-w1) * (b - log(1-w1))^(a+1))
-density_w1_manual <- function(x, a, b) {
-  denom <- (1 - x) * (b - log(1 - x))^(a + 1)
-  a * b^a / denom
-}
-
-w1_df <- data.frame(
-  x = x_grid,
-  density = density_w1_manual(x_grid, a, b),
-  cdf = cdf_w1(x_grid, a, b),
-  survival = prob_wsb_exceeds(x_grid, a, b)
+```{r marginal-w1-viz, echo=FALSE, fig.cap="Prior probability that a randomly drawn site belongs to a component of weight greater than t. All three specifications have mean concentration two. The vertical line marks a majority.", fig.alt="At a population share of one half the probability is 0.25 for a fixed concentration of two, 0.35 for Gamma(2, 1), and 0.42 for Gamma(1, 0.5)."}
+library(ggplot2)
+t <- seq(0, 1, length.out = 501)
+tails <- data.frame(
+  share = rep(t, 3),
+  prob = c((1 - t)^2, prob_wsb_exceeds(t, 2, 1),
+           prob_wsb_exceeds(t, 1, 0.5)),
+  prior = rep(c("Fixed at 2", "Gamma(2, 1)", "Gamma(1, 0.5)"), each = length(t))
 )
-
-p1 <- ggplot(w1_df, aes(x = x, y = density)) +
-  geom_line(color = "#E41A1C", linewidth = 1) +
-  geom_vline(xintercept = quantile_w1(0.5, a, b), linetype = "dashed", 
-             color = "#377EB8", alpha = 0.7) +
-  annotate("text", x = quantile_w1(0.5, a, b) + 0.05, y = max(w1_df$density) * 0.9,
-           label = "Median", color = "#377EB8", hjust = 0) +
-  labs(x = expression(w[1]), y = "Density",
-       title = expression("Marginal Density of " * w[1] * " | Gamma(1.6, 1.22)")) +
-  theme_minimal()
-
-p2 <- ggplot(w1_df, aes(x = x)) +
-  geom_line(aes(y = cdf), color = "#377EB8", linewidth = 1) +
-  geom_line(aes(y = survival), color = "#E41A1C", linewidth = 1, linetype = "dashed") +
-  geom_hline(yintercept = 0.5, linetype = "dotted", color = "gray50") +
-  annotate("text", x = 0.9, y = 0.85, label = "CDF", color = "#377EB8") +
-  annotate("text", x = 0.9, y = 0.35, label = "P(w1 > x)", color = "#E41A1C") +
-  labs(x = expression(w[1]), y = "Probability",
-       title = "CDF and Survival Function") +
-  theme_minimal()
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
-```
-
-
-## 3. The Co-Clustering Probability $\rho$
-
-### 3.1 Definition and Interpretation
-
-The co-clustering probability provides an alternative, often more intuitive, 
-anchor for weight-based elicitation.
-
-**Definition 1** (Co-clustering probability / Simpson index).
-$$
-\rho := \sum_{h=1}^{\infty} w_h^2 \in (0, 1).
-$$
-
-**Interpretation.** Conditional on the random measure $G$, if $Z_1, Z_2$ are 
-i.i.d. cluster labels with $P(Z = k \mid G) = w_k$, then:
-$$
-P(Z_1 = Z_2 \mid G) = \sum_{k \geq 1} w_k^2 = \rho.
-$$
-
-Thus $\rho$ is the **probability that two randomly chosen units belong to the 
-same latent cluster**. This quantity translates directly to applied elicitation:
-
-> "Before seeing data, what is the probability that two randomly selected 
-> sites from your study belong to the same effect group?"
-
-
-### 3.2 Conditional Moments of $\rho$
-
-**Proposition 2** (Conditional expectation of $\rho$; Kingman, 1975; Pitman, 1996).
-$$
-\mathbb{E}[\rho \mid \alpha] = \frac{1}{1 + \alpha}.
-$$
-
-**Proof.** Using the stick-breaking construction:
-$$
-\mathbb{E}[w_k^2 \mid \alpha] = \mathbb{E}[v_k^2] \cdot \prod_{\ell < k} \mathbb{E}[(1-v_\ell)^2].
-$$
-
-For $v \sim \text{Beta}(1, \alpha)$:
-$$
-\mathbb{E}[v^2] = \frac{2}{(1+\alpha)(2+\alpha)}, \quad 
-\mathbb{E}[(1-v)^2] = \frac{\alpha}{2+\alpha}.
-$$
-
-Summing the geometric series:
-$$
-\mathbb{E}[\rho \mid \alpha] = \sum_{k=1}^\infty \frac{2}{(1+\alpha)(2+\alpha)} 
-\left(\frac{\alpha}{2+\alpha}\right)^{k-1} = \frac{1}{1+\alpha}.
-$$
-$\square$
-
-**Corollary 1** (Key identity). *The conditional expectations of $w_1$ and $\rho$ 
-are equal:*
-$$
-\mathbb{E}[w_1 \mid \alpha] = \mathbb{E}[\rho \mid \alpha] = \frac{1}{1+\alpha}.
-$$
-
-This identity is not coincidental—both quantities measure the "concentration" 
-of the random measure $G$.
-
-**Proposition 3** (Conditional variance of $\rho$).
-$$
-\mathbb{E}[\rho^2 \mid \alpha] = \frac{\alpha + 6}{(\alpha+1)(\alpha+2)(\alpha+3)},
-$$
-$$
-\text{Var}(\rho \mid \alpha) = \frac{2\alpha}{(\alpha+1)^2(\alpha+2)(\alpha+3)}.
-$$
-
-**Proof.** Using the distributional recursion $\rho \stackrel{d}{=} v^2 + (1-v)^2 \rho'$ 
-where $v \sim \text{Beta}(1, \alpha)$ and $\rho'$ is an independent copy of $\rho$. 
-Squaring and taking expectations yields the result. See Appendix A of the 
-associated research notes for the full derivation. $\square$
-
-```{r rho-conditional, fig.cap="Conditional mean and variance of ρ as functions of α."}
-alpha_grid <- seq(0.1, 20, length.out = 200)
-
-rho_cond_df <- data.frame(
-  alpha = alpha_grid,
-  mean = mean_rho_given_alpha(alpha_grid),
-  var = var_rho_given_alpha(alpha_grid),
-  sd = sqrt(var_rho_given_alpha(alpha_grid))
-)
-
-p1 <- ggplot(rho_cond_df, aes(x = alpha, y = mean)) +
-  geom_line(color = "#E41A1C", linewidth = 1) +
-  geom_ribbon(aes(ymin = pmax(0, mean - 2*sd), ymax = pmin(1, mean + 2*sd)), 
-              alpha = 0.2, fill = "#E41A1C") +
-  labs(x = expression(alpha), y = expression(rho),
-       title = expression(E*"["*rho*" | "*alpha*"]" * " ± 2 SD")) +
-  coord_cartesian(ylim = c(0, 1)) +
-  theme_minimal()
-
-p2 <- ggplot(rho_cond_df, aes(x = alpha, y = var)) +
-  geom_line(color = "#377EB8", linewidth = 1) +
-  labs(x = expression(alpha), y = "Variance",
-       title = expression("Var("*rho*" | "*alpha*")")) +
-  theme_minimal()
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
-```
-
-
-## 4. The $I_c$ Functional: Closed-Form Moments
-
-### 4.1 Definition and Analytical Expression
-
-Computing unconditional moments of $w_1$ and $\rho$ under a Gamma hyperprior 
-requires evaluating expectations of the form $\mathbb{E}[1/(\alpha + c)]$.
-
-**Definition 2** (The $I_c$ functional).
-$$
-I_c(a, b) := \mathbb{E}\left[\frac{1}{\alpha + c}\right], \quad 
-\text{where } \alpha \sim \text{Gamma}(a, b) \text{ and } c > 0.
-$$
-
-**Lemma 1** (Closed-form expression for $I_c$; this work).
-$$
-I_c(a, b) = b^a \, c^{a-1} \, e^{bc} \, \Gamma(1-a, bc),
-$$
-where $\Gamma(s, x) = \int_x^\infty t^{s-1} e^{-t} \, dt$ is the **upper 
-incomplete gamma function**.
-
-**Proof.** We have:
-$$
-I_c(a, b) = \frac{b^a}{\Gamma(a)} \int_0^\infty \frac{\alpha^{a-1} e^{-b\alpha}}{\alpha + c} \, d\alpha.
-$$
-
-Using the integral identity:
-$$
-\int_0^\infty \frac{x^{a-1} e^{-bx}}{x + c} \, dx = c^{a-1} e^{bc} \Gamma(a) \Gamma(1-a, bc),
-$$
-and multiplying by $b^a / \Gamma(a)$, we obtain the result. $\square$
-
-**Remark 1** (Numerical evaluation). For $a > 1$, the upper incomplete gamma 
-function $\Gamma(1-a, bc)$ is defined via analytic continuation. Standard 
-numerical libraries handle this automatically (e.g., `pgamma` in R with 
-appropriate transformations, or `scipy.special.gammaincc` in Python). For 
-practical purposes in the DPprior package, we use Gauss-Laguerre quadrature 
-which avoids these analytic continuation subtleties.
-
-### 4.2 Key Identities
-
-**Theorem 2** (Unconditional moments via $I_c$; this work).
-
-*Let $\alpha \sim \text{Gamma}(a, b)$. Then:*
-
-**Mean of $w_1$:**
-$$
-\mathbb{E}[w_1 \mid a, b] = \mathbb{E}\left[\frac{1}{1+\alpha}\right] = I_1(a, b).
-$$
-
-**Mean of $\rho$ (co-clustering probability):**
-$$
-\mathbb{E}[\rho \mid a, b] = \mathbb{E}\left[\frac{1}{1+\alpha}\right] = I_1(a, b).
-$$
-
-**Corollary 2** (Moment identity). *The unconditional means are equal:*
-$$
-\mathbb{E}[w_1 \mid a, b] = \mathbb{E}[\rho \mid a, b] = I_1(a, b).
-$$
-
-This identity has important implications for elicitation: if a practitioner 
-specifies only a target for the **mean** of $w_1$ or $\rho$, the two anchors 
-are informationally equivalent. To make $\rho$ add genuine extra constraint, 
-one must elicit uncertainty (e.g., an interval) and match the **variance**.
-
-```{r I_c-verification}
-# Verify the key identity: E[w1] = E[rho]
-test_cases <- list(
-  c(a = 1.0, b = 1.0),
-  c(a = 1.6, b = 1.22),
-  c(a = 2.0, b = 0.5),
-  c(a = 0.5, b = 2.0)
-)
-
-cat("Verification: E[w₁] = E[ρ] identity\n")
-cat(sprintf("%10s %10s %12s %12s %12s\n", "a", "b", "E[w₁]", "E[ρ]", "Difference"))
-cat(strrep("-", 60), "\n")
-
-for (params in test_cases) {
-  a <- params["a"]
-  b <- params["b"]
-  E_w1 <- mean_w1(a, b)
-  E_rho <- mean_rho(a, b)
-  diff <- abs(E_w1 - E_rho)
-  cat(sprintf("%10.2f %10.2f %12.6f %12.6f %12.2e\n", a, b, E_w1, E_rho, diff))
-}
-```
-
-
-### 4.3 Second Moments and Variance of $\rho$
-
-**Proposition 4** (Unconditional second moment of $\rho$; this work).
-
-*Using the partial fraction decomposition:*
-$$
-\frac{\alpha + 6}{(\alpha+1)(\alpha+2)(\alpha+3)} = \frac{5}{2(\alpha+1)} - \frac{4}{\alpha+2} + \frac{3}{2(\alpha+3)},
-$$
-
-*we obtain:*
-$$
-\mathbb{E}[\rho^2 \mid a, b] = \frac{5}{2} I_1(a, b) - 4 I_2(a, b) + \frac{3}{2} I_3(a, b).
-$$
-
-*Hence the unconditional variance:*
-$$
-\text{Var}(\rho \mid a, b) = \mathbb{E}[\rho^2 \mid a, b] - \{\mathbb{E}[\rho \mid a, b]\}^2.
-$$
-
-**Key design implication.** The **distribution** of $\rho \mid a, b$ is not 
-closed-form, but **mean and variance are closed-form** ("moment-closed"). 
-This is sufficient for moment-based calibration and diagnostics.
-
-```{r rho-moments}
-# Compute unconditional rho moments for the Lee et al. prior
-a <- 1.6
-b <- 1.22
-
-cat("Co-clustering probability under Gamma(1.6, 1.22) hyperprior:\n")
-cat(sprintf("  E[ρ]   = %.4f\n", mean_rho(a, b)))
-cat(sprintf("  Var(ρ) = %.4f\n", var_rho(a, b)))
-cat(sprintf("  SD(ρ)  = %.4f\n", sqrt(var_rho(a, b))))
-cat(sprintf("  CV(ρ)  = %.4f\n", cv_rho(a, b)))
-```
-
-
-## 5. The Dual-Anchor Optimization Framework
-
-### 5.1 Motivation: Why K-Only Calibration is Insufficient
-
-As demonstrated by Vicentini and Jermyn (2025, Section 5), priors calibrated 
-to match a target on the number of clusters $K_J$ can induce **materially 
-informative priors on the stick-breaking weights**. They observe that 
-"$K_n$-diffuse, DORO, quasi-degenerate and Jeffreys' priors... are markedly 
-different from the behaviour of SSI" (p. 18).
-
-The mechanism is structural: $K_J$ and the weight distribution are controlled 
-by different functionals of $\alpha$. For fixed $J$:
-$$
-\mathbb{E}[K_J \mid \alpha] \approx 1 + \alpha \log J \quad \text{(Antoniak, 1974)},
-$$
-while:
-$$
-\mathbb{E}[w_1 \mid \alpha] = \frac{1}{1 + \alpha}.
-$$
-
-Matching the *location* of $K_J$ pins down $\alpha$ around 
-$\alpha \approx (\mathbb{E}[K_J] - 1)/\log J$, but this implied $\alpha$ can 
-correspond to a large $W_{SB}$ tail probability.
-
-```{r unintended-prior-demo, fig.cap="The K-calibrated prior (blue) achieves the target E[K] but implies a larger W_SB tail probability than practitioners might expect."}
-# Demonstrate the unintended prior problem
-J <- 50
-mu_K_target <- 5
-
-# Construct and fit the canonical K target
-target_K <- DPprior_target_K(J = J, mu_K = mu_K_target, var_K = 8)
-fit_K <- DPprior_fit(
-  J = J, target_K = target_K, method = "A2-MN",
-  check_diagnostics = FALSE
-)
-
-# What does this imply for weights?
-cat("K-only calibration (J=50, μ_K=5):\n")
-cat(sprintf("  Gamma hyperprior: a = %.3f, b = %.3f\n",
-            fit_K$parameters$a, fit_K$parameters$b))
-cat(sprintf("  Achieved E[K] = %.2f\n", fit_K$achieved$K$mean))
-cat("\nImplied weight behavior:\n")
-cat(sprintf("  E[w₁] = %.3f\n",
-            mean_w1(fit_K$parameters$a, fit_K$parameters$b)))
-cat(sprintf("  P(w₁ > 0.5) = %.3f\n",
-            prob_wsb_exceeds(0.5, fit_K$parameters$a, fit_K$parameters$b)))
-cat(sprintf("  P(w₁ > 0.9) = %.3f\n",
-            prob_wsb_exceeds(0.9, fit_K$parameters$a, fit_K$parameters$b)))
-fit_K[c("status", "usable", "verified", "message")]
-
-# Visualize the implied w1 distribution
-x_grid <- seq(0.01, 0.99, length.out = 200)
-
-implied_df <- data.frame(
-  x = x_grid,
-  density = density_w1_manual(
-    x_grid, fit_K$parameters$a, fit_K$parameters$b
-  ),
-  type = "K-only calibration"
-)
-
-ggplot(implied_df, aes(x = x, y = density)) +
-  geom_line(color = "#377EB8", linewidth = 1.2) +
-  geom_vline(xintercept = 0.5, linetype = "dashed", color = "#E41A1C", alpha = 0.7) +
-  annotate("text", x = 0.52, y = max(implied_df$density) * 0.8, 
-           label = "50% threshold", color = "#E41A1C", hjust = 0) +
-  labs(
-    x = expression(w[1]),
-    y = "Density",
-    title = expression("Implied Distribution of " * w[1] * " Under K-Only Calibration"),
-    subtitle = sprintf("J = %d, target E[K] = %d; P(W_SB > 0.5) = %.2f",
-                       J, mu_K_target,
-                       prob_wsb_exceeds(
-                         0.5, fit_K$parameters$a, fit_K$parameters$b
-                       ))
-  ) +
-  theme_minimal()
-```
-
-
-### 5.2 The Dual-Anchor Objective
-
-**Definition 3** (Soft dual-anchor optimization; this work).
-
-*Given elicited targets $p^*(K_J)$ (or summary statistics thereof) and $p^*(T)$ 
-where $T \in \{w_1, \rho\}$, the dual-anchor hyperparameters are:*
-$$
-(a^*, b^*) = \arg\min_{a > 0, b > 0} \mathcal{L}_\lambda(a, b),
-$$
-*where:*
-$$
-\mathcal{L}_\lambda(a, b) = \lambda \cdot D\{p^*(K_J) \| p_{a,b}(K_J)\} + 
-(1 - \lambda) \cdot D\{p^*(T) \| p_{a,b}(T)\},
-$$
-*and $\lambda \in (0, 1]$ controls the trade-off between the two anchors.*
-
-This is the soft contract. The v2 hard contract instead minimizes a fixed-scale
-K loss subject to a named inequality $g_w(a,b)\leq0$ and has no $\lambda$.
-
-**Boundary cases:**
-
-| $\lambda$ | Behavior |
-|-----------|----------|
-| $\lambda = 1$ | K-only calibration (Lee, 2026, Sections 2--3) |
-| $0 < \lambda < 1$ | Compromise between both anchors |
-
-
-### 5.3 Implementation Variants
-
-The formulas below illustrate possible scientific discrepancies. The v2 public
-soft API uses fixed input-derived scales and records them in `tradeoff$scales`
-and `computation$scaling`; the hard API independently verifies its inequality.
-
-**Moment-based loss (recommended for stability):**
-$$
-\mathcal{L}(a, b) = \lambda \left[(\mathbb{E}[K_J] - \mu_K^*)^2 + 
-\omega_K (\text{Var}(K_J) - \sigma_K^{2*})^2\right] + 
-(1 - \lambda) \left[(\mathbb{E}[T] - \mu_T^*)^2 + 
-\omega_T (\text{Var}(T) - \sigma_T^{2*})^2\right],
-$$
-where $\omega_K, \omega_T \geq 0$ are tuning weights.
-
-**Quantile-based loss for $w_1$:**
-For $T = w_1$, one can directly target specific quantiles using the 
-closed-form $Q_{w_1}$:
-$$
-\mathcal{L}(a, b) = \lambda \cdot L_K(a, b) + 
-(1 - \lambda) \sum_{i} \left[Q_{w_1}(u_i \mid a, b) - q_i^*\right]^2,
-$$
-where $(u_i, q_i^*)$ are elicited quantile pairs.
-
-**Probability constraint for $W_{SB}$:**
-Target a specific first-size-biased-weight tail probability:
-$$
-\mathcal{L}(a, b) = \lambda \cdot L_K(a, b) + 
-(1 - \lambda) \left[P(w_1 > t \mid a, b) - p_t^*\right]^2.
-$$
-
-```{r dual-anchor-demo}
-# Demonstrate a verified hard dual-anchor calibration
-fit_dual <- DPprior_dual_hard(
-  fit = fit_K,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.25
-  )
-)
-
-cat("Hard dual-anchor calibration (bound: P(w₁ > 0.5) <= 0.25):\n")
-cat(sprintf("  Gamma hyperprior: a = %.3f, b = %.3f\n",
-            fit_dual$parameters$a, fit_dual$parameters$b))
-cat(sprintf("  Achieved E[K] = %.2f (target: %.1f)\n", 
-            fit_dual$achieved$K$mean, mu_K_target))
-cat(sprintf("  P(w₁ > 0.5) = %.3f (bound: 0.25)\n",
-            fit_dual$achieved$weight$value))
-cat("  Constraint verified:", fit_dual$constraint$satisfied, "\n")
-fit_dual[c("status", "usable", "verified", "message")]
-```
-
-
-### 5.4 The Trade-off Curve
-
-```{r tradeoff-curve, fig.cap="Trade-off between K-fit and weight control as λ varies from 1 (K-only) to 0.3 (weight-priority)."}
-# Compute trade-off curve
-lambda_grid <- c(1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3)
-w1_target <- list(
-  metric = "wsb_tail", threshold = 0.5,
-  relation = "target", value = 0.2
-)
-
-tradeoff_results <- lapply(lambda_grid, function(lam) {
-  fit <- DPprior_dual_soft(
-    fit = fit_K, target = w1_target, lambda = lam,
-    allow_approximate = TRUE
-  )
-  
-  list(
-    lambda = lam,
-    a = fit$parameters$a,
-    b = fit$parameters$b,
-    E_K = fit$achieved$K$mean,
-    P_WSB_gt_50 = prob_wsb_exceeds(
-      0.5, fit$parameters$a, fit$parameters$b
-    ),
-    E_WSB = mean_w1(fit$parameters$a, fit$parameters$b),
-    status = fit$status,
-    usable = fit$usable,
-    verified = fit$verified,
-    message = fit$message
-  )
-})
-
-tradeoff_df <- data.frame(
-  lambda = sapply(tradeoff_results, `[[`, "lambda"),
-  E_K = sapply(tradeoff_results, `[[`, "E_K"),
-  P_WSB = sapply(tradeoff_results, `[[`, "P_WSB_gt_50"),
-  E_WSB = sapply(tradeoff_results, `[[`, "E_WSB"),
-  status = sapply(tradeoff_results, `[[`, "status"),
-  usable = sapply(tradeoff_results, `[[`, "usable"),
-  verified = sapply(tradeoff_results, `[[`, "verified"),
-  message = sapply(tradeoff_results, `[[`, "message")
-)
-
-knitr::kable(
-  tradeoff_df[, c("lambda", "status", "usable", "verified", "message")],
-  caption = "Status review for every soft trade-off candidate"
-)
-
-ggplot(tradeoff_df, aes(x = E_K, y = P_WSB)) +
-  geom_path(color = "gray50", linewidth = 0.8) +
-  geom_point(aes(color = factor(lambda)), size = 4) +
-  geom_hline(yintercept = 0.2, linetype = "dashed", color = "#E41A1C", alpha = 0.7) +
-  geom_vline(xintercept = 5, linetype = "dashed", color = "#377EB8", alpha = 0.7) +
-  annotate("text", x = 4.5, y = 0.22, label = "W_SB target",
-           hjust = 1, color = "#E41A1C") +
-  annotate("text", x = 5.1, y = 0.45, label = "K target", hjust = 0, color = "#377EB8") +
-  scale_color_viridis_d(option = "viridis", begin = 0.2, end = 0.8) +
-  labs(
-    x = expression(E*"["*K[J]*"]"),
-    y = expression(P(w[1] > 0.5)),
-    title = "Dual-Anchor Trade-off Curve",
-    subtitle = "Varying λ from 1.0 (K-only) to 0.3 (weight-priority)",
-    color = "λ"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "right")
-```
-
-`allow_approximate = TRUE` retains any non-converged candidate only so its
-status and residual evidence can be reviewed in the sensitivity table. A row
-with `usable = FALSE` is not an approved calibrated prior.
-
-
-## 6. Relationship Between $w_1$ and $\rho$
-
-### 6.1 When Are They Equivalent?
-
-As established above, $\mathbb{E}[w_1 \mid \alpha] = \mathbb{E}[\rho \mid \alpha]$. 
-This extends to the unconditional case: $\mathbb{E}[w_1 \mid a, b] = \mathbb{E}[\rho \mid a, b]$.
-
-**Consequence:** At the level of this mean identity, a numeric equation for
-$w_1$ and one for $\rho$ coincide. Their estimands do not. The v2 public
-hard/soft target grammar supports named $W_{SB}$ metrics and does not silently
-relabel them as direct $\rho$ claims; use $\rho$ as a separate diagnostic.
-
-### 6.2 When Are They Different?
-
-The **variances** differ:
-$$
-\text{Var}(w_1 \mid \alpha) = \frac{\alpha}{(1+\alpha)^2(2+\alpha)} \neq 
-\text{Var}(\rho \mid \alpha) = \frac{2\alpha}{(\alpha+1)^2(\alpha+2)(\alpha+3)}.
-$$
-
-```{r w1-rho-comparison, fig.cap="Comparison of conditional variances: Var(w₁|α) vs Var(ρ|α)."}
-alpha_grid <- seq(0.1, 20, length.out = 200)
-
-var_comparison <- data.frame(
-  alpha = rep(alpha_grid, 2),
-  variance = c(
-    alpha_grid / ((1 + alpha_grid)^2 * (2 + alpha_grid)),  # Var(w1|alpha)
-    var_rho_given_alpha(alpha_grid)                          # Var(rho|alpha)
-  ),
-  quantity = rep(c("Var(w₁ | α)", "Var(ρ | α)"), each = length(alpha_grid))
-)
-
-ggplot(var_comparison, aes(x = alpha, y = variance, color = quantity)) +
-  geom_line(linewidth = 1) +
-  scale_color_manual(values = c("#E41A1C", "#377EB8")) +
-  labs(
-    x = expression(alpha),
-    y = "Conditional Variance",
-    title = expression("Conditional Variance Comparison: " * w[1] * " vs " * rho),
-    color = NULL
-  ) +
-  theme_minimal() +
+ggplot(tails, aes(share, prob, color = prior, linetype = prior)) +
+  geom_vline(xintercept = 0.5, color = "grey65") +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c("#253959", "#A54726", "#087871")) +
+  labs(x = "Population share, t", y = "Probability of exceeding t",
+       color = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
   theme(legend.position = "bottom")
 ```
 
+## The probability that two sites share a component {#the-co-clustering-probability-rho}
 
-### 6.3 Practical Guidance: Choosing Between $w_1$ and $\rho$
+### Conditioning on the weights {#definition-and-interpretation}
 
-| Criterion | $w_1$ | $\rho$ |
-|-----------|-------|--------|
-| **Distribution tractability** | Fully closed-form (CDF, quantiles) | Moment-closed only |
-| **Elicitation intuitiveness** | Moderate | High ("probability two share a cluster") |
-| **Tail constraints** | Direct via $P(w_1 > t)$ | Requires simulation |
-| **Variance matching** | Possible but complex | Straightforward |
+Draw two sites independently given $p$. If the first falls in component
+$h$, the second has probability $p_h$ of joining it. Averaging over
+the first site gives
+$$
+ \rho=\Pr(H_1=H_2\mid p)=\sum_h p_h^2
+      =E(W_{\mathrm{SB}}\mid p).
+$$
+The sum is unchanged by reordering the weights. As the population
+varies under the prior, $\rho$ varies too. Its mean is the prior
+probability that the two sites share a component.
 
-**Recommendation:** Use a named $W_{SB}$ metric for v2 hard/soft calibration.
-Use $\rho$ when the co-clustering interpretation resonates with domain experts,
-but report it as a diagnostic unless a future API explicitly supports that
-estimand.
+### Conditioning on the concentration {#conditional-moments-of-rho}
 
+Averaging over the weights at a fixed $\alpha$ gives
+$E(\rho\mid\alpha)=E(W_{\mathrm{SB}}\mid\alpha)=1/(1+\alpha)$.
+We can also sum the squared stick weights directly. Independence of
+the fractions gives
+$$
+ E(w_h^2\mid\alpha)=
+ \frac{2}{(1+\alpha)(2+\alpha)}
+ \left(\frac{\alpha}{2+\alpha}\right)^{h-1}.
+$$
+The geometric series sums to the same mean.
 
-## 7. Computational Details
+To obtain $E(\rho^2\mid\alpha)$, draw four sites. Given the weights,
+the probability that sites 1 and 2 share a component and sites 3 and 4
+share a component is $\rho^2$. Either all four share one component or
+the two pairs occupy distinct components. Under the Dirichlet process
+predictive rule (Blackwell & MacQueen, 1973), all four join the first
+component with probability
+$1\cdot2\cdot3/[(1+\alpha)(2+\alpha)(3+\alpha)]$. For two distinct
+pairs the third site starts a new component and the fourth joins it,
+giving numerator $1\cdot\alpha\cdot1$ with the same denominator. Hence
+$$
+ E(\rho^2\mid\alpha)=\frac{\alpha+6}{(1+\alpha)(2+\alpha)(3+\alpha)},
+ \qquad
+ \mathrm{Var}(\rho\mid\alpha)
+ =\frac{2\alpha}{(1+\alpha)^2(2+\alpha)(3+\alpha)} .
+$$
 
-### 7.1 Key Functions in the DPprior Package
+## Moments under a Gamma prior {#the-i_c-functional-closed-form-moments}
 
-The package provides efficient implementations for all weight-related computations:
+### An integral for each denominator {#definition-and-analytical-expression}
 
-| Function | Description |
-|----------|-------------|
-| `mean_w1(a, b)` | $\mathbb{E}[w_1 \mid a, b]$ via Gauss-Laguerre quadrature |
-| `var_w1(a, b)` | $\text{Var}(w_1 \mid a, b)$ via quadrature |
-| `cdf_w1(x, a, b)` | Closed-form CDF $P(w_1 \leq x)$ |
-| `quantile_w1(u, a, b)` | Closed-form quantile function |
-| `prob_wsb_exceeds(t, a, b)` | Explicitly named closed-form $P(W_{SB} > t)$ |
-| `mean_rho(a, b)` | $\mathbb{E}[\rho \mid a, b]$ via quadrature |
-| `var_rho(a, b)` | $\text{Var}(\rho \mid a, b)$ via quadrature |
-| `mean_rho_given_alpha(alpha)` | Conditional mean $1/(1+\alpha)$ |
-| `var_rho_given_alpha(alpha)` | Conditional variance |
-| `DPprior_target_K()` | Canonical bounded-discrete K target |
-| `DPprior_fit()` | K-only calibration from the canonical target |
-| `DPprior_dual_hard()` | Verified named weight inequality |
-| `DPprior_dual_soft()` | Fixed-scale K/weight trade-off |
+Each moment above involves reciprocals of $\alpha+c$. For $c>0$ write
+$I_c=E\{1/(\alpha+c)\}$ under the Gamma prior. Integrating
+$e^{-(\alpha+c)s}$ over $s>0$ gives the reciprocal. Since the integrand
+is nonnegative, we can first average over $\alpha$, obtaining
+$$
+ I_c=\int_0^\infty e^{-cs}\left(\frac{b}{b+s}\right)^a\,ds
+     =b^a c^{a-1}e^{bc}\Gamma(1-a,bc).
+$$
+The second equality follows by setting $x=c(b+s)$. Here
+$\Gamma(r,z)=\int_z^\infty x^{r-1}e^{-x}\,dx$ is the upper incomplete
+gamma function. The lower limit $bc$ is positive, so the integral
+exists even for $1-a\le 0$. Substituting this shape into a Gamma
+distribution function can fail.
 
+### The common mean {#key-identities}
 
-### 7.2 Numerical Verification
+Both means equal $I_1$. The following calculation compares the
+integral with the two package functions at $a=2$, $b=1$.
 
-```{r numerical-verification}
-# Verify implementations against Monte Carlo
-a <- 1.6
-b <- 1.22
-n_mc <- 100000
-
-set.seed(42)
-alpha_samples <- rgamma(n_mc, shape = a, rate = b)
-w1_samples <- rbeta(n_mc, 1, alpha_samples)
-
-cat("Verification against Monte Carlo (n =", format(n_mc, big.mark = ","), "):\n\n")
-
-cat("w₁ moments:\n")
-cat(sprintf("  E[w₁]: Analytic = %.4f, MC = %.4f\n", 
-            mean_w1(a, b), mean(w1_samples)))
-cat(sprintf("  Var(w₁): Analytic = %.4f, MC = %.4f\n", 
-            var_w1(a, b), var(w1_samples)))
-
-cat("\nw₁ tail probabilities:\n")
-for (t in c(0.3, 0.5, 0.9)) {
-  mc_prob <- mean(w1_samples > t)
-  analytic_prob <- prob_wsb_exceeds(t, a, b)
-  cat(sprintf("  P(w₁ > %.1f): Analytic = %.4f, MC = %.4f\n", 
-              t, analytic_prob, mc_prob))
+```{r I-c-verification}
+Ic <- function(k, a, b) {
+  integrand <- function(s) exp(-k * s) * (b / (b + s))^a
+  integrate(integrand, 0, Inf, rel.tol = 1e-10)$value
 }
-
-cat("\nρ moments (via quadrature vs MC simulation):\n")
-rho_samples <- sapply(alpha_samples, function(alph) {
-  v <- rbeta(100, 1, alph)
-  w <- cumprod(c(1, 1 - v[-length(v)])) * v
-  sum(w^2)
-})
-cat(sprintf("  E[ρ]: Analytic = %.4f, MC = %.4f\n", 
-            mean_rho(a, b), mean(rho_samples)))
+I <- vapply(1:3, Ic, numeric(1), a = a, b = b)
+c(integral = I[1], site = mean_w1(a, b), pair = mean_rho(a, b))
 ```
 
-### 7.3 Legacy v2.x Compatibility
+The functions check Gauss–Laguerre quadrature against a calculation
+using this Laplace transform. If the two disagree, replacing the
+quadrature result requires agreement with another integral on the
+log concentration scale. Thus our evaluation of $I_1$ illustrates the
+identity but shares a calculation with the software.
 
-`DPprior_dual()` remains available throughout v2.x for legacy equality-loss
-workflows. It returns an explicitly approximate, unverified canonical result
-and is not a hard-constraint certificate. Removal is not permitted before
-v3.0 and a migration review; new work should use `DPprior_dual_hard()` or
-`DPprior_dual_soft()`.
+### Different second moments {#second-moments-and-variance-of-rho}
 
+Partial fractions give
+$$
+ \frac{\alpha+6}{(\alpha+1)(\alpha+2)(\alpha+3)}
+ =\frac{5}{2(\alpha+1)}-\frac{4}{\alpha+2}+\frac{3}{2(\alpha+3)} .
+$$
+It follows that $E(\rho^2)=5I_1/2-4I_2+3I_3/2$. The same calculation
+for $W_{\mathrm{SB}}$ gives $2(I_1-I_2)$. Subtracting $I_1^2$ from
+each yields the two variances.
 
-## 8. Summary
+```{r rho-moments}
+rbind(
+  integrals = c(site = 2 * (I[1] - I[2]), pair = sum(I * c(2.5, -4, 1.5))) -
+    I[1]^2,
+  package = c(site = var_w1(a, b), pair = var_rho(a, b))
+)
+```
 
-This vignette has provided a rigorous treatment of the weight distribution 
-theory underlying the DPprior package:
+In the column labeled `pair`, the variance describes variation in the probability $\rho$
+across populations. For a single pair the indicator of sharing a
+component has variance $I_1(1-I_1)$.
 
-1. **Stick-breaking weights** $(w_1, w_2, \ldots)$ follow the GEM($\alpha$) 
-   distribution in size-biased (not decreasing) order.
+## What does a limit on large weights cost in clusters? {#the-dual-anchor-optimization-framework}
 
-2. **$w_1 \mid \alpha \sim \text{Beta}(1, \alpha)$**, and under 
-   $\alpha \sim \text{Gamma}(a, b)$, the marginal distribution of $w_1$ 
-   has **fully closed-form** CDF, quantiles, and tail probabilities.
+### The count judgment for 50 sites {#motivation-why-k-only-calibration-is-insufficient}
 
-3. **The co-clustering probability** $\rho = \sum_h w_h^2$ has the same 
-   conditional mean as $w_1$: $\mathbb{E}[\rho \mid \alpha] = 1/(1+\alpha)$.
+Holding $\alpha$ fixed gives
+$$
+ E(K_J\mid\alpha)=1+\sum_{i=1}^{J-1}\frac{\alpha}{\alpha+i}.
+$$
+Each summand is the probability that the next site starts a new
+cluster. Adding sites raises the expected count but leaves the
+distribution of the population weights unchanged. Conversely, if we
+change $J$ and refit the concentration prior to keep the count moments
+fixed, we can change the implied weights.
 
-4. **The $I_c$ functional** enables closed-form computation of 
-   $\mathbb{E}[1/(\alpha + c)]$, which underlies the moment formulas for 
-   both $w_1$ and $\rho$.
+For the 50 sites, we specify a prior mean count of five and variance
+of ten, as in Lee (in press). We fit at 160 quadrature nodes and check
+the result at 320. We will compare two adjustments to this same fit.
 
-5. **K-only calibration** can induce unintended weight behavior. The
-   **dual-anchor framework** provides a verified hard-inequality contract and
-   a separate fixed-scale soft trade-off contract; only soft mode uses
-   $\lambda$.
+```{r count-fit}
+count <- DPprior_fit(50, mu_K = 5, var_K = 10, M = 160)
+state <- function(fit) {
+  as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+}
+checked <- function(fit, scope = "verified") {
+  s <- state(fit)
+  isTRUE(s$scope == scope && s$complete && s$verified && s$usable)
+}
+state(count)
+stopifnot(checked(count))
+```
 
+The fit includes diagnostics. The checks above establish that the
+requested calculations finished, passed verification and are usable
+within the stated scope. We still have to decide whether the implied
+prior makes sense for the trial. Here `site` refers to the component
+containing a randomly drawn site, `any` to the largest component, and
+`pair` to the probability two sites share a component.
 
-## References
+```{r compare-events}
+implications <- function(fit) {
+  p <- fit$parameters
+  largest <- prob_wmax_exceeds(0.5, a = p$a, b = p$b)
+  stopifnot(largest$status == "converged", largest$verified,
+            largest$estimate_usable)
+  c(mean_K = fit$achieved$K$mean, var_K = fit$achieved$K$variance,
+    site = prob_wsb_exceeds(0.5, p$a, p$b), any = largest$estimate,
+    pair = mean_rho(p$a, p$b))
+}
+implications(count)
+```
 
-Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications to 
-Bayesian nonparametric problems. *The Annals of Statistics*, 2(6), 1152-1174.
+Despite the expected count of five, a randomly drawn site has a
+probability of 0.497 of belonging to a majority component. The
+probability that such a component exists is 0.642. Suppose the first
+of these probabilities seems high, and we would prefer a value near
+0.25. How far would the count move?
 
-Arratia, R., Barbour, A. D., & Tavaré, S. (2003). *Logarithmic Combinatorial 
-Structures: A Probabilistic Approach*. European Mathematical Society.
+### A penalty for missing the preferred probability {#the-dual-anchor-objective}
 
-Connor, R. J., & Mosimann, J. E. (1969). Concepts of independence for 
-proportions with a generalization of the Dirichlet distribution. *Journal of 
-the American Statistical Association*, 64(325), 194-206.
+Let $m$ and $v$ denote the mean and variance of $K_{50}$ under a
+candidate $\mathrm{Gamma}(a,b)$ prior on $\alpha$. With a soft target
+of 0.25 for $S(0.5)$, the two discrepancies are
+$$
+ D_K=\left(\frac{m-5}{5}\right)^2+
+     \left(\frac{v-10}{10}\right)^2,\qquad
+ D_w=\{S(0.5)-0.25\}^2.
+$$
+The count denominators are fixed across candidates. In general each
+is the larger of one and the absolute value of its target. A change
+of one in the mean here contributes as much to $D_K$ as a change of
+two in the variance.
 
-Dorazio, R. M. (2009). On selecting a prior for the precision parameter of 
-Dirichlet process mixture models. *Journal of Statistical Planning and 
-Inference*, 139(10), 3384-3390.
+The soft adjustment minimizes $\lambda D_K+(1-\lambda)D_w$, with
+$0<\lambda\le 1$. At one, the procedure rechecks the original count
+fit. At smaller values a reduction in the weight discrepancy can
+offset a larger count discrepancy. We evaluate one candidate at
+$\lambda=0.30$ to see the two contributions.
 
-Escobar, M. D., & West, M. (1995). Bayesian density estimation and inference 
-using mixtures. *Journal of the American Statistical Association*, 90(430), 
-577-588.
+```{r soft-adjustment}
+goal <- list(metric = "wsb_tail", threshold = 0.5,
+             relation = "target", value = 0.25)
+soft <- DPprior_dual_soft(count, target = goal, lambda = 0.30,
+                          M_fit = 160, M_verify = 320)
+state(soft)
+stopifnot(checked(soft))
+unlist(soft$tradeoff[c("K_loss", "weight_loss", "total_loss")])
+```
 
-Kingman, J. F. C. (1975). Random discrete distributions. *Journal of the Royal 
-Statistical Society: Series B*, 37(1), 1-22.
+The losses are about 0.032 and 0.022. Their weighted sum is 0.025.
+The positive weight loss tells us that the adjusted probability still
+differs from the target.
 
-Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025). 
-Improving the estimation of site-specific effects and their distribution in 
-multisite trials. *Journal of Educational and Behavioral Statistics*, 50(5), 
-731-764.
+### A separate upper bound for sensitivity analysis {#hard-constraints}
 
-Murugiah, S., & Sweeting, T. J. (2012). Selecting the precision parameter 
-prior in Dirichlet process mixture models. *Journal of Statistical Planning 
-and Inference*, 142(7), 1947-1959.
+Now minimize $D_K$ subject to $S(0.5)\le 0.25$. This calculation has
+no $\lambda$. We supply the bound explicitly because the default is
+0.30. Both adjustments start from `count`.
 
-Pitman, J. (1996). Random discrete distributions invariant under size-biased 
-permutation. *Advances in Applied Probability*, 28(2), 525-539.
+```{r hard-adjustment}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.25)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160, M_verify = 320)
+state(hard)
+stopifnot(checked(hard, "sensitivity_only"), hard$constraint$satisfied)
+as.data.frame(hard$constraint[c("active", "residual")])
+```
 
-Sethuraman, J. (1994). A constructive definition of Dirichlet priors. 
-*Statistica Sinica*, 4(2), 639-650.
+The residual is the fitted probability minus the bound. Here it is
+zero to numerical tolerance. The status `"boundary"` reflects an
+active constraint. The fitted Gamma parameters lie inside the search
+region. A fit with scope `"boundary_review"` needs separate review and
+cannot be used as a verified sensitivity fit.
 
-Vicentini, S., & Jermyn, I. H. (2025). Prior selection for the precision 
-parameter of Dirichlet process mixture models. *arXiv:2502.00864*.
+```{r compare-priors}
+rbind(count = implications(count), soft = implications(soft),
+      hard = implications(hard))
+```
 
-Zito, A., Rigon, T., & Dunson, D. B. (2024). Bayesian nonparametric modeling 
-of latent partitions via Stirling-gamma priors. *Bayesian Analysis*. 
-https://doi.org/10.1214/24-BA1463
+The soft adjustment adds about 0.88 expected clusters. Imposing the
+bound adds about 2.49. Under the hard fit, the probability that *some*
+component holds a majority is still 0.373. Indeed, the analytic upper
+bound for this probability is $0.25/0.5=0.50$. If the judgment concerns
+the largest component, `metric = "wmax_tail_upper"` can constrain that
+upper bound. Satisfying such a constraint is sufficient to limit the
+probability. If the upper bound exceeds the chosen limit, the actual
+probability may still meet it.
 
+### Comparing several penalties {#the-trade-off-curve}
 
----
+For illustration we evaluate eight values of $\lambda$. We retain
+the status of every attempt and require all eight calculations to
+pass before plotting them. If one fails, inspect its status and
+`condition_message` before drawing conclusions from the other points.
 
-## Appendix: Key Formulas Reference
+```{r compare-penalties}
+path <- compute_tradeoff_curve(
+  J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
+  lambda_seq = c(0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9, 1),
+  M = 160, M_verify = 320, allow_approximate = TRUE, verbose = FALSE
+)
+path[c("lambda", "status", "converged", "verified", "usable")]
+stopifnot(nrow(path) == 8, all(path$converged & path$verified & path$usable))
+```
 
-### A.1 Conditional Distributions
+```{r tradeoff-curve, echo=FALSE, fig.cap="Each point gives the size-biased majority probability and expected count for one soft fit at 50 sites. Labels give the coefficient on the count loss. The dashed line marks the study criterion of 0.40 and the dotted line marks the target of 0.25.", fig.alt="Decreasing lambda from 1 to 0.1 raises the expected count from five to about 6.6 and reduces the majority probability from 0.497 to 0.328. The point at 0.3 falls just below the 0.40 line."}
+ggplot(path, aes(mu_K, achieved_weight)) +
+  geom_hline(yintercept = 0.40, linetype = 2, color = "#55677A") +
+  geom_hline(yintercept = 0.25, linetype = 3, color = "#A54726") +
+  geom_point(size = 2.7, color = "#087871") +
+  geom_text(aes(label = sprintf("%.1f", lambda)), nudge_y = 0.022,
+            size = 3.6) +
+  scale_y_continuous(breaks = seq(0.25, 0.5, 0.05), limits = c(0.24, 0.54)) +
+  labs(x = "Expected number of occupied components among 50 sites",
+       y = "Probability of a majority\nfor a random site") +
+  theme_minimal(base_size = 12)
+```
 
-| Quantity | Distribution/Moment |
-|----------|---------------------|
-| $w_1 \mid \alpha$ | $\text{Beta}(1, \alpha)$ |
-| $\mathbb{E}[w_1 \mid \alpha]$ | $1/(1+\alpha)$ |
-| $\text{Var}(w_1 \mid \alpha)$ | $\alpha/[(1+\alpha)^2(2+\alpha)]$ |
-| $\mathbb{E}[\rho \mid \alpha]$ | $1/(1+\alpha)$ |
-| $\text{Var}(\rho \mid \alpha)$ | $2\alpha/[(\alpha+1)^2(\alpha+2)(\alpha+3)]$ |
+Lee (in press) specified a trigger of 0.40 and a soft target of 0.25
+before fitting. Because 0.497 exceeded the trigger, the study evaluated
+29 candidates. Among verified finite interior solutions away from
+the point-mass limit with $S(0.5)\le 0.40$, the study took the largest
+$\lambda$. Had none qualified, the rule would have left the choice
+unresolved. The selected value of 0.30 gave $S(0.5)=0.398$ and a mean
+count of 5.884. The trigger criterion was met. The target of 0.25 was
+missed.
 
-### A.2 Marginal Distributions Under $\alpha \sim \text{Gamma}(a, b)$
+The [dual-anchor analysis](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+applies the rule to the full grid. The shorter grid here illustrates
+the loss, and `compute_tradeoff_curve()` makes no selection. Fitting
+a single candidate and starting it from a nearby grid solution can
+give slightly different results at full precision.
+
+## What can one weight tell us about a pair of sites? {#relationship-between-w_1-and-rho}
+
+### A common mean gives one equation {#when-are-they-equivalent}
+
+A judgment that two randomly drawn sites have probability 0.30 of
+sharing a component gives $E(\rho)=0.30$. By the mean identity, we
+can express this judgment as a target of 0.30 for `wsb_mean`.
+Specifying both means would supply the same equation twice. It would
+leave the probability of a majority unspecified.
+
+### How much variation is lost by averaging over the first site? {#when-are-they-different}
+
+Subtracting the squared conditional mean from the second moment
+of $W_{\mathrm{SB}}$ gives $\alpha/[(1+\alpha)^2(2+\alpha)]$.
+Comparing this with the conditional variance of $\rho$ gives
+$$
+ \frac{\mathrm{Var}(\rho\mid\alpha)}
+      {\mathrm{Var}(W_{\mathrm{SB}}\mid\alpha)}=\frac{2}{\alpha+3}.
+$$
+At $\alpha=1$, the variance of $\rho$ is half that of the size-biased
+draw. Averaging over $\alpha$ adds the same between-concentration
+variance to the average conditional variance of each quantity, since
+their conditional means agree. The ordering of variances persists,
+even though the ratio changes.
+
+```{r w1-rho-comparison, echo=FALSE, fig.cap="Conditional variances across populations at each fixed concentration. Drawing a site adds variability to the population's probability of sharing a component.", fig.alt="The variance of the random site's component share exceeds the variance of the probability of sharing a component throughout the plotted range of concentrations."}
+alpha <- seq(0.01, 6, length.out = 401)
+variance <- data.frame(
+  alpha = rep(alpha, 2),
+  value = c(alpha / ((1 + alpha)^2 * (2 + alpha)),
+            vapply(alpha, var_rho_given_alpha, numeric(1))),
+  quantity = rep(c("Share for a random site", "Probability for a pair"),
+                 each = length(alpha))
+)
+ggplot(variance, aes(alpha, value, color = quantity, linetype = quantity)) +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c("#A54726", "#087871")) +
+  labs(x = "Concentration", y = "Conditional variance",
+       color = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+```
+
+### Matching the calculation to the question {#practical-guidance-choosing-between-w_1-and-rho}
+
+Use `wsb_tail` for the chance a randomly selected site belongs to a
+large component. A judgment about how often $\rho$ itself exceeds a
+threshold concerns variation *across populations*. It requires a
+separate calculation. The current hard and soft adjustments do not
+accept a direct target for the distribution of $\rho$.
+
+## Computing and checking the probabilities {#computational-details}
+
+### Which functions average over concentration? {#key-functions-in-the-dpprior-package}
+
+| Quantity | Function |
+|:--|:--|
+| Mean and variance of $\rho$ at fixed $\alpha$ | `mean_rho_given_alpha()`, `var_rho_given_alpha()` |
+| Mean and variance of $\rho$ under a Gamma prior | `mean_rho()`, `var_rho()` |
+| Corresponding moments of the size-biased weight under a Gamma prior | `mean_w1()`, `var_w1()` |
+| Its density, CDF and quantiles | `density_w1()`, `cdf_w1()`, `quantile_w1()` |
+| Its upper tail under a Gamma prior | `prob_wsb_exceeds()` |
+| Largest-weight tail at fixed or random concentration | `wmax_tail_bounds()`, `prob_wmax_exceeds()` |
+
+For the last row, supply either `alpha` or both `a` and `b` by name.
+When using fitted parameters, retain their full precision.
+
+### A simulation check on the integral {#numerical-verification}
+
+We can check $I_1$ by simulating populations. After $H$ weights the
+remaining mass is $R_H=1-\sum_{h=1}^H w_h$. The omitted sum of squares
+lies between zero and $R_H^2$. This gives an error bound for each
+draw of $\rho$.
+
+```{r numerical-verification}
+set.seed(3201)
+draws <- rrho(4000, a = 2, b = 1, n_sticks = 100)
+info <- attr(draws, "rrho_diagnostics")
+stopifnot(info$status == "converged")
+c(simulated = mean(draws), mcse = sd(draws) / sqrt(length(draws)),
+  integral = mean_rho(2, 1), max_bound = info$max_remainder_bound)
+```
+
+Here `rrho()` uses at least 100 weights per draw and adds more as
+needed. The largest truncation bound is below $10^{-10}$. The Monte
+Carlo standard error of the average is about 0.004. Generating more
+weights per draw would do little to reduce this second source of
+error. For that we would need more independent populations.
+
+### Reading an earlier analysis {#reading-earlier-analyses}
+
+`DPprior_dual()` remains available to interpret earlier analyses
+that penalized deviations from equality. Refit the count prior before
+using `DPprior_dual_soft()` or `DPprior_dual_hard()`. An older penalty can put the two
+losses on different scales, even at the same $\lambda$.
+
+## Reporting the implication of the weight judgment {#summary}
+
+For the 50 sites, requiring a randomly drawn site's chance of belonging
+to a majority component to be at most 0.25 raised the expected count
+from 5.00 to 7.49. Reporting both numbers makes the cost of the
+restriction explicit. Even then a majority component existed with
+prior probability 0.373. The restriction imposes no corresponding
+limit on the largest observed cluster or on posterior probabilities.
+
+## References {#references}
+
+Blackwell, D., & MacQueen, J. B. (1973). Ferguson distributions via Pólya
+urn schemes. *The Annals of Statistics, 1*(2), 353–355.
+<https://doi.org/10.1214/aos/1176342372>
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
+The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+use DPprior 2.0.0 (commit `16919d3`). The calculations here use DPprior
+`r as.character(packageVersion("DPprior"))`.
+
+Pitman, J. (1996). Random discrete distributions invariant under
+size-biased permutation. *Advances in Applied Probability, 28*(2), 525–539.
+
+Pitman, J., & Yor, M. (1997). The two-parameter Poisson–Dirichlet
+distribution derived from a stable subordinator.
+*The Annals of Probability, 25*(2), 855–900.
+<https://doi.org/10.1214/aop/1024404422>
+
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
+*Statistica Sinica, 4*(2), 639–650.
+
+Vicentini, C., & Jermyn, I. H. (2025). Prior selection for the precision
+parameter of Dirichlet process mixtures.
+[arXiv:2502.00864](https://doi.org/10.48550/arXiv.2502.00864).
+
+## Formulas by conditioning set {#appendix-key-formulas-reference}
+
+### Fixed concentration {#a-1-conditional-distributions}
+
+| Quantity given $\alpha>0$ | Formula |
+|:--|:--|
+| Law of $W_{\mathrm{SB}}$ | $\mathrm{Beta}(1,\alpha)$ |
+| Mean of $W_{\mathrm{SB}}$ or $\rho$ | $1/(1+\alpha)$ |
+| Variance of $W_{\mathrm{SB}}$ | $\alpha/[(1+\alpha)^2(2+\alpha)]$ |
+| Variance of $\rho$ | $2\alpha/[(1+\alpha)^2(2+\alpha)(3+\alpha)]$ |
+
+### Gamma concentration with shape $a$ and rate $b$ {#a-2-marginal-distributions-under-alpha-sim-textgammaa-b}
 
 | Quantity | Formula |
-|----------|---------|
-| $F_{w_1}(x)$ | $1 - [b/(b - \log(1-x))]^a$ |
-| $Q_{w_1}(u)$ | $1 - \exp(b[1 - (1-u)^{-1/a}])$ |
-| $P(w_1 > t)$ | $[b/(b - \log(1-t))]^a$ |
-| $\mathbb{E}[w_1]$ | $I_1(a, b)$ |
-| $\mathbb{E}[\rho]$ | $I_1(a, b)$ |
+|:--|:--|
+| $S(t)$ for $0<t<1$ | $[b/\{b-\log(1-t)\}]^a$ |
+| CDF of $W_{\mathrm{SB}}$ | $1-S(t)$ |
+| Quantile at $0<u<1$ | $1-\exp[b\{1-(1-u)^{-1/a}\}]$ |
+| Mean of $W_{\mathrm{SB}}$ or $\rho$ | $I_1$ |
+| Second moment of $W_{\mathrm{SB}}$ | $2(I_1-I_2)$ |
+| Second moment of $\rho$ | $5I_1/2-4I_2+3I_3/2$ |
 
-### A.3 The $I_c$ Functional
+### Evaluating the reciprocal moments {#a-3-the-i_c-functional}
 
+For $a,b,c>0$, either expression gives the same integral,
 $$
-I_c(a, b) = \mathbb{E}\left[\frac{1}{\alpha + c}\right] = b^a c^{a-1} e^{bc} \Gamma(1-a, bc)
+ I_c=E\left(\frac{1}{\alpha+c}\right)
+    =\int_0^\infty e^{-cs}\left(\frac{b}{b+s}\right)^a ds
+    =b^a c^{a-1}e^{bc}\Gamma(1-a,bc).
 $$
-
-
----
-
-*For questions about this vignette or the DPprior package, please visit the 
-[GitHub repository](https://github.com/joonho112/DPprior).*

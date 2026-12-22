@@ -1,32 +1,32 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{var_K_from_pmf}
 \alias{var_K_from_pmf}
-\title{Variance of K from PMF}
+\title{Conditional variance from the cluster count probabilities}
 \usage{
 var_K_from_pmf(J, alpha, logS)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J} or a
+larger number of units.}
 }
 \value{
-Numeric; the conditional variance \eqn{Var(K_J \mid \alpha)}.
+One conditional variance, \eqn{\mathrm{Var}(K_J\mid\alpha)}{Var(K_J | alpha)}.
 }
 \description{
-Computes \eqn{Var(K_J \mid \alpha)} by summing over the PMF.
-This is primarily for verification against the closed-form trigamma formula.
+Weight each squared deviation from the conditional mean by its
+probability.
+The probabilities from \code{\link[=pmf_K_given_alpha]{pmf_K_given_alpha()}} correspond to counts
+\code{0:J}. The first probability is zero.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-
-# Should match var_K_given_alpha(50, 2.0)
-var_K_from_pmf(50, 2.0, logS)
-var_K_given_alpha(50, 2.0)
-
+c(probabilities = DPprior:::var_K_from_pmf(50, 2, logS),
+  finite_sum = var_K_given_alpha(50, 2))
 }
 }
 \keyword{internal}

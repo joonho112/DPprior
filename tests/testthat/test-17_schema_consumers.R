@@ -1,30 +1,4 @@
-.s3_v1_diagnostics <- function() {
-  structure(list(
-    J = 20L,
-    a = 1.27223464009856,
-    b = 0.58075377814199,
-    alpha = list(
-      mean = 2.19, sd = 1.94, cv = 0.887, median = 1.65,
-      quantiles = c(`5%` = 0.19, `50%` = 1.65, `95%` = 6.03)
-    ),
-    K = list(
-      mean = 5, var = 8, sd = sqrt(8), mode = 4L, median = 5L,
-      quantiles = c(`5%` = 1L, `50%` = 5L, `95%` = 10L),
-      pmf = rep(0.05, 20L)
-    ),
-    weights = list(
-      mean = 0.42, median = 0.343,
-      quantiles = c(`5%` = 0.024, `50%` = 0.343, `95%` = 0.996),
-      prob_exceeds = c(`0.5` = 0.368, `0.9` = 0.13),
-      dominance_risk = "moderate"
-    ),
-    coclustering = list(
-      mean = 0.42, var = 0.073, sd = 0.269,
-      interpretation = "Moderate prior co-clustering"
-    ),
-    warnings = character()
-  ), class = "DPprior_diagnostics")
-}
+.s3_v1_diagnostics <- function() .legacy_v11_diagnostics()
 
 
 .s3_v1_a2_mn <- function() {
@@ -112,6 +86,11 @@
     "a", "b", "J", "target", "method", "status", "converged",
     "iterations", "termination", "fit", "solver_diagnostics", "trace"
   )]
+  if (identical(method, "A1")) {
+    raw[c("solver_diagnostics", "trace")] <- list(NULL, NULL)
+    raw$iterations <- 0L
+    raw$termination <- NA_character_
+  }
   if (include_diagnostics) {
     raw$diagnostics <- .s3_v1_diagnostics()
   }
@@ -163,8 +142,7 @@
   wrapper_a2_mn = .s3_upgrade(.s3_v1_wrapper("A2-MN")),
   wrapper_with_diagnostics = .s3_upgrade(
     .s3_v1_wrapper("A2-MN", include_diagnostics = TRUE)
-  ),
-  dual = .s3_upgrade(.s3_v1_dual())
+  )
 )
 
 
@@ -174,8 +152,7 @@
   direct_a2_kl = FALSE,
   wrapper_a1 = TRUE,
   wrapper_a2_mn = FALSE,
-  wrapper_with_diagnostics = FALSE,
-  dual = TRUE
+  wrapper_with_diagnostics = FALSE
 )
 
 
@@ -184,7 +161,7 @@
 }
 
 
-test_that("seven migrated fit shapes have truthful S3 consumer views", {
+test_that("six migrated fit shapes have truthful S3 consumer views", {
   for (name in names(.s3_migrated_fits)) {
     fit <- .s3_migrated_fits[[name]]
     output <- capture.output(visible <- withVisible(print(fit)))
@@ -227,17 +204,14 @@ test_that("seven migrated fit shapes have truthful S3 consumer views", {
         "a", "b", "achieved_mu_K", "achieved_var_K"
       )]))), info = name)
     }
-    if (identical(name, "dual")) {
-      expect_identical(compact$weight_metric, "wsb_tail")
-      expect_true(is.finite(compact$weight_target_value))
-      expect_true(is.finite(compact$weight_achieved_value))
-      expect_true(any(grepl("Weight target", output, fixed = TRUE)))
-    }
+    expect_identical(compact$scope, "history_only", info = name)
+    expect_identical(summary$scope, compact$scope, info = name)
+    expect_false(compact$usable, info = name)
   }
 })
 
 
-test_that("seven migrated fits obey the two-engine plot matrix", {
+test_that("six migrated fits obey the two-engine plot matrix", {
   engines <- c("base", if (requireNamespace("ggplot2", quietly = TRUE)) {
     "ggplot2"
   })
@@ -282,20 +256,16 @@ test_that("retained migrated candidates support safe basic plot routes", {
     }
   }
 
-  dual <- .s3_migrated_fits$dual
-  for (type in c("dual", "comparison")) {
-    condition <- .s3_catch(plot(
-      dual, type = type, engine = "base", show = FALSE
-    ))
-    expect_s3_class(condition, "dpprior_s3_unavailable_error")
-    expect_identical(
-      condition$code, "migrated_comparison_lineage_unavailable"
-    )
-    expect_match(
-      condition$message, "authoritative provenance.input_fit", fixed = TRUE
-    )
+  dual <- .s3_v1_dual()
+  output <- capture.output(returned <- print(dual))
+  expect_identical(returned, dual)
+  expect_true(any(grepl("isolated DPprior 1.1.0", output, fixed = TRUE)))
+  expect_false(any(grepl("Gamma", output, fixed = TRUE)))
+  for (type in c("dual", "comparison", "auto")) {
+    condition <- .s3_catch(plot(dual, type = type, engine = "base", show = FALSE))
+    expect_s3_class(condition, "dpprior_legacy_object_error")
+    expect_identical(condition$code, "legacy_dual_read_only")
   }
-  expect_no_error(plot(dual, type = "auto", engine = "base", show = FALSE))
 })
 
 
@@ -322,6 +292,8 @@ test_that("migrated diagnostics consume only fresh canonical components", {
     "E_alpha", "CV_alpha", "E_K_J", "SD_K_J", "Mode_K_J",
     "E_W_SB", "P_W_SB_gt_50", "P_W_SB_gt_90", "E_rho"
   )]))))
+  expect_false(compact$verified)
+  expect_false(compact$usable)
   expect_false(compact$W_max_available)
   expect_true(is.na(compact$P_W_max_gt_50))
   expect_true(is.na(compact$P_W_max_gt_90))
@@ -361,9 +333,14 @@ test_that("canonical S3 consumers bypass forged extraction methods", {
 })
 
 
-test_that("raw v1 consumers reject before legacy partial-name access", {
+test_that("raw v1 printing gives guidance without exposing unverified values", {
+  raw <- .s3_v1_a2_mn()
+  output <- capture.output(visible <- withVisible(print(raw)))
+  expect_false(visible$visible)
+  expect_identical(visible$value, raw)
+  expect_true(any(grepl("upgrade_DPprior_object", output, fixed = TRUE)))
+  expect_false(any(grepl("Gamma", output, fixed = TRUE)))
   operations <- list(
-    function(x) print(x),
     function(x) summary(x, print_output = FALSE),
     function(x) as.data.frame(x),
     function(x) plot(x, type = "alpha", engine = "base", show = FALSE)

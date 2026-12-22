@@ -1,23 +1,21 @@
 % Please edit documentation in R/07_jacobian.R
 \name{var_K_given_alpha_safe}
 \alias{var_K_given_alpha_safe}
-\title{Conditional Variance of K Given Alpha (Enhanced)}
+\title{Conditional variance of the cluster count at fixed concentrations}
 \usage{
 var_K_given_alpha_safe(J, alpha)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{alpha}{Numeric vector; concentration parameter values.}
+\item{alpha}{One or more positive, finite concentrations.}
 }
 \value{
-Numeric vector of conditional variances.
+One conditional variance \eqn{\mathrm{Var}(K_J \mid \alpha)}{Var(K_J | alpha)}
+per concentration.
 }
 \description{
-Compatibility wrapper for the stable conditional variance implementation.
-}
-\details{
-Delegates to \code{var_K_given_alpha()}, whose positive-term implementation
-is stable without clipping or a discontinuous small-alpha substitution.
+This older name calls \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}. It sums nonnegative
+terms, with no clipping or separate rule for small concentrations.
 }
 \keyword{internal}

@@ -1,7 +1,7 @@
 % Please edit documentation in R/20_elicitation_sensitivity.R
 \name{.dpprior_run_elicitation_sensitivity}
 \alias{.dpprior_run_elicitation_sensitivity}
-\title{Run a canonical elicitation-sensitivity grid}
+\title{Compare priors across elicitation scenarios}
 \usage{
 .dpprior_run_elicitation_sensitivity(
   J,
@@ -15,29 +15,31 @@
 )
 }
 \arguments{
-\item{J}{Common positive integer sample size.}
+\item{J}{Common number of units, an integer from 1 to 500.}
 
-\item{scenarios}{Non-empty list of named scenario lists, or a data frame.}
+\item{scenarios}{A nonempty list of named input lists or a data frame
+with one row per scenario.}
 
-\item{method}{Optional common A2-MN, A1, or A2-KL method.}
+\item{method}{Common fitting method (\code{"A2-MN"}, \code{"A1"} or \code{"A2-KL"}),
+or \code{NULL} to leave the choice to individual scenarios and their defaults.}
 
-\item{M}{Common selected quadrature order in 10:256.}
+\item{M}{Common quadrature order, an integer from 10 to 256.}
 
-\item{check_diagnostics}{Whether fresh diagnostic metrics are requested.}
+\item{check_diagnostics}{If \code{TRUE}, request diagnostics for the fits.}
 
-\item{weight_thresholds}{Fixed c(0.5, 0.9) output thresholds.}
+\item{weight_thresholds}{The two cutoffs 0.5 and 0.9 for weight probabilities.}
 
-\item{.fit_fun}{Internal canonical fit adapter.}
+\item{.fit_fun}{Function to fit one scenario. Defaults to \code{\link[=DPprior_fit]{DPprior_fit()}}.}
 
-\item{.key_fun}{Internal deterministic scenario-key adapter.}
+\item{.key_fun}{Function that identifies a scenario from its standardized inputs.}
 }
 \value{
-A canonical dpprior.result/1 sensitivity object.
+A \code{dpprior_elicitation_sensitivity} object with inputs, outcomes and prior summaries
+for the scenarios.
 }
 \description{
-This internal API normalizes all scenarios before the first calibration,
-evaluates actual \code{DPprior_fit()} routes, and returns one canonical
-\code{dpprior.result/1} sensitivity object.  It describes prior-input
-sensitivity only; posterior robustness requires a simulation study.
+Check all scenarios before fitting any of them. Each fit uses the same
+number of units. The comparisons describe how a change in the inputs
+affects the prior. They do not measure sensitivity of a posterior analysis.
 }
 \keyword{internal}

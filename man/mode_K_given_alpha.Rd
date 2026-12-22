@@ -1,30 +1,36 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{mode_K_given_alpha}
 \alias{mode_K_given_alpha}
-\title{Mode of K Given Alpha}
+\title{Most probable cluster count at a fixed concentration}
 \usage{
 mode_K_given_alpha(J, alpha, logS)
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha}{Numeric; DP concentration parameter.}
+\item{alpha}{A single finite, positive Dirichlet process concentration.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{logS}{The matrix returned by \code{\link[=compute_log_stirling]{compute_log_stirling()}} for \code{J}
+or a larger number of units.}
 }
 \value{
-Integer; the value \eqn{k} that maximizes \eqn{P(K_J = k \mid \alpha)}.
+One integer between 1 and \code{J}. If several counts have the
+same largest computed probability, the function returns the
+smallest of them.
 }
 \description{
-Computes the mode (most likely value) of \eqn{K_J \mid \alpha}.
+Find the number of occupied clusters with the largest conditional
+probability under a Dirichlet process prior.
 }
 \examples{
-logS <- compute_log_stirling(50)
-mode_K_given_alpha(50, 2.0, logS)
+# With two units and alpha = 1, one and two clusters are equally likely.
+logS <- compute_log_stirling(2)
+pmf_K_given_alpha(2, 1, logS)
+mode_K_given_alpha(2, 1, logS)
 
 }
 \seealso{
-Other conditional_K:
+Other conditional counts:
 \code{\link[=cdf_K_given_alpha]{cdf_K_given_alpha()}},
 \code{\link[=cv_K_given_alpha]{cv_K_given_alpha()}},
 \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}},
@@ -35,4 +41,5 @@ Other conditional_K:
 \code{\link[=quantile_K_given_alpha]{quantile_K_given_alpha()}},
 \code{\link[=var_K_given_alpha]{var_K_given_alpha()}}
 }
+\concept{conditional counts}
 \concept{conditional_K}

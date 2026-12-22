@@ -58,10 +58,9 @@
     .subclass = "dpprior_control_error"
   )
   strict <- .dpprior_validate_control(strict, "strict", type = "logical")
-  M_verification_required <-
-    .quadrature_verification_required_order(M)
-  verification_available <-
-    M_verification_required <= .QUADRATURE_MAX_NODES
+  orders <- .dp_verify_orders(M, M_verify)
+  M_verification_required <- orders$required
+  verification_available <- orders$available
 
   if (!verification_available && (!is.null(M_verify) || strict)) {
     .dpprior_abort_invalid(
@@ -130,15 +129,13 @@
 
 .marginal_moments_fixed <- function(J, a, b, M) {
   quad <- build_gamma_quadrature(a, b, M)
-  alphas <- quad$alpha_nodes
-  weights <- quad$weights_normalized
-  mu <- mean_K_given_alpha(J, alphas)
-  variance <- var_K_given_alpha(J, alphas)
-
-  mean_K <- .quadrature_weighted_sum(weights, mu)
-  within_alpha <- .quadrature_weighted_sum(weights, variance)
-  between_alpha <- .quadrature_weighted_sum(weights, (mu - mean_K)^2)
-  var_K <- within_alpha + between_alpha
+  # Return exactly the audited decomposition. Center on K-1 or J-K
+  # before summing, so rounding the displayed mean cannot create variance.
+  audit <- .dp_gl_check(J, a, b, M, quad)
+  mean_K <- audit$value[["mean"]]
+  var_K <- audit$value[["variance"]]
+  within_alpha <- audit$within_alpha
+  between_alpha <- audit$between_alpha
 
   support_tolerance <- 64 * .Machine$double.eps * max(1, J)
   if (!is.finite(mean_K) || mean_K < 1 - support_tolerance ||
@@ -170,95 +167,72 @@
     var = as.numeric(var_K),
     within_alpha = as.numeric(within_alpha),
     between_alpha = as.numeric(between_alpha),
+    audit = audit,
     node_rule = .quadrature_metadata(quad)
   )
 }
 
-#' Marginal Moments of K_J under Gamma Prior
+#' Mean and variance of the cluster count under a Gamma prior
 #'
-#' Computes the marginal mean \eqn{E[K_J]} and variance \eqn{Var(K_J)}
-#' when the DP concentration parameter follows a Gamma(a, b) prior.
+#' Average over the concentration parameter to find the prior mean and
+#' variance of \eqn{K_J}, the number of clusters occupied by `J` units.
+#' The calculation uses the finite-sample distribution. The integration
+#' is numerical.
 #'
-#' @param J Integer; sample size (positive integer >= 1).
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional integer quadrature order at least
-#'   \code{max(2*M, M+40)} and no greater than 512. When supplied, the
-#'   selected-order moments are compared with a fresh higher-order computation.
-#'   When omitted, the result is explicitly marked as an unverified
-#'   approximation. For \code{M > 256}, no admissible verification order exists;
-#'   only omitted \code{M_verify} with \code{strict = FALSE} is allowed.
-#' @param abs_tol,rel_tol Non-negative absolute and relative tolerances used
-#'   for selected-versus-verification comparisons.
-#' @param strict Logical; if \code{TRUE}, require higher-order verification and
-#'   raise a typed convergence error when it is absent or fails.
-#'
-#' @return A named list with components:
-#'   \describe{
-#'     \item{\code{mean}}{Marginal mean \eqn{E[K_J | a, b]}}
-#'     \item{\code{var}}{Marginal variance \eqn{Var(K_J | a, b)}}
-#'     \item{\code{sd}}{Marginal standard deviation}
-#'     \item{\code{cv}}{Coefficient of variation (sd/mean)}
-#'     \item{\code{status}}{Either \code{"converged"} after successful
-#'       higher-order verification or \code{"approximate"}.}
-#'     \item{\code{decomposition}}{Within-alpha and between-alpha components
-#'       of the law of total variance.}
-#'     \item{\code{quadrature}}{Selected/verification order, tolerances,
-#'       discrepancies, and node-rule provenance.}
-#'   }
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' Uses Gauss-Laguerre quadrature to numerically evaluate:
-#' \deqn{M_1(a,b) = E_{\alpha \sim \Gamma(a,b)}[\mu_J(\alpha)]}
-#' \deqn{V(a,b) = E[v_J(\alpha)] + E[\mu_J(\alpha)^2] - M_1^2}
+#' Write \eqn{\mu_J(\alpha)}{mu_J(alpha)} and \eqn{v_J(\alpha)}{v_J(alpha)} for the mean and
+#' variance at a fixed concentration, as in [moments_K_given_alpha()].
+#' The mean under the prior is \eqn{E[\mu_J(\alpha)]}{E[mu_J(alpha)]}, which lies between
+#' 1 and `J`. The variance has two parts,
+#' \deqn{\mathrm{Var}(K_J) = E[v_J(\alpha)] +
+#'        \mathrm{Var}[\mu_J(\alpha)].}{Var(K_J) = E[v_J(alpha)] + Var[mu_J(alpha)].}
+#' The second term measures how much the conditional mean varies across
+#' values of \eqn{\alpha}{alpha}. Adding it can bring the variance above the
+#' mean. In the example both priors give \eqn{E[\alpha]=2}{E[alpha]=2}, but only the
+#' more dispersed prior gives a count variance above the count mean.
 #'
-#' where \eqn{\mu_J(\alpha)} and \eqn{v_J(\alpha)} are the conditional
-#' mean and variance from Module 03.
+#' With `M_verify` the function compares two Gauss-Laguerre rules and
+#' checks both against integration over log concentration. Agreement
+#' between the two orders alone can miss an error common to both.
+#' If necessary, the calculation can use a separate integral checked
+#' by a second integration method. For `M > 256` no second order is
+#' available. In that case leave `M_verify` unset and `strict = FALSE`.
 #'
-#' The Law of Total Variance decomposes the marginal variance into:
-#' \itemize{
-#'   \item Within-alpha variance: \eqn{E[v_J(\alpha)]}
-#'   \item Between-alpha variance: \eqn{Var(\mu_J(\alpha))}
-#' }
-#'
-#' The function name is retained for compatibility. The returned values use a
-#' fixed Gauss--Laguerre rule and are therefore numerical approximations.
-#' Supply \code{M_verify} to obtain an explicit higher-order agreement check;
-#' the selected-order result is always returned and is never silently replaced.
-#' The quadrature metadata reports the required verification order and whether
-#' that order is available under the 512-node implementation ceiling.
-#'
-#' \strong{Key properties:}
-#' \itemize{
-#'   \item The mean is bounded: \eqn{1 \leq E[K_J] \leq J}
-#'   \item Gamma mixing adds the non-negative between-\eqn{\alpha} component
-#'     to the average conditional variance; this identity alone does not imply
-#'     a universal marginal variance-to-mean ratio
-#'   \item The marginal variance equals the average conditional variance plus
-#'     the non-negative between-\eqn{\alpha} variance of the conditional mean
-#' }
+#' @return A list with `mean`, `var`, `sd` and `cv` (standard deviation
+#'   divided by the mean). In `decomposition`, `within_alpha` and
+#'   `between_alpha` give the two terms in the variance.
+#'   The `status` is `"converged"` after successful verification and
+#'   `"approximate"` otherwise. See `quadrature` for the integration
+#'   method, node counts, discrepancies, tolerances and checks.
 #'
 #' @examples
-#' # Example: J=50, Gamma(1.5, 0.5) prior
-#' result <- exact_K_moments(50, 1.5, 0.5)
-#' print(result)
+#' wide <- exact_K_moments(50, 1.5, 0.75, M_verify = 160, strict = TRUE)
+#' narrow <- exact_K_moments(50, 20, 10, M_verify = 160, strict = TRUE)
+#' c(wide = wide$var / wide$mean, narrow = narrow$var / narrow$mean)
+#' wide$decomposition
+#' sum(unlist(wide$decomposition)) - wide$var
 #'
-#' # Verify the law-of-total-variance decomposition
-#' sum(unlist(result$decomposition)) - result$var
-#'
-#' # Verify mean bounds
-#' 1 <= result$mean && result$mean <= 50  # TRUE
-#'
-#' @seealso \code{\link{K_moments}} for convenience wrapper,
-#'   \code{\link{mean_K_given_alpha}}, \code{\link{var_K_given_alpha}}
+#' @seealso [K_moments()], [pmf_K_marginal()], [mean_K_given_alpha()],
+#'   [var_K_given_alpha()]. For the conditional count distribution,
+#'   see Antoniak (1974, p. 1161).
 #'
 #' @references
-#' Antoniak, C. E. (1974). Mixtures of Dirichlet Processes.
-#' \emph{The Annals of Statistics}, 2(6), 1152-1174.
+#' Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+#' to Bayesian nonparametric problems. \emph{The Annals of Statistics},
+#' 2(6), 1152--1174. \doi{10.1214/aos/1176342871}
 #'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 exact_K_moments <- function(
     J, a, b, M = .QUAD_NODES_DEFAULT,
@@ -278,48 +252,106 @@ exact_K_moments <- function(
     M, M_verify, abs_tol, rel_tol, strict
   )
 
-  selected <- .marginal_moments_fixed(J, a, b, controls$M)
-  verification <- NULL
+  orders <- .dp_verify_orders(controls$M, controls$M_verify)
+  requested <- orders$requested
+  fixed <- function(n) {
+    tryCatch(.marginal_moments_fixed(J, a, b, n),
+             dpprior_numerical_domain_error = function(e) {
+               if (!requested) stop(e)
+               list(mean = NA_real_, var = NA_real_, node_rule = NULL,
+                    audit = list(ok = FALSE, reason = conditionMessage(e)))
+             })
+  }
+  selected <- fixed(orders$selected)
+  verification <- if (requested) fixed(orders$used) else NULL
+  orders$attempted <- orders$used
+  if (requested && is.null(verification$node_rule)) {
+    orders$used <- NA_integer_
+    orders$reason <- "quadrature_unavailable"
+  }
   verification_passed <- NA
-  reason <- "fixed_order_unverified"
-  mean_difference <- NA_real_
-  variance_difference <- NA_real_
-  mean_tolerance <- NA_real_
-  variance_tolerance <- NA_real_
-
-  if (!is.null(controls$M_verify)) {
-    verification <- .marginal_moments_fixed(
-      J, a, b, controls$M_verify
-    )
+  reason <- if (isTRUE(selected$audit$ok)) orders$reason else selected$audit$reason
+  engine <- "gauss-laguerre"
+  mean_difference <- variance_difference <- NA_real_
+  mean_tolerance <- variance_tolerance <- NA_real_
+  audit <- list(selected = selected$audit, verification = verification$audit)
+  if (requested) {
     mean_difference <- abs(selected$mean - verification$mean)
     variance_difference <- abs(selected$var - verification$var)
     mean_tolerance <- controls$abs_tol + controls$rel_tol *
       max(abs(selected$mean), abs(verification$mean))
     variance_tolerance <- controls$abs_tol + controls$rel_tol *
       max(abs(selected$var), abs(verification$var))
-    verification_passed <- is.finite(mean_difference) &&
-      is.finite(variance_difference) &&
-      mean_difference <= mean_tolerance &&
-      variance_difference <= variance_tolerance
-    reason <- if (verification_passed) {
-      "higher_order_agreement"
-    } else {
+    reason <- if (!isTRUE(selected$audit$ok)) {
+      selected$audit$reason
+    } else if (!isTRUE(verification$audit$ok)) {
+      verification$audit$reason
+    } else if (!isTRUE(mean_difference <= mean_tolerance &&
+                        variance_difference <= variance_tolerance)) {
       "higher_order_disagreement"
+    } else "higher_order_agreement"
+    # Both orders can miss the same part of the prior. In particular, even
+    # their agreement *and* the analytic bounds do not certify a variance.
+    check <- .dp_integrate_gamma(J, a, b)
+    if (!.dp_count_reference_ok(check, "legendre", J, a, b)) {
+      check <- list(ok = FALSE, reason = if (is.list(check) &&
+        identical(check[["ok"]], FALSE) && is.character(check[["reason"]]))
+          check[["reason"]] else "invalid_integration_evidence")
+    }
+    audit$independent <- check
+    compare <- function(x, audit, ref, extra = 0, extra_log = 0) {
+      isTRUE(ref$ok) &&
+        .dp_component_agreement(audit, ref, controls$abs_tol, controls$rel_tol) &&
+        .dp_first_log_close(audit$log_p1, ref$log_p1) &&
+        .dp_log_agree(audit$log_p1, ref$log_p1, ref$log_p1_error + extra_log,
+                      controls$abs_tol, controls$rel_tol) &&
+        .dp_small_variance_ok(x[[2L]], ref$value[[2L]]) &&
+        .dp_verify_numeric(x, ref$value, ref$error + extra,
+                                           controls$abs_tol, controls$rel_tol) &&
+        abs(x[[3L]] - ref$value[[3L]]) + ref$error[[3L]] + rep_len(extra, 3L)[3L] <= 1e-8
+    }
+    values <- function(x) c(mean = x$mean, variance = x$var, P1 = x$audit$value[["P1"]])
+    if (reason == "higher_order_agreement" &&
+        (!compare(values(selected), selected$audit, check) ||
+         !compare(values(verification), verification$audit, check))) {
+      reason <- "independent_moment_disagreement"
+    }
+    audit$original_reason <- reason
+    verification_passed <- reason == "higher_order_agreement"
+    if (!verification_passed && isTRUE(check$ok)) {
+      second <- .dp_integrate_gamma(J, a, b, engine = "chebyshev")
+      audit$alternative_verifier <- second
+      if (.dp_count_reference_ok(second, "chebyshev", J, a, b) &&
+          compare(check$value, check, second, check$error, check$log_p1_error)) {
+        engine <- "log-gamma-legendre"
+        selected$mean <- check$value[["mean"]]
+        selected$var <- check$value[["variance"]]
+        selected$within_alpha <- check$within_alpha
+        selected$between_alpha <- check$between_alpha
+        verification_passed <- TRUE
+        reason <- "alternative_independently_verified"
+      }
+    }
+    if (!verification_passed && !is.finite(selected$mean)) {
+      .dpprior_abort_invalid("No finite quadrature estimate is available.",
+                             "dpprior_marginal_convergence_error", "a,b", audit,
+                             "resolved numerical integration", reason)
     }
   }
-
   status <- if (isTRUE(verification_passed)) "converged" else "approximate"
   if (controls$strict && !isTRUE(verification_passed)) {
     .dpprior_abort_invalid(
-      sprintf(
-        "marginal moments did not meet higher-order tolerance (mean difference %.3g; variance difference %.3g)",
-        mean_difference, variance_difference
-      ),
-      "dpprior_marginal_convergence_error", "M_verify",
-      controls$M_verify, "selected and higher-order agreement", reason
+      sprintf("Marginal moments failed verification (%s).", reason),
+      "dpprior_marginal_convergence_error", "M_verify", audit,
+      "verified finite moments within the requested tolerances", reason
     )
   }
+  if (!isTRUE(verification_passed) && (!isTRUE(selected$audit$ok) || requested)) {
+    .dpprior_warn(sprintf("Unverified marginal moments (%s).", reason),
+                  "dpprior_marginal_warning", "M", controls$M, "verified moments", reason)
+  }
 
+  audit$reported <- if (engine == "log-gamma-legendre") audit$independent else audit$selected
   sd_K <- sqrt(selected$var)
   cv_K <- sd_K / selected$mean
 
@@ -334,14 +366,12 @@ exact_K_moments <- function(
       between_alpha = selected$between_alpha
     ),
     quadrature = list(
-      schema_version = 1L,
-      engine = "gauss-laguerre",
+      schema_version = 2L,
+      engine = engine,
+      orders = orders,
+      audit = audit,
       M_selected = controls$M,
-      M_verification = if (is.null(controls$M_verify)) {
-        NA_integer_
-      } else {
-        controls$M_verify
-      },
+      M_verification = orders$used,
       M_verification_required = controls$M_verification_required,
       verification_available = controls$verification_available,
       status = status,
@@ -361,31 +391,33 @@ exact_K_moments <- function(
 }
 
 
-#' Convenience Wrapper for Marginal Moments
+#' Return the prior mean and variance of the cluster count as a vector
 #'
-#' Returns marginal mean and variance as a named numeric vector.
+#' Use the two moments in a calculation. For a list with the variance
+#' decomposition and numerical checks, see [exact_K_moments()].
 #'
-#' @param J Integer; sample size (positive integer >= 1).
-#' @param a Numeric; shape parameter of Gamma prior (> 0).
-#' @param b Numeric; rate parameter of Gamma prior (> 0).
-#' @param M Integer; number of quadrature nodes (default: 80).
-#' @param M_verify Optional quadrature order satisfying the same verification
-#'   contract as \code{exact_K_moments()}: at least \code{max(2*M, M+40)} and
-#'   no greater than 512.
-#' @param abs_tol,rel_tol Non-negative selected-versus-verification tolerances.
-#' @param strict Logical; require successful higher-order verification.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param a,b Positive shape and rate of the Gamma prior for the
+#'   concentration parameter \eqn{\alpha}{alpha}.
+#' @param M Number of quadrature nodes, from 1 to 512. The default is 80.
+#' @param M_verify Optional second order, at least `max(2 * M, M + 40)`
+#'   and at most 512. Omit it for a single, unchecked calculation.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances
+#'   for numerical comparisons.
+#' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
-#' @return Named numeric vector \code{c(mean = ..., var = ...)} carrying a
-#'   \code{"marginal_metadata"} attribute with status, variance decomposition,
-#'   and quadrature verification details.
+#' @return A numeric vector with elements `mean` and `var`. Its
+#'   `"marginal_metadata"` attribute gives `status`, `decomposition`
+#'   and `quadrature`. The status is `"approximate"` when `M_verify`
+#'   is omitted.
 #'
 #' @examples
-#' K_moments(50, 2.0, 1.0)
+#' m <- K_moments(50, 2, 1, M_verify = 160, strict = TRUE)
+#' attr(m, "marginal_metadata")$status
+#' m[["var"]] / m[["mean"]]
 #'
-#' @seealso \code{\link{exact_K_moments}} for full output
-#'
-#' @family marginal_K
-#'
+#' @concept marginal_K
+#' @family marginal count functions
 #' @export
 K_moments <- function(
     J, a, b, M = .QUAD_NODES_DEFAULT,
@@ -409,39 +441,25 @@ K_moments <- function(
 # Diagnostic Functions
 # =============================================================================
 
-#' Variance Inflation Ratio
+#' Variance-to-mean ratio of the marginal cluster count
 #'
-#' Computes the ratio \eqn{Var(K_J) / E[K_J]} as an overdispersion measure.
+#' Compare the variance with the mean of the number of occupied clusters.
+#' The ratio for a Poisson variable is one. Mixing over concentration
+#' can give a ratio above or below one. A ratio near one alone says
+#' little about the accuracy of a Poisson approximation.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param M Integer; number of quadrature nodes (default: 80).
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes, by default 80.
 #'
-#' @return Numeric; the variance inflation ratio (VIR).
-#'
-#' @details
-#' For a Poisson distribution, this ratio equals 1.
-#' For the marginal distribution of \eqn{K_J} under a Gamma prior on
-#' \eqn{\alpha}, this ratio is typically > 1, indicating overdispersion.
-#'
-#' This ratio is useful for:
-#' \itemize{
-#'   \item Diagnosing the appropriateness of Poisson approximations
-#'   \item Comparing different prior specifications
-#'   \item Understanding the "spread" induced by uncertainty in \eqn{\alpha}
-#' }
+#' @return The variance divided by the mean from a single call to
+#'   [exact_K_moments()] at order `M`.
 #'
 #' @examples
 #' \dontrun{
-#' # Typical overdispersion
-#' vir <- variance_inflation_ratio(50, 2.0, 1.0)
-#' vir > 1  # TRUE: overdispersed
-#'
-#' # Compare across prior specifications
-#' variance_inflation_ratio(50, 2.0, 0.5)  # Higher uncertainty in alpha
-#' variance_inflation_ratio(50, 8.0, 4.0)  # Same mean, lower variance in alpha
-#'
+#' # Both priors have mean concentration 2.
+#' DPprior:::variance_inflation_ratio(50, 1.5, 0.75)
+#' DPprior:::variance_inflation_ratio(50, 20, 10)
 #' }
 #' @keywords internal
 variance_inflation_ratio <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
@@ -454,43 +472,37 @@ variance_inflation_ratio <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
 }
 
 
-#' Compare Exact Moments to NegBin Approximation
+#' Compare count moments with the shifted negative binomial approximation
 #'
-#' Compares exact marginal moments (via quadrature) to the Negative Binomial
-#' approximation from the A1 method for error analysis.
+#' At the given shape and rate, compare the A1 approximation with
+#' numerical integration of the finite-sample moments.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{exact}}{List with exact mean and var}
-#'     \item{\code{negbin}}{List with NegBin approximation mean and var}
-#'     \item{\code{abs_error}}{Absolute errors (negbin - exact)}
-#'     \item{\code{rel_error}}{Relative errors}
-#'   }
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes, by default 80.
 #'
 #' @details
-#' The NegBin approximation (A1 method from Lee, 2026, Section 3.1) assumes:
-#' \deqn{K_J - 1 | \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
+#' A1 approximates the count beyond the first by a Poisson variable
+#' with conditional mean \eqn{\alpha\log J}{alpha * log J}. Mixing over concentration
+#' gives a negative binomial variable with mean \eqn{m=(a/b)\log J}{m = (a/b) * log J}.
+#' The approximating count therefore has mean \eqn{1+m} and variance
+#' \eqn{m(1+m/a)}. See Lee (in press, online supplement B) as cited
+#' in [DPprior_a1()].
 #'
-#' where \eqn{c_J = \log(J)}. With \eqn{\alpha \sim \text{Gamma}(a, b)}:
-#' \deqn{E[K_J] \approx 1 + (a/b) \cdot c_J}
-#' \deqn{Var(K_J) \approx m \cdot (1 + m/a), \quad m = (a/b) \cdot c_J}
-#'
-#' This comparison helps diagnose when the A1 approximation is insufficient
-#' and exact A2 moment matching is needed.
+#' @return A list with `mean` and `var` in each of four entries.
+#'   `exact` uses a single order of quadrature and `negbin` gives the
+#'   approximation. Despite its name, `abs_error` is the signed
+#'   difference, approximation minus numerical result. `rel_error`
+#'   divides by the numerical result and uses `Inf` for zero variance.
+#'   See [a1_moment_error()] for absolute errors and percentages.
 #'
 #' @examples
 #' \dontrun{
-#' # Large approximation error for small J
-#' compare_to_negbin(50, 1.5, 0.5)
-#'
-#' # Error decreases with J
-#' compare_to_negbin(300, 1.5, 0.5)
-#'
+#' # In this example relative errors fall even as the differences grow.
+#' DPprior:::compare_to_negbin(50, 1.5, 0.5)
+#' DPprior:::compare_to_negbin(300, 1.5, 0.5)
+#' # Here the approximation falls below both integrated moments.
+#' DPprior:::compare_to_negbin(50, 1.5, 15)$abs_error
 #' }
 #' @keywords internal
 compare_to_negbin <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
@@ -524,57 +536,52 @@ compare_to_negbin <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
 # Advanced Functions for Jacobian/Newton Support
 # =============================================================================
 
-#' Marginal Moments with Jacobian
+#' Label the derivatives of the marginal mean and variance
 #'
-#' Computes marginal moments and their Jacobian matrix with respect to
-#' the Gamma hyperparameters (a, b). Used for Newton-type optimization.
+#' Return the marginal count moments and their derivatives with the
+#' row and column names used in earlier calculations.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter of Gamma prior.
-#' @param b Numeric; rate parameter of Gamma prior.
-#' @param M Integer; number of quadrature nodes (default: 80).
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{mean}}{Marginal mean}
-#'     \item{\code{var}}{Marginal variance}
-#'     \item{\code{jacobian}}{2x2 matrix of partial derivatives}
-#'     \item{\code{derivative_diagnostics}}{Diagnostics from the canonical
-#'       centered-score implementation.}
-#'     \item{\code{conditioning}}{Raw- and log-scale conditioning metadata.}
-#'   }
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M Number of quadrature nodes for the moments, an integer
+#'   from 10 to 512. The default is 80. The derivative calculation
+#'   starts with at least 80 nodes. Above `M = 256` the required
+#'   higher order exceeds 512. Both the moments and the derivatives
+#'   then remain unverified.
 #'
 #' @details
-#' This compatibility adapter delegates all numerical work to
-#' \code{\link{moments_with_jacobian}}. It only restores the historical
-#' row and column labels used by this internal helper; no second derivative
-#' implementation is maintained here.
-#'
-#' The Jacobian matrix is:
-#' \deqn{J = \begin{pmatrix}
+#' For the mean \eqn{M_1} and variance \eqn{V}, the derivative matrix
+#' on the original parameter scale is
+#' \deqn{D = \left(\begin{array}{cc}
 #'   \partial M_1 / \partial a & \partial M_1 / \partial b \\
 #'   \partial V / \partial a & \partial V / \partial b
-#' \end{pmatrix}}
+#' \end{array}\right).}{D = [[dM_1/da, dM_1/db], [dV/da, dV/db]].}
+#' For an integrand independent of the parameter \eqn{\theta}{theta}, when
+#' differentiation under the integral is valid,
+#' \deqn{\partial_\theta E[f(\alpha)] = E[f(\alpha)s_\theta(\alpha)].}{d E[f(alpha)]/d theta = E[f(alpha) * s_theta(alpha)].}
+#' The Gamma scores are \eqn{s_a(\alpha)=\log b-\psi(a)+\log\alpha}{s_a(alpha) = log b - psi(a) + log(alpha)}
+#' and \eqn{s_b(\alpha)=a/b-\alpha}{s_b(alpha)=a/b-alpha}. For the variance, the derivative
+#' must also account for the change in the mean.
 #'
-#' Derivatives are computed using the score function identity:
-#' \deqn{\frac{\partial}{\partial \theta} E[f(\alpha)] = E[f(\alpha) \cdot s_\theta(\alpha)]}
+#' @return A list containing `mean`, `var`, `jacobian`,
+#'   `derivative_diagnostics` and `conditioning`. The matrix has rows
+#'   `mean` and `var` and columns `a` and `b`.
 #'
-#' where \eqn{s_\theta(\alpha) = \partial \log p(\alpha | a, b) / \partial \theta}.
+#'   Check `derivative_diagnostics$status` before using the matrix.
+#'   With `"approximate"`, inspect `derivative_diagnostics$reason`.
+#'   The conditioning checks cover both the original and log scales.
+#'   When `conditioning$verified` is `FALSE`, `conditioning$status`
+#'   is normally `"unverified"`. For one or two units it can remain
+#'   `"singular"` because the design itself limits the rank to zero
+#'   or one, respectively.
 #'
-#' For Gamma(a, b):
-#' \itemize{
-#'   \item \eqn{s_a(\alpha) = \log(b) - \psi(a) + \log(\alpha)}
-#'   \item \eqn{s_b(\alpha) = a/b - \alpha}
-#' }
+#' @seealso [moments_with_jacobian()] describes the numerical checks.
 #'
 #' @examples
 #' \dontrun{
-#' result <- marginal_moments_with_jacobian(50, 2.0, 1.0)
+#' result <- DPprior:::marginal_moments_with_jacobian(50, 2, 1)
 #' result$jacobian
-#'
 #' }
-#' @seealso \code{\link{exact_K_moments}}, Module 07 (Jacobian)
-#'
 #' @keywords internal
 marginal_moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
   result <- moments_with_jacobian(J, a, b, M)
@@ -587,21 +594,23 @@ marginal_moments_with_jacobian <- function(J, a, b, M = .QUAD_NODES_DEFAULT) {
 # Verification Functions
 # =============================================================================
 
-#' Verify Marginal Moments Properties
+#' Check the range and decomposition of the count moments
 #'
-#' Runs verification tests on the marginal moment computations.
+#' At a single order of 100 nodes, check the mean against the count
+#' range, the variance and its components for nonnegativity, and the
+#' coefficient of variation for a finite, nonnegative value. The
+#' variance components must sum to the variance within `1e-10`.
 #'
-#' @param J Integer; sample size to test.
-#' @param a Numeric; shape parameter to test.
-#' @param b Numeric; rate parameter to test.
-#' @param verbose Logical; if \code{TRUE}, print detailed results.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param verbose If `TRUE`, print the calculations.
 #'
-#' @return Logical; \code{TRUE} if all verifications pass.
+#' @return Invisibly, `TRUE` if all four checks pass and `FALSE` otherwise.
+#'   These checks do not compare quadrature orders.
 #'
 #' @examples
 #' \dontrun{
-#' verify_marginal_moments(50, 2.0, 1.0)
-#'
+#' DPprior:::verify_marginal_moments(50, 2, 1)
 #' }
 #' @keywords internal
 verify_marginal_moments <- function(J, a, b, verbose = TRUE) {
@@ -667,27 +676,26 @@ verify_marginal_moments <- function(J, a, b, verbose = TRUE) {
 }
 
 
-#' Report Quadrature Discrepancies for Marginal Moments
+#' Compare successive quadrature orders for the count moments
 #'
-#' Reports successive-order marginal-moment discrepancies and classifies each
-#' selected/refined pair against an explicit mixed absolute/relative budget.
-#' Successive discrepancies are not assumed to decrease monotonically because
-#' quadrature error depends on the integrand and parameter regime.
+#' Compare each calculation with the one immediately preceding it.
+#' The discrepancies need not decrease as the order increases. Two
+#' orders can also agree while both miss part of the integral.
 #'
-#' @param J Integer; sample size.
-#' @param a Numeric; shape parameter.
-#' @param b Numeric; rate parameter.
-#' @param M_values Integer vector; numbers of quadrature nodes to test.
-#' @param verbose Logical; if \code{TRUE}, print detailed results.
-#' @param abs_tol,rel_tol Non-negative mixed-error tolerances.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate for the concentration.
+#' @param M_values Orders to try, in the order given.
+#' @param verbose If `TRUE`, print the calculations.
+#' @param abs_tol,rel_tol Nonnegative absolute and relative tolerances.
 #'
-#' @return Data frame of successive-order discrepancies, mixed-error budgets,
-#'   and pairwise budget classifications.
+#' @return Invisibly, a data frame of moments, absolute changes and
+#'   tolerances. Each tolerance is `abs_tol` plus `rel_tol` times the
+#'   larger absolute value being compared. `within_budget` is true
+#'   if both moments agree and `NA` for the first row.
 #'
 #' @examples
 #' \dontrun{
-#' verify_quadrature_convergence(50, 1.5, 0.5)
-#'
+#' DPprior:::verify_quadrature_convergence(50, 1.5, 0.5)
 #' }
 #' @keywords internal
 verify_quadrature_convergence <- function(J, a, b,
@@ -763,18 +771,20 @@ verify_quadrature_convergence <- function(J, a, b,
 }
 
 
-#' Run All Module 05 Verification Tests
+#' Run five checks of the marginal count moments
 #'
-#' Comprehensive verification suite for the marginal moments module.
+#' Apply `verify_marginal_moments()` to five choices of sample size,
+#' Gamma shape and rate.
 #'
-#' @param verbose Logical; if \code{TRUE}, print detailed results.
+#' @param verbose If `TRUE`, print the calculations. The output also compares A1
+#'   with the integrated moments and shows successive quadrature orders.
 #'
-#' @return Logical; \code{TRUE} if all tests pass.
+#' @return Invisibly, `TRUE` if the five cases pass and `FALSE` otherwise.
+#'   The additional printed comparisons do not affect the return value.
 #'
 #' @examples
 #' \dontrun{
-#' verify_moments_marginal_all()
-#'
+#' DPprior:::verify_moments_marginal_all()
 #' }
 #' @keywords internal
 verify_moments_marginal_all <- function(verbose = TRUE) {

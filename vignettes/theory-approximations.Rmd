@@ -1,759 +1,661 @@
 ---
-title: "From Poisson Proxy to NegBin: The A1 Approximation Theory"
+title: "Starting values for two-stage moment matching"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  A rigorous treatment of the Poisson approximation for large J, scaling constant 
-  selection, the Negative Binomial gamma mixture, and the closed-form A1 inverse 
-  mapping for Gamma hyperprior elicitation.
+  Derive the shifted Poisson approximation, obtain a Gamma prior from
+  two count moments and check what those parameters imply at the
+  sample size of the study.
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{From Poisson Proxy to NegBin: The A1 Approximation Theory}
+  %\VignetteIndexEntry{Starting values for two-stage moment matching}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 3.9, out.width = "100%",
+                      dpi = 130)
+options(width = 78)
+```
+
+## Which moments did we match? {#overview}
+
+Suppose we want the number of occupied clusters among 50 sites to have
+prior mean five and variance ten. The latter is the variance implied
+by the medium confidence setting, $2.5(5-1)$. A short calculation
+gives a Gamma prior on the concentration parameter with shape
+2.667 and rate 2.608.
+Under this prior the expected count is about 4.415 and the variance
+is only 5.618. Why did a calculation designed to match two moments
+miss both?
+
+In two-stage moment matching (TSMM), the first stage, A1, matches
+the moments of an approximate count distribution. This gives starting
+values for the second stage, A2-MN. There we solve the moment equations
+for the specified number of sites and check the solution at a higher
+quadrature order. This is the procedure in the section on two-stage
+moment matching in Lee (in press). Equation numbers below refer to
+Appendices A, B and D of the online supplement.
+
+Other choices of what to match lead to different calculations.
+Dorazio (2009) minimizes the Kullback-Leibler divergence from a target
+distribution of the count to the distribution induced by the prior.
+Murugiah and Sweeting (2012) consider specifying the probability of
+one cluster and an upper-tail probability. Here the two judgments we
+want to preserve concern the mean and variance.
+
+## Which count do we approximate? {#the-poisson-approximation-for-large-j}
+
+### A Poisson distribution with the same mean {#established-result-poisson-convergence}
+
+Let $K_J$ be the number of occupied clusters among $J$ units in a
+Dirichlet process mixture. In the Chinese restaurant process
+representation, write $B_i=1$ if unit $i$ starts a new cluster and
+zero otherwise. Given the concentration $\alpha>0$, the indicators
+are independent (equation A.2) with
+$$
+p_i=\Pr(B_i=1\mid\alpha)=\frac{\alpha}{\alpha+i-1},
+\qquad K_J=\sum_{i=1}^J B_i.
+$$
+This gives the count distribution of Antoniak (1974). The
+[theory overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+derives its conditional moments.
+
+```{r new-clusters, echo=FALSE, fig.cap="Probability that site i starts a new cluster among 50 sites, for concentrations 0.5, 1, 2 and 5. Each curve conditions on one value of the concentration.", fig.alt="All four curves start at one. The probabilities decrease with position, more slowly for larger concentrations."}
+i <- seq_len(50)
+alphas <- c(0.5, 1, 2, 5)
+cols <- c("#155C78", "#AF481D", "#4B4776", "#286B48")
+new_cluster <- sapply(alphas, function(a) a / (a + i - 1))
+par(mar = c(4.1, 4.5, 0.8, 0.8), las = 1, mgp = c(2.8, 0.8, 0))
+matplot(i, new_cluster, col = cols, type = "l", lwd = 2.3, lty = 1:4,
+        xlab = "Position of the site in the sequence",
+        ylab = "Probability of a new cluster", bty = "l", xaxt = "n")
+axis(1, at = c(1, 10, 20, 30, 40, 50))
+legend("topright", paste("Concentration", alphas), col = cols, lwd = 2.3,
+       lty = 1:4, bty = "n", cex = 0.95)
+```
+
+Write $\kappa_J(\alpha)=E(K_J\mid\alpha)$. For fixed $\alpha$ as
+$J$ increases, a Poisson law with this same mean approximates the count
+in total variation,
+$$
+d_{\mathrm{TV}}\{\mathcal L(K_J\mid\alpha),
+                  \mathrm{Pois}(\kappa_J(\alpha))\}
+=O(1/\log J).
+$$
+Here $d_{\mathrm{TV}}(P,Q)=\sup_A|P(A)-Q(A)|$ is the largest absolute
+difference in probabilities assigned to the same event. Arratia,
+Barbour and Tavaré (2000, equation 1.2) give this comparison for the
+Ewens sampling formula. Their equation 1.1 gives the corresponding
+Bernoulli sum. Vicentini and Jermyn (2025, equation 10)
+state it for the cluster count. The approximating distribution changes
+with $J$ because the mean grows.
+
+### Why subtract one? {#the-shifted-poisson-proxy}
+
+The first unit always starts a cluster. An unshifted Poisson variable
+with mean $\lambda$ assigns probability $e^{-\lambda}$ to zero clusters.
+Since $\Pr(K_J=0)=0$, that event alone gives a lower bound of
+$e^{-\lambda}$ on the total variation distance. The discrepancy can
+matter when the expected count is close to one.
+
+For the first stage of TSMM, Lee uses the approximation
+$$
+S_J=K_J-1 \mid \alpha \;\approx\; \mathrm{Pois}(\alpha c_J),
+\qquad c_J=\log J
+$$
+(online supplement, equation B.1). The count beyond the first is a
+sum of $J-1$ Bernoulli indicators. Adding one to the Poisson variable
+preserves the minimum count. The approximation still assigns positive
+probability to counts above $J$ for $J\ge 2$.
+
+### Which mean goes into the Poisson law? {#mean-approximation}
+
+Summing the Bernoulli probabilities gives the exact conditional mean
+of the additional count,
+$$
+\lambda_J(\alpha)=\kappa_J(\alpha)-1
+=\sum_{r=1}^{J-1}\frac{\alpha}{\alpha+r}
+=\alpha\{\psi(\alpha+J)-\psi(\alpha+1)\},
+$$
+where $\psi$ is the digamma function. The last equality follows by
+repeated use of $\psi(x+1)-\psi(x)=1/x$.
+
+Replacing the Bernoulli sum by a Poisson variable with this mean
+changes the distribution while preserving its mean. Replacing
+$\lambda_J(\alpha)$ by $\alpha c_J$ introduces a second approximation.
+With the default scale the approximate conditional mean of $K_J$ is
+$1+\alpha\log J$.
+
+## How should the mean depend on the concentration? {#the-scaling-constant-family}
+
+### Three choices of scale {#three-candidates}
+
+We want a multiplier $c_J$ that stays fixed as we average over
+$\alpha$. For $J\ge 2$, `compute_scaling_constant()` offers three
+choices.
+
+* `"log"` uses $\log J$, the leading term in
+  $\lambda_J(\alpha)/\alpha$ for fixed $\alpha$ and large $J$.
+* `"harmonic"` uses $H_{J-1}=\sum_{r=1}^{J-1}1/r$. This is the
+  limiting slope of $\lambda_J(\alpha)$ as $\alpha$ decreases to
+  zero. The recurrence above gives $H_{J-1}=\psi(J)+\gamma$, with
+  $\gamma=-\psi(1)$ denoting Euler's constant.
+* `"digamma"` uses the target mean $\mu_K$ to set
+  $\tilde\alpha=(\mu_K-1)/\log J$. It returns
+  $\psi(\tilde\alpha+J)-\psi(\tilde\alpha)$, the ratio
+  $\kappa_J(\tilde\alpha)/\tilde\alpha$ for the **unshifted** count.
+  For this calculation the function sets values of $\tilde\alpha$
+  below `.Machine$double.eps` to that minimum.
+
+```{r scales}
 library(DPprior)
-library(ggplot2)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
-
-# Color palette for plots
-palette_main <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3", "#FF7F00")
-```
-
-## Overview
-
-This vignette provides a rigorous mathematical treatment of the **A1 closed-form 
-approximation** used in the DPprior package for Gamma hyperprior elicitation. 
-The A1 method transforms practitioner beliefs about the number of clusters 
-$(\mu_K, \sigma^2_K)$ into Gamma hyperparameters $(a, b)$ via a Negative 
-Binomial moment-matching procedure.
-
-We cover:
-
-1. The Poisson approximation for large $J$ and its theoretical foundations
-2. Scaling constant selection: $\log J$ vs harmonic vs digamma
-3. The Negative Binomial gamma mixture identity
-4. The A1 inverse mapping (Theorem 1)
-5. Error analysis and limitations of the approximation
-
-Throughout, we carefully distinguish between **established results** from the 
-literature and **novel contributions** of this work.
-
-
-## 1. The Poisson Approximation for Large J
-
-### 1.1 Established Result: Poisson Convergence
-
-The starting point for the A1 approximation is a classical result on the 
-asymptotic distribution of $K_J | \alpha$. Recall from the Poisson-Binomial 
-representation (see `vignette("theory-overview")`) that:
-$$
-K_J = \sum_{i=1}^{J} B_i, \quad B_i \sim \text{Bernoulli}\left(\frac{\alpha}{\alpha + i - 1}\right).
-$$
-
-**Attribution.** The following Poisson convergence result is established in 
-Arratia, Barbour, and Tavaré (2000), with the rate explicitly stated in 
-Vicentini and Jermyn (2025, Equation 10):
-
-**Theorem (Poisson Approximation).** *For fixed $\alpha > 0$ and $J \to \infty$:*
-$$
-d_{TV}\left(p(K_J | \alpha),\ \text{Poisson}(\mathbb{E}[K_J | \alpha])\right) = O\left(\frac{1}{\log J}\right),
-$$
-*where $d_{TV}$ denotes the total variation distance.*
-
-This convergence, while sublinear, provides the conceptual foundation for 
-using a Poisson proxy in elicitation.
-
-
-### 1.2 The Shifted Poisson Proxy
-
-**Novel Contribution.** A key insight motivating the DPprior approach is that 
-we should apply the Poisson approximation to $K_J - 1$ rather than $K_J$ 
-directly.
-
-**Rationale.** Any unshifted Poisson approximation has an unavoidable support 
-mismatch because $K_J \geq 1$ almost surely under the CRP (at least one cluster 
-always exists). If $Q = \text{Poisson}(\lambda)$, then:
-$$
-d_{TV}(\mathcal{L}(K_J),\ Q) \geq \frac{1}{2}Q(0) = \frac{1}{2}e^{-\lambda}.
-$$
-
-For small $\lambda$ (which occurs when the elicited $\mathbb{E}[K_J]$ is close 
-to 1), this creates a substantial lower bound on the approximation error.
-
-**The A1 proxy (shifted):**
-$$
-K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J),
-$$
-or equivalently $K_J \approx 1 + \text{Poisson}(\alpha \cdot c_J)$.
-
-This shift aligns naturally with Proposition 1 from the theory vignette, since 
-$K_J - 1$ is a sum of $J-1$ independent Bernoulli variables ($B_1 \equiv 1$).
-
-```{r poisson-intuition, fig.cap="Intuition: The probability of opening a new table decreases as customers arrive."}
-# Visualize the CRP probabilities
-J <- 50
-alpha_values <- c(0.5, 1, 2, 5)
-
-crp_data <- do.call(rbind, lapply(alpha_values, function(a) {
-  i <- 1:J
-  p_new <- a / (a + i - 1)
-  data.frame(
-    customer = i,
-    prob_new_table = p_new,
-    alpha = paste0("α = ", a)
-  )
-}))
-
-crp_data$alpha <- factor(crp_data$alpha, levels = paste0("α = ", alpha_values))
-
-ggplot(crp_data, aes(x = customer, y = prob_new_table, color = alpha)) +
-  geom_line(linewidth = 1) +
-  scale_color_manual(values = palette_main[1:4]) +
-  labs(
-    x = "Customer i",
-    y = expression("P(new table) = " * alpha / (alpha + i - 1)),
-    title = "CRP: Probability of Starting a New Table",
-    subtitle = "The expected number of tables ≈ α · log(J)"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "right")
-```
-
-
-### 1.3 Mean Approximation
-
-The exact conditional mean is (see `vignette("theory-overview")`):
-$$
-\mu_J(\alpha) := \mathbb{E}[K_J | \alpha] = \alpha \cdot [\psi(\alpha + J) - \psi(\alpha)].
-$$
-
-For the shifted mean:
-$$
-\mathbb{E}[K_J - 1 | \alpha] = \mu_J(\alpha) - 1 \approx \alpha \cdot c_J,
-$$
-where $c_J$ is a scaling constant that we now analyze.
-
-
-## 2. The Scaling Constant Family
-
-### 2.1 Three Candidates
-
-The A1 approximation requires a deterministic scaling constant $c_J > 0$ 
-satisfying $\mu_J(\alpha) - 1 \approx \alpha \cdot c_J$. Three natural 
-candidates emerge from asymptotic considerations:
-
-| Variant | Formula | Description |
-|---------|---------|-------------|
-| **log** (default) | $c_J = \log J$ | Asymptotic leading term |
-| **harmonic** | $c_J = H_{J-1} = \psi(J) + \gamma$ | Better for moderate $J$ |
-| **digamma** | $c_J = \psi(\tilde{\alpha} + J) - \psi(\tilde{\alpha})$ | Local correction |
-
-where $\gamma \approx 0.5772$ is the Euler-Mascheroni constant and 
-$\tilde{\alpha} = (\mu_K - 1)/\log J$ is a plug-in estimate.
-
-**Lemma (Harmonic-Digamma Equivalence).** For integer $J \geq 1$:
-$$
-H_{J-1} = \psi(J) + \gamma.
-$$
-
-Thus, there are only **two distinct mean-level competitors** for integer $J$: 
-$\log J$ and $H_{J-1}$.
-
-```{r scaling-comparison}
-# Compare scaling constants across J values
-J_values <- c(10, 25, 50, 100, 200, 500)
-
-scaling_df <- data.frame(
-  J = J_values,
-  log_J = sapply(J_values, function(J) compute_scaling_constant(J, "log")),
-  harmonic = sapply(J_values, function(J) compute_scaling_constant(J, "harmonic"))
-)
-
-scaling_df$difference <- scaling_df$harmonic - scaling_df$log_J
-scaling_df$ratio <- scaling_df$harmonic / scaling_df$log_J
-
-knitr::kable(
-  scaling_df,
-  digits = 4,
-  col.names = c("J", "log(J)", "H_{J-1}", "Difference", "Ratio"),
-  caption = "Comparison of scaling constants"
-)
-```
-
-
-### 2.2 Asymptotic Analysis
-
-**Attribution.** The following asymptotic expansion is standard (see 
-Abramowitz & Stegun, 1964):
-
-**Proposition (Large-J Expansion).** For fixed $\alpha > 0$ and $J \to \infty$:
-$$
-\mu_J(\alpha) = \alpha \log J - \alpha \psi(\alpha) + O\left(\frac{\alpha}{J}\right).
-$$
-
-Moreover:
-$$
-H_{J-1} = \log J + \gamma + O\left(\frac{1}{J}\right).
-$$
-
-**Key insight:** The "best" $\alpha$-free linear approximation $\alpha c_J$ 
-cannot be uniform in $\alpha$ because the second-order term $-\alpha\psi(\alpha)$ 
-depends on $\alpha$.
-
-```{r asymptotic-expansion, fig.cap="The exact mean μ_J(α) and its linear approximations."}
-# Show asymptotic behavior
-J <- 100
-alpha_grid <- seq(0.1, 5, length.out = 100)
-
-asymp_data <- data.frame(
-  alpha = alpha_grid,
-  exact = mean_K_given_alpha(J, alpha_grid),
-  log_approx = alpha_grid * log(J) + 1,
-  harmonic_approx = alpha_grid * (digamma(J) + 0.5772156649) + 1
-)
-
-# Reshape for plotting
-asymp_long <- data.frame(
-  alpha = rep(alpha_grid, 3),
-  mean_K = c(asymp_data$exact, asymp_data$log_approx, asymp_data$harmonic_approx),
-  Method = rep(c("Exact", "log(J) + 1", "H_{J-1} + 1"), each = length(alpha_grid))
-)
-
-asymp_long$Method <- factor(asymp_long$Method, 
-                            levels = c("Exact", "log(J) + 1", "H_{J-1} + 1"))
-
-ggplot(asymp_long, aes(x = alpha, y = mean_K, color = Method, linetype = Method)) +
-  geom_line(linewidth = 1) +
-  scale_color_manual(values = c("#000000", "#E41A1C", "#377EB8")) +
-  scale_linetype_manual(values = c("solid", "dashed", "dotted")) +
-  labs(
-    x = expression(alpha),
-    y = expression(E[K[J] * " | " * alpha]),
-    title = expression("Exact Mean vs. Linear Approximations (J = 100)"),
-    subtitle = "The approximations diverge for small and large α"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "right")
-```
-
-
-### 2.3 Crossover Analysis
-
-**Novel Contribution.** Define the crossover point $\alpha^*_{K-1}(J)$ as the 
-value where the shifted mean errors are equal:
-$$
-|\mu_J(\alpha) - 1 - \alpha \log J| = |\mu_J(\alpha) - 1 - \alpha H_{J-1}|.
-$$
-
-**Proposition (Limiting Crossover).** As $J \to \infty$:
-$$
-\alpha^*_{K-1}(J) \to x_* - 1 \approx 0.200,
-$$
-where $x_* = \psi^{-1}(-\gamma/2) \approx 1.200$ solves $\psi(x_*) = -\gamma/2$.
-
-**Practical implication:** For the shifted mean with $\alpha \gtrsim 0.2$ 
-(which covers essentially all practical applications), the $\log J$ scaling 
-dominates $H_{J-1}$ in terms of mean approximation error.
-
-```{r crossover-analysis}
-# Compute mean errors for different scaling choices
-J_test <- 50
-alpha_grid <- seq(0.1, 3, by = 0.1)
-
-error_df <- data.frame(
-  alpha = alpha_grid,
-  error_log = abs(mean_K_given_alpha(J_test, alpha_grid) - 1 - 
-                  alpha_grid * compute_scaling_constant(J_test, "log")),
-  error_harmonic = abs(mean_K_given_alpha(J_test, alpha_grid) - 1 - 
-                       alpha_grid * compute_scaling_constant(J_test, "harmonic"))
-)
-
-error_df$better <- ifelse(error_df$error_log < error_df$error_harmonic, 
-                          "log(J)", "H_{J-1}")
-
-cat("Mean error comparison for J =", J_test, "\n")
-cat("α range where log(J) is better:", 
-    sum(error_df$better == "log(J)"), "out of", nrow(error_df), "values\n")
-cat("Crossover occurs near α ≈", 
-    error_df$alpha[which.min(abs(error_df$error_log - error_df$error_harmonic))], "\n")
-```
-
-
-### 2.4 Default Recommendation
-
-**Novel Contribution.** Based on the crossover analysis:
-
-> **Default:** Use **shifted Poisson** with $c_J = \log J$ for the A1 approximation.
-
-This choice:
-
-1. Is simpler to compute
-2. Provides better mean accuracy for $\alpha \gtrsim 0.2$
-3. Aligns with the asymptotic leading term
-
-
-## 3. The NegBin Gamma Mixture
-
-### 3.1 The Key Identity
-
-**Attribution.** The following is a standard result in Bayesian statistics 
-(see, e.g., the Gamma-Poisson conjugacy):
-
-**Proposition (Gamma-Poisson Mixture).** If $X | \lambda \sim \text{Poisson}(\lambda)$ 
-and $\lambda \sim \text{Gamma}(a, b/(b+1))$, then:
-$$
-X \sim \text{NegBin}(a, b/(b+1)).
-$$
-
-More generally, if $X | \lambda \sim \text{Poisson}(c \cdot \lambda)$ and 
-$\lambda \sim \text{Gamma}(a, b)$, then:
-$$
-X \sim \text{NegBin}\left(a, \frac{b}{b + c}\right).
-$$
-
-### 3.2 Application to $K_J$
-
-**Novel Application.** Applying this to the A1 proxy with 
-$\alpha \sim \text{Gamma}(a, b)$:
-
-$$
-K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J)
-\quad \Longrightarrow \quad
-K_J - 1 \approx \text{NegBin}\left(a, \frac{b}{b + c_J}\right).
-$$
-
-Under the NegBin$(r, p)$ parameterization where $p$ is the success probability:
-
-| Quantity | Formula |
-|----------|---------|
-| Mean of $K_J - 1$ | $\displaystyle\frac{a \cdot c_J}{b}$ |
-| Variance of $K_J - 1$ | $\displaystyle\frac{a \cdot c_J \cdot (b + c_J)}{b^2}$ |
-| Mean of $K_J$ | $\displaystyle 1 + \frac{a \cdot c_J}{b}$ |
-| Variance of $K_J$ | $\displaystyle\frac{a \cdot c_J \cdot (b + c_J)}{b^2}$ |
-
-```{r negbin-demo, fig.cap="The NegBin approximation vs exact marginal distribution."}
-# Compare NegBin approximation to exact marginal
-J <- 50
-a <- 1.5
-b <- 0.5
-logS <- compute_log_stirling(J)
-
-# Exact marginal PMF
-pmf_exact <- pmf_K_marginal(J, a, b, logS)
-
-# NegBin approximation
-c_J <- log(J)
-p_nb <- b / (b + c_J)
-
-# NegBin PMF for K-1, then shift
-k_vals <- 0:J
-pmf_negbin <- dnbinom(k_vals - 1, size = a, prob = p_nb)
-pmf_negbin[1] <- 0  # K >= 1
-
-# Normalize for comparison
-pmf_negbin <- pmf_negbin / sum(pmf_negbin)
-
-# Create comparison data
-k_show <- 1:25
-comparison_df <- data.frame(
-  K = rep(k_show, 2),
-  Probability = c(pmf_exact[k_show + 1], pmf_negbin[k_show + 1]),
-  Method = rep(c("Exact Marginal", "NegBin Approximation"), each = length(k_show))
-)
-
-ggplot(comparison_df, aes(x = K, y = Probability, fill = Method)) +
-  geom_bar(stat = "identity", position = "dodge", alpha = 0.8) +
-  scale_fill_manual(values = c("#377EB8", "#E41A1C")) +
-  labs(
-    x = expression(K[J]),
-    y = "Probability",
-    title = expression("NegBin Approximation vs Exact Marginal (J = 50)"),
-    subtitle = paste0("Gamma(", a, ", ", b, ") prior on α")
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-```
-
-
-## 4. The A1 Inverse Mapping (Theorem 1)
-
-### 4.1 The Inverse Problem
-
-Given practitioner-specified beliefs $(\mu_K, \sigma^2_K)$ about the number of 
-clusters, we seek the Gamma hyperparameters $(a, b)$ such that the marginal 
-distribution of $K_J$ has the desired moments.
-
-Under the NegBin proxy, this becomes a moment-matching problem with an 
-analytical solution.
-
-### 4.2 Main Result
-
-**Novel Contribution.** The following theorem provides the closed-form inverse 
-mapping that is central to the A1 method:
-
-**Theorem 1 (A1 Inverse Mapping).** Fix $J \geq 2$ and scaling constant 
-$c_J > 0$. Define the shifted mean $m := \mu_K - 1$.
-
-If $m > 0$ and $\sigma^2_K > m$ (overdispersion), then there exists a unique 
-$(a, b) \in (0, \infty)^2$ that matches $(\mu_K, \sigma^2_K)$ under the NegBin 
-proxy, given by:
-$$
-\boxed{
-a = \frac{m^2}{\sigma^2_K - m}, \qquad
-b = \frac{m \cdot c_J}{\sigma^2_K - m}
-}
-$$
-
-**Proof.** From the NegBin moments:
-$$
-\mu_K = 1 + \frac{a \cdot c_J}{b} \quad \Rightarrow \quad b = \frac{a \cdot c_J}{m}.
-$$
-
-Substituting into the variance equation $\sigma^2_K = \frac{a \cdot c_J \cdot (b + c_J)}{b^2}$:
-$$
-\sigma^2_K = \frac{a \cdot c_J \cdot (b + c_J)}{b^2} = m + \frac{m^2}{a}.
-$$
-
-Solving for $a$:
-$$
-a = \frac{m^2}{\sigma^2_K - m}.
-$$
-
-Positivity requires $\sigma^2_K > m$, which is the overdispersion condition. $\square$
-
-
-### 4.3 Corollary: Interpretation for $\alpha$
-
-**Corollary 1.** Under Theorem 1:
-$$
-\mathbb{E}[\alpha] = \frac{a}{b} = \frac{m}{c_J}, \qquad
-\text{Var}(\alpha) = \frac{a}{b^2} = \frac{\sigma^2_K - m}{c_J^2}, \qquad
-\text{CV}(\alpha) = \frac{1}{\sqrt{a}} = \frac{\sqrt{\sigma^2_K - m}}{m}.
-$$
-
-**Interpretation:** Under A1, $\mu_K$ determines the prior mean of $\alpha$, 
-while the "confidence" (through $\sigma^2_K - m$) determines the prior variance 
-of $\alpha$.
-
-```{r a1-mapping-demo}
-# Demonstrate the A1 mapping
 J <- 50
 mu_K <- 5
-var_K <- 8
+scales <- c("log", "harmonic", "digamma")
+sapply(scales, function(s) compute_scaling_constant(J, s, mu_K))
+```
 
-# Step-by-step calculation
+The last two values are close here. Changing the target mean would
+change only the third.
+
+### The error in the conditional mean {#asymptotic-analysis}
+
+The digamma expansion (Abramowitz and Stegun, 1964, equation 6.3.18)
+gives $\psi(x)=\log x-1/(2x)+O(x^{-2})$. Substituting $x=\alpha+J$
+in the exact shifted mean gives
+$$
+\lambda_J(\alpha)=\alpha\log J-\alpha\psi(\alpha+1)
+                  +O\{\alpha(1+\alpha)/J\}
+$$
+for fixed $\alpha$ (Lee, online supplement, equations D.6 and D.7).
+Likewise $H_{J-1}=\log J+\gamma+O(1/J)$. The error from keeping
+only the leading term can decrease as a fraction of the mean while
+the absolute difference tends to $|\alpha\psi(\alpha+1)|$.
+
+```{r conditional-means, echo=FALSE, fig.cap="Expected clusters among 100 units at each fixed concentration. Both linear approximations include the first cluster. Their departures from the finite-sample mean are easier to see at larger concentrations.", fig.alt="The finite-sample mean bends below the two straight lines as concentration increases. At concentration five the harmonic approximation gives the largest mean."}
+alpha <- seq(0.01, 5, length.out = 301)
+means <- cbind(mean_K_given_alpha(100, alpha),
+               1 + alpha * log(100),
+               1 + alpha * compute_scaling_constant(100, "harmonic"))
+par(mar = c(4.1, 4.5, 0.8, 0.8), las = 1, mgp = c(2.8, 0.8, 0))
+matplot(alpha, means, type = "l", lty = 1:3, lwd = 2.4, col = cols[1:3],
+        xlab = "Concentration", ylab = "Expected number of clusters",
+        bty = "l")
+legend("topleft", c("Finite sample", "Log scale", "Harmonic scale"),
+       lty = 1:3, col = cols[1:3], lwd = 2.4, bty = "n", cex = 0.95)
+```
+
+### Where are the two linear approximations equally close? {#crossover-analysis}
+
+For a given $J$, the ratio $\lambda_J(\alpha)/\alpha$ decreases
+strictly from $H_{J-1}$ to zero as $\alpha$ increases. Since
+$H_{J-1}>\log J$, the absolute errors for the log and harmonic
+choices agree at exactly one positive concentration. There the ratio
+is halfway between the two multipliers.
+
+```{r crossover}
+crossing <- function(J) {
+  h <- compute_scaling_constant(J, "harmonic")
+  gap <- function(a) sum(1 / (a + seq_len(J - 1))) - (log(J) + h) / 2
+  uniroot(gap, c(0, J), tol = 1e-10)$root
+}
+sizes <- c(10, 25, 50, 100, 200, 500)
+round(data.frame(J = sizes, log = log(sizes),
+                 harmonic = sapply(sizes, compute_scaling_constant,
+                                   scaling = "harmonic"),
+                 crossover = sapply(sizes, crossing)), 4)
+```
+
+For 50 sites the crossover is about 0.1996. Below it, the harmonic
+choice gives the closer conditional mean. Above it, the log choice
+does.
+
+At each fixed positive $\alpha$, subtracting the midpoint from the
+ratio gives a difference tending to $-\psi(1+\alpha)-\gamma/2$.
+This limit changes sign once. Because each finite-sample difference
+is decreasing, its zero eventually lies between any two positive
+concentrations bracketing the limiting zero. Thus the crossover
+approaches the solution of $\psi(1+\alpha)=-\gamma/2$, about 0.2003.
+
+### Why the default uses the logarithm {#default-recommendation}
+
+The log choice captures the leading dependence on $J$ and requires
+no guess about $\alpha$. The crossover compares conditional means
+at a single concentration. It cannot tell us which choice will best
+reproduce the two count moments after we average over a prior.
+
+## Averaging over the Gamma prior {#the-negbin-gamma-mixture}
+
+### The negative binomial identity {#the-key-identity}
+
+Take a fixed $c_J>0$ and let $X\mid\alpha\sim\mathrm{Pois}(\alpha c_J)$.
+Suppose $\alpha$ has a Gamma distribution with shape $a>0$ and
+**rate** $b>0$. For $x=0,1,\ldots$, integrating over $\alpha$ gives
+$$
+\begin{aligned}
+\Pr(X=x)
+&=\frac{b^a c_J^x}{\Gamma(a)\,x!}
+  \int_0^\infty u^{a+x-1}e^{-(b+c_J)u}\,du \\
+&=\frac{\Gamma(a+x)}{\Gamma(a)\,x!}
+  \left(\frac{b}{b+c_J}\right)^a
+  \left(\frac{c_J}{b+c_J}\right)^x .
+\end{aligned}
+$$
+Thus $X$ has a negative binomial distribution with `size = a` and
+`prob = b / (b + cJ)` in R. At $c_J=1$ the probability argument is
+$b/(b+1)$ and the Gamma rate remains $b$.
+
+### What the identity implies for the count {#application-to-k_j}
+
+Vicentini and Jermyn (2025, Section 3.1.2) discuss an unshifted
+negative binomial approximation to $K_J$. For A1 we approximate
+$K_J$ by $\widetilde K=1+X$. The Gamma integral is exact for $X$.
+The approximation enters when we replace $K_J-1$ by $X$.
+
+Adding one increases the mean by one and leaves the variance unchanged.
+The moments in Lee's online supplement, equation B.2, therefore give
+$$
+E(\widetilde K)=1+\frac{ac_J}{b},\qquad
+\mathrm{Var}(\widetilde K)=\frac{ac_J}{b}+\frac{ac_J^2}{b^2}.
+$$
+The second variance term comes from variation in the conditional mean
+$\alpha c_J$ across draws of $\alpha$.
+
+For instance, take shape 1.5 and rate 0.5 to illustrate the difference
+in support. We compute the finite-sample probabilities using 160
+quadrature nodes and check them at 320. The vector returned by
+`pmf_K_marginal()` starts at count zero. Its entry `k + 1` gives
+$\Pr(K_J=k)$.
+
+```{r compare-distributions}
+compare_counts <- function(J, a, b) {
+  finite <- pmf_K_marginal(J, a, b, compute_log_stirling(J),
+                           M = 160, M_verify = 320, strict = TRUE)
+  k <- seq_len(J)
+  p <- b / (b + log(J))
+  approx <- dnbinom(k - 1, size = a, prob = p)
+  above <- pnbinom(J - 1, size = a, prob = p, lower.tail = FALSE)
+  list(k = k, finite = finite[k + 1], approx = approx, above = above)
+}
+example <- compare_counts(J, a = 1.5, b = 0.5)
+example$above
+```
+
+The approximation places about 0.0071 probability above 50 clusters.
+We leave this probability in the upper tail when comparing the two laws.
+
+```{r marginal-pmf, echo=FALSE, fig.cap="Count probabilities for 50 sites under a Gamma prior with shape 1.5 and rate 0.5. The plot shows counts 1 through 25. Neither distribution has been rescaled to this range.", fig.alt="The shifted negative binomial assigns less probability near the peak of the finite-sample count distribution and more probability to large counts."}
+k <- 1:25
+par(mar = c(4.1, 4.5, 0.8, 0.8), las = 1, mgp = c(2.8, 0.8, 0))
+matplot(k, cbind(example$finite, example$approx)[k, ], type = "o",
+        lty = 1:2, pch = c(16, 1), col = cols[1:2], lwd = 1.8,
+        xlab = "Occupied clusters", ylab = "Probability", bty = "l",
+        xaxt = "n")
+axis(1, at = c(1, 5, 10, 15, 20, 25))
+legend("topright", c("Finite sample", "Shifted negative binomial"),
+       col = cols[1:2], lwd = 1.8, pch = c(16, 1), lty = 1:2,
+       bty = "n", cex = 0.93)
+```
+
+## Matching the moments of the approximation {#the-a1-inverse-mapping-theorem-1}
+
+### What do we know about the count? {#the-inverse-problem}
+
+Let $\mu_K$ and $\sigma_K^2$ be the investigator's target mean and
+variance for the number of occupied clusters. Write
+$$
+m=\mu_K-1,\qquad d=\sigma_K^2-m.
+$$
+The first quantity is the desired mean number of clusters beyond
+the first. The second measures how much the desired variance exceeds
+that mean. In the 50-site study, $m=4$ and $d=6$.
+
+### Solving for shape and rate {#main-result}
+
+Matching the mean requires $ac_J/b=m$, so $b=ac_J/m$. Substituting
+into the variance equation gives $\sigma_K^2=m+m^2/a$. For fixed
+$c_J>0$, the two equations have a unique solution in finite positive
+shape and rate if and only if $m>0$ and $d>0$. The solution is
+$$
+a_0=\frac{m^2}{d},\qquad b_0=\frac{m c_J}{d}.
+$$
+With $c_J=\log J$, these are the starting values in Lee's online
+supplement, equation B.3, where $\mu_0$ denotes $m$.
+
+```{r starting-values}
+var_K <- 10
 m <- mu_K - 1
-D <- var_K - m
-c_J <- log(J)
-
-cat("A1 Inverse Mapping Demonstration\n")
-cat(paste(rep("=", 50), collapse = ""), "\n\n")
-
-cat("Inputs:\n")
-cat(sprintf("  J = %d\n", J))
-cat(sprintf("  μ_K = %.1f\n", mu_K))
-cat(sprintf("  σ²_K = %.1f\n\n", var_K))
-
-cat("Intermediate calculations:\n")
-cat(sprintf("  m = μ_K - 1 = %.1f\n", m))
-cat(sprintf("  D = σ²_K - m = %.1f\n", D))
-cat(sprintf("  c_J = log(J) = %.4f\n\n", c_J))
-
-cat("A1 formulas:\n")
-cat(sprintf("  a = m² / D = %.1f² / %.1f = %.4f\n", m, D, m^2/D))
-cat(sprintf("  b = m · c_J / D = %.1f × %.4f / %.1f = %.4f\n\n", m, c_J, D, m*c_J/D))
-
-# Use DPprior_a1 to verify
-fit <- DPprior_a1(J = J, mu_K = mu_K, var_K = var_K)
-
-cat("DPprior_a1() result:\n")
-cat(sprintf("  a = %.4f\n", fit$parameters$a))
-cat(sprintf("  b = %.4f\n", fit$parameters$b))
-cat(sprintf("  E[α] = a/b = %.4f\n",
-            fit$parameters$a / fit$parameters$b))
-cat(sprintf("  CV(α) = 1/√a = %.4f\n", 1/sqrt(fit$parameters$a)))
-fit[c("status", "usable", "verified", "message")]
+d <- var_K - m
+initial <- DPprior_a1(J, mu_K, var_K)
+par0 <- initial$parameters
+rbind(formula = c(shape = m^2 / d, rate = m * log(J) / d),
+      A1 = c(par0$a, par0$b))
+fields <- c("status", "scope", "complete", "verified", "usable")
+as.data.frame(initial)[fields]
 ```
 
+A1 checks that substituting these parameters back into the approximate
+formulas recovers the moments used in the calculation. The stored
+`initial$usable` refers to this calculation. The data frame reports
+whether we have a usable fit for the finite sample. For A1 the scope
+is `"initialization_only"`.
 
-### 4.4 Feasibility Region
+### What do these values imply for the concentration? {#corollary-interpretation-for-alpha}
 
-**Novel Contribution.** The package's positive-variance moment workflows first
-require the finite-support domain
+Under the starting prior,
 $$
-1 < \mu_K < J \quad \text{and} \quad 0 < \sigma^2_K \leq (\mu_K - 1)(J - \mu_K).
+E(\alpha)=\frac{m}{c_J},\qquad
+\mathrm{Var}(\alpha)=\frac{d}{c_J^2},\qquad
+\mathrm{CV}(\alpha)=\frac{\sqrt d}{m}.
 $$
+For example, if we lowered the target variance from ten to eight,
+the shape would increase from $8/3$ to 4 and the rate from
+$2\log(50)/3$ to $\log(50)$. The prior mean of the concentration
+would stay the same.
 
-Within that domain, the additional lower-bound feasibility constraint for A1 is:
+### Can a variance too small for A1 still be attainable? {#feasibility-region}
 
-**Shifted A1 (default, for DP partitions):**
+A count on $1,\ldots,J$ satisfies $(K_J-1)(J-K_J)\ge 0$. Taking
+expectations gives the upper bound $U=(\mu_K-1)(J-\mu_K)$ on its
+variance. For integer $J\ge 2$, `DPprior_a1()` requires
+$1<\mu_K<J$ and $0<\sigma_K^2\le U$. To apply the formula directly
+we also need $m<\sigma_K^2$. Is there any such variance? The gap
+$U-m=(\mu_K-1)(J-1-\mu_K)$ is positive only for $1<\mu_K<J-1$.
+At two sites, or whenever the target mean is at least $J-1$, even
+changing the variance cannot give A1 a starting point.
+
+The finite-sample count has a different lower limit. Let $\alpha_*$
+solve $\kappa_J(\alpha_*)=\mu_K$ and write
+$v_J(\alpha)=\mathrm{Var}(K_J\mid\alpha)$. Among priors giving
+the desired mean, a point mass at $\alpha_*$ attains the minimum
+variance $v_J(\alpha_*)$ (Lee, online supplement, Proposition A.1).
+For $J\ge 3$, a Gamma prior with finite positive parameters must give
 $$
-\sigma^2_K > \mu_K - 1.
+v_J(\alpha_*)<\sigma_K^2<U.
 $$
+These are necessary conditions. A2-MN accepts sample sizes from 3
+through 500. With one unit the count is constant, and with two the
+mean determines the whole count distribution.
 
-This is a **proxy-model** constraint arising from the NegBin moment identity,
-not fundamental constraints of the DP itself.
-
-**Important:** Some user specifications with $\sigma^2_K \leq \mu_K - 1$ may be 
-**feasible under the exact DP** but **infeasible under A1**. In such cases, 
-`DPprior_a1()` projects to the A1 lower-bound feasibility boundary. Boundary
-means such as $\mu_K = J$ and fixed-mean variances above
-$(\mu_K - 1)(J - \mu_K)$ are outside the package's positive-variance moment
-workflow and are rejected rather than projected.
-
-```{r feasibility-demo}
-# Demonstrate feasibility projection
-cat("Feasibility Demonstration\n")
-cat(paste(rep("=", 50), collapse = ""), "\n\n")
-
-# Case 1: Feasible
-fit1 <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-cat("Case 1: Feasible (var_K = 8 > μ_K - 1 = 4)\n")
-print(fit1[c("status", "usable", "verified", "message")])
-
-# Case 2: Infeasible - requires projection
-fit2 <- DPprior_a1(
-  J = 50, mu_K = 5, var_K = 3, projection = "nearest"
-)
-cat("Case 2: Infeasible (var_K = 3 < μ_K - 1 = 4)\n")
-print(fit2[c("status", "usable", "verified", "message")])
-cat(sprintf("  Original var_K: %.1f\n", 3))
-cat(sprintf(
-  "  Projected var_K: %.6f\n", fit2$target$K$implied$variance
-))
+```{r variance-limits}
+gap <- function(alpha) mean_K_given_alpha(J, alpha) - mu_K
+fixed <- uniroot(gap, c(0.1, 10), tol = 1e-12)$root
+c(lower = var_K_given_alpha(J, fixed), A1_lower = m, upper = m * (J - mu_K))
 ```
 
+Consider a target variance of 3.5. This exceeds the lower limit of
+about 3.222 for 50 sites, but falls below the A1 limit of four.
+By default, A1 stops. Asking for `projection = "nearest"` changes
+the variance used for A1 and issues a warning.
 
-### 4.5 Near-Boundary Sensitivity
-
-**Novel Contribution.** Define $D := \sigma^2_K - m$. As $D \downarrow 0$:
-$$
-a \sim \frac{m^2}{D} \to \infty, \qquad b \sim \frac{m \cdot c_J}{D} \to \infty,
-$$
-while $\mathbb{E}[\alpha] = m/c_J$ remains finite.
-
-The sensitivities scale as $O(D^{-2})$, meaning that high-confidence 
-specifications (small $D$) lead to numerically ill-conditioned mappings. 
-This motivates the projection buffer in the implementation.
-
-
-## 5. Error Analysis
-
-### 5.1 Sources of Approximation Error
-
-The A1 method introduces several sources of error:
-
-1. **Poisson proxy error:** The finite-$J$ deviation from the Poisson limit
-2. **Scaling constant choice:** Different $c_J$ options introduce different biases
-3. **Moment matching vs. distribution matching:** Even if moments match, 
-   the full distributions may differ
-
-### 5.2 Quantifying Moment Error
-
-**Novel Contribution.** We can directly compare the A1-achieved moments against 
-the exact marginal moments:
-
-```{r error-analysis}
-# Compare A1 moments to exact moments
-test_cases <- expand.grid(
-  J = c(25, 50, 100, 200),
-  mu_K = c(5, 10),
-  vif = c(1.5, 2, 3)
-)
-
-# Filter valid cases first
-test_cases <- test_cases[test_cases$mu_K < test_cases$J, ]
-
-results <- do.call(rbind, lapply(1:nrow(test_cases), function(i) {
-  J <- test_cases$J[i]
-  mu_K <- test_cases$mu_K[i]
-  vif <- test_cases$vif[i]
-  var_K <- vif * (mu_K - 1)
-  
-  # A1 mapping
-  fit <- DPprior_a1(J = J, mu_K = mu_K, var_K = var_K)
-  
-  # Exact moments with A1 parameters
-  exact <- exact_K_moments(J, fit$parameters$a, fit$parameters$b)
-  
-  data.frame(
-    J = J,
-    mu_K_target = mu_K,
-    var_K_target = var_K,
-    mu_K_achieved = exact$mean,
-    var_K_achieved = exact$var,
-    mu_error_pct = 100 * (exact$mean - mu_K) / mu_K,
-    var_error_pct = 100 * (exact$var - var_K) / var_K
-  )
-}))
-
-knitr::kable(
-  results,
-  digits = c(0, 1, 1, 2, 2, 1, 1),
-  col.names = c("J", "μ_K (target)", "σ²_K (target)", 
-                "μ_K (achieved)", "σ²_K (achieved)",
-                "Mean Error %", "Var Error %"),
-  caption = "A1 approximation error: target vs. achieved moments"
-)
+```{r projected-start}
+need <- tryCatch(DPprior_a1(J, mu_K, 3.5),
+                 dpprior_a1_projection_required = identity)
+need$code
+projected <- DPprior_a1(J, mu_K, 3.5, projection = "nearest")
+c(requested = projected$target$K$request$var_K,
+  used = projected$target$K$used$var_K)
 ```
 
+In `DPprior_fit(method = "A1")` the corresponding argument is
+`a1_projection = "nearest"`. To change the target this way, supply
+`var_K` directly. For A2-MN, pass the original variance and leave
+`a1_projection` out of the call. A2-MN can adjust the variance to
+obtain starting values. If A1 fails, it can try a grid of starting
+values. In either case the numerical fit seeks the original 3.5.
 
-### 5.3 Systematic Patterns
+```{r fit-original}
+narrow <- DPprior_fit(J, mu_K, 3.5, method = "A2-MN", M = 160)
+as.data.frame(narrow)[fields]
+c(target = narrow$target$K$implied$variance,
+  achieved = narrow$achieved$K$variance)
+```
 
-```{r error-heatmap, fig.cap="A1 mean error as a function of J and μ_K."}
-# Create heatmap of A1 mean errors
-J_grid <- c(20, 30, 50, 75, 100, 150, 200)
-mu_grid <- seq(3, 15, by = 2)
+### Why move a little above the boundary? {#near-boundary-sensitivity}
 
-error_matrix <- matrix(NA, nrow = length(J_grid), ncol = length(mu_grid))
-rownames(error_matrix) <- paste0("J=", J_grid)
-colnames(error_matrix) <- paste0("μ=", mu_grid)
+At fixed $m$ and $c_J$, the starting shape and rate grow as $1/d$
+when $d$ approaches zero from above. Their derivatives with respect
+to the target variance are $-m^2/d^2$ and $-m c_J/d^2$. Near the
+boundary, a small change in variance can thus produce a large change
+in either parameter even as $a_0/b_0$ stays fixed.
 
-for (i in seq_along(J_grid)) {
-  for (j in seq_along(mu_grid)) {
-    J <- J_grid[i]
-    mu_K <- mu_grid[j]
-    
-    if (mu_K < J) {
-      var_K <- 2 * (mu_K - 1)  # VIF = 2
-      fit <- DPprior_a1(J = J, mu_K = mu_K, var_K = var_K)
-      exact <- exact_K_moments(J, fit$parameters$a, fit$parameters$b)
-      error_matrix[i, j] <- 100 * (exact$mean - mu_K) / mu_K
-    }
-  }
+For a requested variance at or below $m$, the projection uses
+$$
+m+\min\{\epsilon(1+m^2),(U-m)/2\},
+$$
+allowing for machine precision. With the default $\epsilon=10^{-6}$
+this gives 4.000017 here (online supplement, equation B.4). The rule
+leaves a variance in $(m,U]$ unchanged. It cannot correct a variance
+above $U$ or supply a starting value if the computer can represent
+no number in $(m,U]$.
+
+## How far off can the approximation be? {#error-analysis}
+
+### Bounding the error in event probabilities {#sources-of-approximation-error}
+
+At a fixed concentration write $\lambda=\lambda_J(\alpha)$ and
+$\nu=\alpha\log J$. The triangle inequality separates the two errors
+in the shifted count (Lee, online supplement, equations D.1–D.3).
+First compare $S_J$ to a Poisson variable with mean $\lambda$.
+Then compare two Poisson laws with means $\lambda$ and $\nu$.
+
+For the first comparison, put
+$$
+Q=\sum_{i=2}^J p_i^2
+  =\alpha^2\{\psi_1(\alpha+1)-\psi_1(\alpha+J)\}
+  =\lambda-v_J(\alpha),
+$$
+where $\psi_1$ is the trigamma function. The last equality follows
+by summing the Bernoulli variances. The Chen–Stein bound in equation
+D.5 uses $\min(1,1/\lambda)Q$. DPprior uses the tighter form
+(Barbour and Hall, 1984),
+$$
+E_1=d_{\mathrm{TV}}\{\mathcal L(S_J\mid\alpha),\mathrm{Pois}(\lambda)\}
+  \le \frac{1-e^{-\lambda}}{\lambda}Q.
+$$
+Indeed $1-e^{-\lambda}\le\min(\lambda,1)$. For the second comparison,
+Pinsker's inequality and the Kullback-Leibler divergence between the
+Poisson laws give the bound in equation D.8,
+$$
+E_2=d_{\mathrm{TV}}\{\mathrm{Pois}(\lambda),\mathrm{Pois}(\nu)\}
+  \le \sqrt{\{\lambda\log(\lambda/\nu)+\nu-\lambda\}/2}.
+$$
+
+```{r conditional-bounds}
+bounds <- compute_error_landscape(J, c(0.5, 1, 2, 5))
+round(bounds[c("alpha", "pois_bound", "lin_bound", "total_tv")], 4)
+```
+
+The first two bounds sum to about 0.280 at $\alpha=1$. The last
+column caps the sum at one. A value of one tells us nothing useful
+about the discrepancy.
+
+For fixed $\alpha$, $Q$ stays bounded as $\lambda$ grows like
+$\alpha\log J$. Thus $E_1=O(1/\log J)$. Since the mean difference
+stays bounded, the inequality
+$\lambda\log(\lambda/\nu)+\nu-\lambda\le(\lambda-\nu)^2/\nu$
+gives $E_2=O(1/\sqrt{\log J})$.
+
+Averaging the conditional bound over the same Gamma prior bounds
+the marginal distance. This follows by taking the absolute difference
+of the two probabilities of any event inside the integral (equation
+D.4). The same rates hold after averaging for fixed $a,b>0$ (Section
+D.3). The constants depend on the prior. In our application even
+the starting rate $b_0$ changes with $J$.
+
+### Checking the two target moments {#quantifying-moment-error}
+
+Return to the 50-site study and variance ten. We can compute the
+total variation distance directly as half the sum of absolute
+differences in probabilities. Counts above 50 contribute the whole
+upper tail of the approximation to this sum.
+
+```{r marginal-distance}
+cmp <- compare_counts(J, par0$a, par0$b)
+distance <- (sum(abs(cmp$finite - cmp$approx)) + cmp$above) / 2
+check <- DPprior_error_bounds(J, par0$a, par0$b, M = 160, M_verify = 320,
+                              strict = TRUE)
+c(distance = distance, bound = as.numeric(check$tv_bounds$marginal))
+```
+
+The distance is about 0.088, well below the numerical upper bound
+of 0.283. The bound includes allowances for integration error and
+the Gamma probability outside the integration range. The distance
+limits the error in the probability of any event. It gives no direct
+percentage guarantee for the mean or variance. In particular, large
+counts have much more influence on the second moment than on a tail
+probability.
+
+For A1, `achieved$K` contains the moments of $\widetilde K$. To
+find the moments of $K_{50}$ under the same prior, we integrate the
+conditional count moments. We then repeat the calculation after
+A2-MN has adjusted the shape and rate.
+
+```{r verify-counts}
+finite_moments <- function(fit) {
+  p <- fit$parameters
+  h <- exact_K_moments(fit$J, p$a, p$b, M = 160, M_verify = 320,
+                       strict = TRUE)
+  c(mean = h$mean, variance = h$var)
 }
-
-# Convert to data frame for ggplot
-error_df <- expand.grid(J = J_grid, mu_K = mu_grid)
-error_df$error <- as.vector(error_matrix)
-
-ggplot(error_df[!is.na(error_df$error), ], 
-       aes(x = factor(mu_K), y = factor(J), fill = error)) +
-  geom_tile() +
-  geom_text(aes(label = sprintf("%.1f%%", error)), color = "white", size = 3) +
-  scale_fill_gradient2(low = "#377EB8", mid = "white", high = "#E41A1C",
-                       midpoint = 0, name = "Mean\nError %") +
-  labs(
-    x = expression("Target " * mu[K]),
-    y = "Sample Size J",
-    title = "A1 Mean Error Pattern",
-    subtitle = "VIF = 2 for all cases"
-  ) +
-  theme_minimal()
+target <- DPprior_target_K(J, mu_K, var_K)
+refined <- DPprior_fit(J, target_K = target, method = "A2-MN", M = 160)
+as.data.frame(refined)[fields]
+round(rbind(target = c(mean = mu_K, variance = var_K),
+            A1_approximation = unlist(initial$achieved$K[c("mean", "variance")]),
+            A1_at_50_sites = finite_moments(initial),
+            A2_MN_at_50_sites = finite_moments(refined)), 4)
 ```
 
+With the A1 prior, the finite-sample variance falls short of ten by
+about 44%. The A2-MN fit reproduces both targets to the precision
+shown. Its shape and rate round to 1.408 and 1.077. We use the full
+values in `refined$parameters` for subsequent calculations. The fit
+uses 160 nodes and checks the result at 320. A solution for one pair
+of targets gives no assurance that the procedure will converge for
+another pair.
 
-### 5.4 Critical Warning: NegBin Marginal Limitations
+### How does the discrepancy vary across designs? {#systematic-patterns}
 
-**Novel Finding.** Tables from the research notes demonstrate that the NegBin 
-marginal approximation can produce:
+To compare designs, set the target variance to $r(\mu_K-1)$. We
+measure the signed difference between each finite-sample moment and
+its target as a percentage of the target. For comparison,
+`DPprior_error_bounds()` reports absolute relative errors using the
+finite-sample moments as denominators. Its recommendation uses cutoffs
+of 5% for the mean and 10% for the variance. Even a recommendation
+of `"A1_sufficient"` would describe only the accuracy of the two
+moments.
 
-- Mean errors of 40-75%
-- Variance errors of 230-730%
-
-This confirms that **A1 should be viewed primarily as an initializer**, not as 
-a final solution. The A2 Newton refinement (see `vignette("theory-newton")`) 
-should be applied for any application requiring accurate moment matching.
-
-```{r a1-vs-a2}
-# Compare A1 to A2 refinement
-J <- 50
-mu_K <- 5
-var_K <- 8
-
-# A1 only
-fit_a1 <- DPprior_a1(J = J, mu_K = mu_K, var_K = var_K)
-exact_a1 <- exact_K_moments(
-  J, fit_a1$parameters$a, fit_a1$parameters$b
-)
-
-# A2 refinement through a reusable canonical target
-target_K <- DPprior_target_K(J = J, mu_K = mu_K, var_K = var_K)
-fit_a2 <- DPprior_fit(J = J, target_K = target_K, method = "A2-MN")
-exact_a2 <- exact_K_moments(
-  J, fit_a2$parameters$a, fit_a2$parameters$b
-)
-
-cat("Comparison: A1 vs A2 Refinement\n")
-cat(paste(rep("=", 50), collapse = ""), "\n\n")
-
-cat(sprintf("Target: μ_K = %.1f, σ²_K = %.1f\n\n", mu_K, var_K))
-
-cat("A1 (closed-form):\n")
-cat(sprintf("  Parameters: a = %.4f, b = %.4f\n",
-            fit_a1$parameters$a, fit_a1$parameters$b))
-cat(sprintf("  Achieved:   μ_K = %.4f, σ²_K = %.4f\n", exact_a1$mean, exact_a1$var))
-cat(sprintf("  Errors:     %.2f%% (mean), %.2f%% (var)\n\n",
-            100 * (exact_a1$mean - mu_K) / mu_K,
-            100 * (exact_a1$var - var_K) / var_K))
-
-cat("A2 (Newton refinement):\n")
-cat(sprintf("  Parameters: a = %.4f, b = %.4f\n",
-            fit_a2$parameters$a, fit_a2$parameters$b))
-cat(sprintf("  Achieved:   μ_K = %.6f, σ²_K = %.6f\n", exact_a2$mean, exact_a2$var))
-cat(sprintf("  Errors:     %.2e%% (mean), %.2e%% (var)\n",
-            100 * abs(exact_a2$mean - mu_K) / mu_K,
-            100 * abs(exact_a2$var - var_K) / var_K))
-fit_a2[c("status", "usable", "verified", "message")]
+```{r moment-grid}
+errors <- function(J, mu, r) {
+  v <- r * (mu - 1)
+  f <- DPprior_a1(J, mu, v)
+  100 * (finite_moments(f) / c(mu, v) - 1)
+}
+design <- expand.grid(J = c(25, 50, 100, 200), mu = c(5, 10), r = c(1.5, 2, 3))
+err <- t(vapply(seq_len(nrow(design)), function(i) {
+  errors(design$J[i], design$mu[i], design$r[i])
+}, c(mean = 0, variance = 0)))
+round(apply(err, 2, range), 1)
 ```
 
+Both moments fall short in all 24 designs. The largest shortfalls
+occur together at $J=25$, $\mu_K=10$ and $r=3$. The mean is 33.3%
+below its target and the variance is 75.3% below. These are extremes
+on this grid. With $J=50$, $\mu_K=5$ and $r=2$, for instance, the
+target variance is eight. The A1 prior gives a mean of 4.461 and a
+variance of 4.783. A2-MN recovers five and eight with shape and rate
+about 2.036 and 1.605.
 
-## 6. Summary
+When extracting inputs for `DPprior_a1()` from a named numeric vector,
+use, for example, `inputs[["mean"]]`. Version 3.0.0 can reject a
+scalar that retains a name, as in `inputs["mean"]`.
 
-This vignette has provided a rigorous treatment of the A1 approximation theory:
+```{r error-heatmap, echo=FALSE, fig.height=4.5, fig.cap="Percentage difference in the mean number of occupied clusters under the A1 prior, relative to the target mean. Each design uses twice the target mean beyond the first cluster as its target variance. Darker cells indicate larger shortfalls.", fig.alt="At each fixed target mean, the shortfall decreases as the number of sites increases. At a fixed number of sites, the shortfall increases with the target mean."}
+js <- c(20, 30, 50, 75, 100, 150, 200)
+mus <- seq(3, 15, 2)
+z <- outer(mus, js, Vectorize(function(mu, J) errors(J, mu, 2)[[1]]))
+par(mar = c(4, 4.1, 0.4, 0.4), las = 1, mgp = c(2.6, 0.6, 0))
+shades <- colorRampPalette(c("#0C3C51", "#AACED5", "#F7FCFD"))(101)
+image(seq_along(mus), seq_along(js), z, axes = FALSE, xlab = "", ylab = "",
+      col = shades, zlim = c(min(z), 0))
+axis(1, at = seq_along(mus), labels = mus, tick = FALSE)
+axis(2, at = seq_along(js), labels = js, tick = FALSE)
+title(xlab = "Target mean number of clusters", ylab = "Number of sites")
+text(row(z), col(z), sprintf("%.1f", z),
+     col = ifelse(z / min(z) > 0.71, "white", "#081A23"), cex = 0.93)
+```
 
-1. **Poisson approximation:** The classical result that $K_J - 1 | \alpha$ 
-   converges to Poisson$(\alpha \cdot c_J)$ provides the theoretical foundation.
+### What does a small upper tail tell us? {#critical-warning-negbin-marginal-limitations}
 
-2. **Scaling constant:** The default $c_J = \log J$ provides the best 
-   mean-level accuracy for typical $\alpha$ values.
+In the original example with target variance ten, the shifted
+negative binomial puts less than one part in a billion above 50
+clusters. The variance shortfall of about 44% therefore warrants a
+closer look inside the range of possible counts.
 
-3. **NegBin mixture:** When $\alpha \sim \text{Gamma}(a, b)$, the marginal 
-   $K_J - 1$ approximately follows a Negative Binomial distribution.
+```{r upper-tail}
+c(above_50 = cmp$above,
+  finite_at_least_10 = sum(cmp$finite[10:J]),
+  approximate_at_least_10 = sum(cmp$approx[10:J]) + cmp$above)
+```
 
-4. **Inverse mapping:** Theorem 1 provides closed-form expressions for 
-   $(a, b)$ given target moments $(\mu_K, \sigma^2_K)$.
+The approximation puts 9.1% probability on ten or more clusters.
+The finite-sample distribution puts 3.3% there. Simply dropping
+counts above 50 and rescaling would leave almost all of this
+difference in place.
 
-5. **Limitations:** The A1 approximation can have substantial errors and 
-   should be viewed as an initializer for the A2 Newton refinement.
+## Which prior would we use? {#summary}
 
+For the 50 sites, we would carry forward the A2-MN prior if its
+implications for the study are reasonable. Along with the achieved
+moments, check for `scope == "verified"` and `TRUE` in each of
+`complete`, `verified` and `usable` in the data frame. These checks
+concern the numerical fit. They cannot establish that a variance of
+ten expresses the investigator's uncertainty or that the implied
+cluster sizes make sense.
 
-## References
+The [Newton derivation](https://joonho112.github.io/DPprior/articles/theory-newton.html)
+describes how the second stage solves the equations. The
+[quick start](https://joonho112.github.io/DPprior/articles/quick-start.html)
+and [Explorer](https://joonho112.github.io/dpprior-explorer/) illustrate
+the calculations. The [paper replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+use DPprior 2.0.0 (commit `16919d3`). This article uses DPprior
+`r as.character(packageVersion("DPprior"))`.
 
-Abramowitz, M., & Stegun, I. A. (1964). *Handbook of Mathematical Functions*. 
-National Bureau of Standards.
+## References {#references}
 
-Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications to 
-Bayesian nonparametric problems. *The Annals of Statistics*, 2(6), 1152-1174.
+Abramowitz, M., & Stegun, I. A. (Eds.). (1964). *Handbook of
+mathematical functions*. National Bureau of Standards. See also the
+[NIST digamma expansion](https://dlmf.nist.gov/5.11#E2).
 
-Arratia, R., Barbour, A. D., & Tavaré, S. (2000). The number of components in 
-a logarithmic combinatorial structure. *The Annals of Applied Probability*, 
-10(2), 331-361.
+Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+to Bayesian nonparametric problems. *The Annals of Statistics*, 2(6),
+1152–1174.
 
-Dorazio, R. M. (2009). On selecting a prior for the precision parameter of 
-Dirichlet process mixture models. *Journal of Statistical Planning and 
-Inference*, 139(10), 3384-3390.
+Arratia, R., Barbour, A. D., & Tavaré, S. (2000).
+[The number of components in a logarithmic combinatorial structure](https://doi.org/10.1214/aoap/1019487347).
+*The Annals of Applied Probability*, 10(2), 331–361.
 
-Murugiah, S., & Sweeting, T. J. (2012). Selecting the precision parameter 
-prior in Dirichlet process mixture models. *Journal of Statistical Computation 
-and Simulation*, 82(9), 1307-1322.
+Barbour, A. D., & Hall, P. (1984).
+[On the rate of Poisson convergence](https://doi.org/10.1017/S0305004100061806).
+*Mathematical Proceedings of the Cambridge Philosophical Society*, 95(3),
+473–480.
 
-Vicentini, C., & Jermyn, I. H. (2025). Prior selection for the precision 
-parameter of Dirichlet process mixtures. *arXiv:2502.00864*.
+Dorazio, R. M. (2009).
+[On selecting a prior for the precision parameter of Dirichlet process mixture models](https://doi.org/10.1016/j.jspi.2009.03.009).
+*Journal of Statistical Planning and Inference*, 139(9), 3384–3390.
 
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight
+control. *Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
 
----
+Murugiah, S., & Sweeting, T. (2012).
+[Selecting the precision parameter prior in Dirichlet process mixture models](https://doi.org/10.1016/j.jspi.2012.02.013).
+*Journal of Statistical Planning and Inference*, 142(7), 1947–1959.
 
-*For questions about this vignette or the DPprior package, please visit the 
-[GitHub repository](https://github.com/joonho112/DPprior).*
+Vicentini, C., & Jermyn, I. H. (2025).
+[Prior selection for the precision parameter of Dirichlet process mixtures](https://arxiv.org/abs/2502.00864).
+*arXiv:2502.00864*.

@@ -1,7 +1,7 @@
 % Please edit documentation in R/05_moments_marginal.R
 \name{verify_quadrature_convergence}
 \alias{verify_quadrature_convergence}
-\title{Report Quadrature Discrepancies for Marginal Moments}
+\title{Compare successive quadrature orders for the count moments}
 \usage{
 verify_quadrature_convergence(
   J,
@@ -14,32 +14,30 @@ verify_quadrature_convergence(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter.}
+\item{M_values}{Orders to try, in the order given.}
 
-\item{M_values}{Integer vector; numbers of quadrature nodes to test.}
+\item{verbose}{If \code{TRUE}, print the calculations.}
 
-\item{verbose}{Logical; if \code{TRUE}, print detailed results.}
-
-\item{abs_tol, rel_tol}{Non-negative mixed-error tolerances.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances.}
 }
 \value{
-Data frame of successive-order discrepancies, mixed-error budgets,
-and pairwise budget classifications.
+Invisibly, a data frame of moments, absolute changes and
+tolerances. Each tolerance is \code{abs_tol} plus \code{rel_tol} times the
+larger absolute value being compared. \code{within_budget} is true
+if both moments agree and \code{NA} for the first row.
 }
 \description{
-Reports successive-order marginal-moment discrepancies and classifies each
-selected/refined pair against an explicit mixed absolute/relative budget.
-Successive discrepancies are not assumed to decrease monotonically because
-quadrature error depends on the integrand and parameter regime.
+Compare each calculation with the one immediately preceding it.
+The discrepancies need not decrease as the order increases. Two
+orders can also agree while both miss part of the integral.
 }
 \examples{
 \dontrun{
-verify_quadrature_convergence(50, 1.5, 0.5)
-
+DPprior:::verify_quadrature_convergence(50, 1.5, 0.5)
 }
 }
 \keyword{internal}

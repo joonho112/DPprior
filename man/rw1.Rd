@@ -1,44 +1,38 @@
 % Please edit documentation in R/08_weights_w1.R
 \name{rw1}
 \alias{rw1}
-\title{Random Generation from the First Size-Biased DP Weight Distribution}
+\title{Simulate the first size-biased weight}
 \usage{
 rw1(n, a, b)
 }
 \arguments{
-\item{n}{Integer; number of samples to generate.}
+\item{n}{Number of draws, a positive integer.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha}
-(a > 0).}
-
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha}
-(b > 0).}
+\item{a, b}{Positive, finite shape and rate of the Gamma prior for
+the concentration parameter \eqn{\alpha}{alpha}.}
 }
 \value{
-Numeric vector of length n; random samples from the \eqn{w_1}
-distribution.
+A numeric vector of \code{n} weights between zero and one. An
+error is raised for a nonpositive or nonfinite concentration
+draw, or for a nonfinite weight or one outside this range.
 }
 \description{
-Generates random samples from the \eqn{w_1} distribution by first sampling
-\eqn{\alpha \sim Gamma(a, b)}, then
-\eqn{w_1 \mid \alpha \sim Beta(1, \alpha)}.
+Generate independent draws from the prior distribution of the
+population weight of a randomly drawn unit's component. Each draw
+uses a new concentration parameter. The draws represent separate
+populations and need not sum to one.
 }
 \details{
-This function uses the hierarchical representation:
-\enumerate{
-\item \eqn{\alpha \sim Gamma(a, b)}
-\item \eqn{w_1 \mid \alpha \sim Beta(1, \alpha)}
-}
-
-Useful for Monte Carlo validation of the closed-form functions.
+For each draw, sample \eqn{\alpha}{alpha} from the Gamma prior and then
+sample a weight from \eqn{\mathrm{Beta}(1,\alpha)}{Beta(1,alpha)}. Set the random
+seed before calling \code{rw1()} to reproduce a simulation.
 }
 \examples{
-# Generate samples
 set.seed(42)
-samples <- rw1(10000, a = 2, b = 1)
+w <- rw1(10000, a = 2, b = 1)
+c(simulated = mean(w), prior = mean_w1(a = 2, b = 1))
 
-# Compare empirical vs theoretical mean
-mean(samples)          # ~0.404
-mean_w1(a = 2, b = 1)  # 0.4037
-
+}
+\seealso{
+\code{\link[=cdf_w1]{cdf_w1()}}, \code{\link[=summary_w1]{summary_w1()}}.
 }

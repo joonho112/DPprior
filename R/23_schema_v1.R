@@ -316,253 +316,7 @@
   invisible(TRUE)
 }
 
-.dpprior_schema_is_scalar_character <- function(x, allow_empty = FALSE) {
-  is.character(x) && !is.object(x) && is.null(attributes(x)) &&
-    length(x) == 1L && !is.na(x) && (allow_empty || nzchar(x))
-}
-
-
-.dpprior_schema_is_scalar_logical <- function(x) {
-  is.logical(x) && !is.object(x) && is.null(attributes(x)) &&
-    length(x) == 1L && !is.na(x)
-}
-
-
-.dpprior_schema_is_finite_scalar <- function(x) {
-  is.numeric(x) && !is.object(x) && is.null(attributes(x)) && length(x) == 1L &&
-    !is.na(x) && is.finite(x)
-}
-
-
-.dpprior_schema_is_count <- function(x, minimum = 0L) {
-  .dpprior_schema_is_finite_scalar(x) && x == floor(x) &&
-    x >= minimum && x <= .Machine$integer.max
-}
-
-
-.dpprior_schema_is_integer_scalar <- function(x) {
-  .dpprior_schema_is_finite_scalar(x) && x == floor(x) &&
-    abs(x) <= .Machine$integer.max
-}
-
-
-.dpprior_schema_validate_plain_record_value <- function(x, path,
-                                                         numeric_only = FALSE) {
-  if (is.null(x)) {
-    return(invisible(TRUE))
-  }
-  if (typeof(x) == "list" && is.list(x)) {
-    .dpprior_schema_validate_named_list(x, path)
-    for (field in names(x)) {
-      .dpprior_schema_validate_plain_record_value(
-        x[[field, exact = TRUE]], paste0(path, ".", field), numeric_only
-      )
-    }
-    return(invisible(TRUE))
-  }
-  allowed <- is.numeric(x) || (!numeric_only && (is.logical(x) ||
-    is.character(x)))
-  allowed_attributes <- if (is.null(names(x))) character() else "names"
-  .dpprior_schema_require(
-    allowed && !is.object(x) && is.null(dim(x)) &&
-      .dpprior_schema_has_only_attributes(x, allowed_attributes) &&
-      length(x) > 0L &&
-      !anyNA(x) && (!is.numeric(x) || all(is.finite(x))),
-    "record_value", path,
-    if (numeric_only) "a finite ordinary numeric vector" else
-      "a finite ordinary numeric/logical/character vector",
-    x
-  )
-  if (!is.null(names(x))) {
-    .dpprior_schema_require(
-      !anyDuplicated(names(x)) && all(!is.na(names(x))) &&
-        all(nzchar(names(x))),
-      "record_names", path, "unique non-empty vector names", names(x)
-    )
-  }
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_plain_data_frame <- function(x, path) {
-  .dpprior_schema_require(
-    is.data.frame(x) && identical(class(x), "data.frame"),
-    "data_frame", path, "an ordinary base data.frame", class(x)
-  )
-  .dpprior_schema_validate_attributes(
-    x, path, c("names", "class", "row.names"),
-    c("names", "class", "row.names")
-  )
-  .dpprior_schema_require(
-    !is.null(names(x)) && !anyDuplicated(names(x)) && all(nzchar(names(x))),
-    "data_frame_names", path,
-    "unique non-empty column names", names(x)
-  )
-  for (field in names(x)) {
-    column <- x[[field, exact = TRUE]]
-    allowed_attributes <- if (is.null(names(column))) character() else "names"
-    .dpprior_schema_require(
-      (is.numeric(column) || is.logical(column) || is.character(column)) &&
-        !is.object(column) && is.null(dim(column)) &&
-        .dpprior_schema_has_only_attributes(column, allowed_attributes),
-      "data_frame_column", paste0(path, ".", field),
-      "an ordinary atomic vector column without noncanonical attributes",
-      column
-    )
-    .dpprior_schema_require(
-      length(column) == nrow(x), "data_frame_rows",
-      paste0(path, ".", field),
-      "a column length equal to the data-frame row count", length(column)
-    )
-  }
-  row_names <- attr(x, "row.names", exact = TRUE)
-  .dpprior_schema_require(
-    (is.integer(row_names) || is.character(row_names)) &&
-      !is.object(row_names) && is.null(attributes(row_names)) &&
-      length(row.names(x)) == nrow(x) && !anyNA(row.names(x)) &&
-      !anyDuplicated(row.names(x)),
-    "data_frame_rows", paste0(path, ".<row.names>"),
-    "ordinary unique row names coherent with the row count", row_names
-  )
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_exact_names <- function(x, expected, path) {
-  .dpprior_schema_require(
-    typeof(x) == "list" && is.list(x) && !is.object(x) && is.null(dim(x)),
-    "type", path,
-    "an ordinary unclassed list", class(x)
-  )
-  .dpprior_schema_validate_attributes(
-    x, path, "names", if (length(expected) > 0L) "names" else character()
-  )
-  .dpprior_schema_require(
-    !anyDuplicated(names(x)), "duplicate_names", path,
-    "unique field names", names(x)
-  )
-  .dpprior_schema_require(
-    identical(names(x), expected), "field_names", path,
-    paste(expected, collapse = ", "), names(x)
-  )
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_named_list <- function(x, path, allow_empty = TRUE) {
-  .dpprior_schema_require(
-    typeof(x) == "list" && is.list(x) && !is.object(x) && is.null(dim(x)),
-    "type", path,
-    "an ordinary unclassed named list", class(x)
-  )
-  .dpprior_schema_validate_attributes(
-    x, path, "names",
-    if (length(x) > 0L || !allow_empty) "names" else character()
-  )
-  .dpprior_schema_require(
-    !anyDuplicated(names(x)), "duplicate_names", path,
-    "unique names", names(x)
-  )
-  if (length(x) > 0L || !allow_empty) {
-    .dpprior_schema_require(
-      !is.null(names(x)) && all(!is.na(names(x))) && all(nzchar(names(x))),
-      "names", path, "non-empty names for every element", names(x)
-    )
-  }
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_character_vector <- function(x, path,
-                                                       named = FALSE) {
-  allowed_attributes <- if (named && !is.null(names(x))) "names" else
-    character()
-  .dpprior_schema_require(
-    is.character(x) && !is.object(x) && is.null(dim(x)) &&
-      .dpprior_schema_has_only_attributes(x, allowed_attributes) && !anyNA(x),
-    "type", path, "a non-missing character vector", x
-  )
-  if (length(x) > 0L) {
-    .dpprior_schema_require(
-      all(nzchar(x)), "empty_value", path, "non-empty values", x
-    )
-  }
-  if (named && length(x) > 0L) {
-    .dpprior_schema_require(
-      !is.null(names(x)) && !anyDuplicated(names(x)) &&
-        all(!is.na(names(x))) && all(nzchar(names(x))),
-      "names", path, "unique non-empty names", names(x)
-    )
-  }
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_scalar_character <- function(x, path,
-                                                       allow_empty = FALSE) {
-  .dpprior_schema_require(
-    .dpprior_schema_is_scalar_character(x, allow_empty),
-    "type", path,
-    if (allow_empty) "one non-missing character value" else
-      "one non-empty character value",
-    x
-  )
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_scalar_logical <- function(x, path) {
-  .dpprior_schema_require(
-    .dpprior_schema_is_scalar_logical(x), "type", path,
-    "one non-missing logical value", x
-  )
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_finite_scalar <- function(x, path,
-                                                    lower = -Inf,
-                                                    upper = Inf,
-                                                    lower_open = FALSE,
-                                                    upper_open = FALSE) {
-  .dpprior_schema_require(
-    .dpprior_schema_is_finite_scalar(x), "type", path,
-    "one finite numeric value", x
-  )
-  lower_ok <- if (lower_open) x > lower else x >= lower
-  upper_ok <- if (upper_open) x < upper else x <= upper
-  .dpprior_schema_require(
-    lower_ok && upper_ok, "bounds", path,
-    sprintf(
-      "%s%s, %s%s",
-      if (lower_open) "(" else "[", format(lower), format(upper),
-      if (upper_open) ")" else "]"
-    ),
-    x
-  )
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_nullable_character <- function(x, path) {
-  if (!is.null(x)) {
-    .dpprior_schema_validate_scalar_character(x, path)
-  }
-  invisible(TRUE)
-}
-
-
-.dpprior_schema_validate_count_or_null <- function(x, path,
-                                                   minimum = 1L) {
-  if (!is.null(x)) {
-    .dpprior_schema_require(
-      .dpprior_schema_is_count(x, minimum), "count", path,
-      sprintf("NULL or an integer at least %d", minimum), x
-    )
-  }
-  invisible(TRUE)
-}
-
+# Shared field checks are in 23c_schema_fields.R.
 
 # --- Schema and status records ----------------------------------------------
 
@@ -2604,9 +2358,9 @@
       paste0(path, ".input_fit.verifier_snapshot")
     )
     .dpprior_schema_require(
-      identical(x$input_fit$schema, "dpprior.result/1"),
+      .dp_input_schema(x$input_fit$schema),
       "input_fit_schema", paste0(path, ".input_fit.schema"),
-      "dpprior.result/1", x$input_fit$schema
+      "dpprior.result/1 or /2", x$input_fit$schema
     )
     .dpprior_schema_require(
       x$input_fit$mode %in%
@@ -2615,7 +2369,7 @@
       "a supported decision-ready fit mode", x$input_fit$mode
     )
     .dpprior_schema_require(
-      x$input_fit$method %in% .DPPRIOR_MODE_METHODS[[x$input_fit$mode]],
+      .dp_input_reference_method(x$input_fit),
       "input_fit_method", paste0(path, ".input_fit.method"),
       "a method authorized for input_fit.mode", x$input_fit$method
     )
@@ -2655,11 +2409,11 @@
     expected_input_moments <- lapply(
       c(selected_input_M, verifier_input_M),
       function(M) tryCatch(
-        exact_K_moments(
+        .dp_input_moments(
           x$input_fit$J,
           x$input_fit$parameters$a,
           x$input_fit$parameters$b,
-          M = M
+          M, x$input_fit$method, identical(M, verifier_input_M)
         ),
         error = function(error) error
       )
@@ -2674,9 +2428,18 @@
       snapshot_name <- c("selected_snapshot", "verifier_snapshot")[[index]]
       achieved_K <- x$input_fit[[snapshot_name]]$achieved_K
       recomputed <- expected_input_moments[[index]]
+      # Agreement across independent engines is a numerical check. The
+      # KL probability vector and both PMF moments must additionally match
+      # their exact replays below (64 eps). The parent is bound in origin.
+      direct_match <- function(x, y) {
+        tolerance <- if (x_method %in% c("A2-KL", "A2-MN+profile"))
+          1e-10 + 1e-8 * max(abs(x), abs(y)) else NULL
+        .dpprior_sensitivity_close_numeric(x, y, tolerance)
+      }
+      x_method <- x$input_fit$method
       .dpprior_schema_require(
-        .dpprior_sensitivity_close_numeric(achieved_K$mean, recomputed$mean) &&
-          .dpprior_sensitivity_close_numeric(achieved_K$variance, recomputed$var),
+        direct_match(achieved_K$mean, recomputed$mean) &&
+          direct_match(achieved_K$variance, recomputed$var),
         "input_fit_snapshot_truth",
         paste0(path, ".input_fit.", snapshot_name, ".achieved_K"),
         "mean/variance freshly recomputed from input-fit J/a/b/M",
@@ -3626,11 +3389,13 @@
   "canonicalize_direct_moments", "canonicalize_confidence_target",
   "canonicalize_cv_target", "validate_strict_pmf",
   "drop_structural_k0_zero", "canonicalize_interval_request",
+  "canonicalize_interval_moments",
   "canonicalize_scaled_chisq_family_request"
 )
 
 .DPPRIOR_TARGET_USE_RULES <- c(
   "derive_variance_from_confidence_vif", "derive_variance_from_cv",
+  "derive_interval_moments",
   "construct_maxent_hard_bounds_pmf",
   "construct_maxent_equal_tail_pmf",
   "construct_maxent_central_mass_pmf",
@@ -3882,7 +3647,7 @@
   expected_first_rules <- switch(
     raw[["kind", exact = TRUE]],
     moments = c("canonicalize_direct_moments",
-                "canonicalize_confidence_target"),
+                "canonicalize_confidence_target", "canonicalize_interval_moments"),
     cv = "canonicalize_cv_target",
     pmf = c("validate_strict_pmf", "drop_structural_k0_zero"),
     interval = "canonicalize_interval_request",
@@ -3896,6 +3661,13 @@
     first[["rule", exact = TRUE]]
   )
   first_rule <- first[["rule", exact = TRUE]]
+  if (identical(first_rule, "canonicalize_interval_moments") ||
+      identical(raw$provenance$requested_method, "target_interval_moments") ||
+      "source_interval" %in% names(raw$normalized) ||
+      (is.list(derivation$normalized_to_used) &&
+       identical(derivation$normalized_to_used$rule, "derive_interval_moments"))) {
+    return(.dp_validate_interval_moment_target(raw))
+  }
   request_record <- first[["before", exact = TRUE]]
   normalized_record <- first[["after", exact = TRUE]]
   if (identical(first_rule, "canonicalize_direct_moments")) {
@@ -6021,7 +5793,6 @@
   estimand <- switch(
     metric,
     wsb_tail = "P(W_SB > threshold)",
-    wsb_mean = "E(W_SB)",
     wsb_quantile = "Q_probability(W_SB)",
     wmax_tail_upper = "certified upper bound for P(W_max > threshold)",
     NULL
@@ -6071,6 +5842,12 @@
 
 .dpprior_validate_certificate_evaluation <- function(
     x, metric, threshold, probability, J, parameters, M, path) {
+  # The mixed W_SB mean has a point check only. Neither quadrature nor
+  # the log-Laplace fallback certifies a global parameter-box enclosure.
+  .dpprior_schema_require(
+    !identical(metric, "wsb_mean"), "certificate_metric", path,
+    "a metric supporting a global infeasibility certificate", metric
+  )
   .dpprior_schema_exact_names(
     x, .DPPRIOR_CERTIFICATE_EVALUATION_FIELDS, path
   )
@@ -6100,7 +5877,6 @@
     wsb_tail = "closed_form_beta_gamma_survival",
     wsb_quantile = "closed_form_beta_gamma_quantile",
     wmax_tail_upper = "certified_size_biased_mass_upper_bound",
-    wsb_mean = "generalized_gauss_laguerre",
     NA_character_
   )
   .dpprior_schema_require(
@@ -6108,8 +5884,7 @@
       identical(x[["method", exact = TRUE]], expected_method) &&
       identical(x[["source", exact = TRUE]],
                 "independent_metric_evaluator") &&
-      identical(x[["certified", exact = TRUE]],
-                !identical(metric, "wsb_mean")),
+      identical(x[["certified", exact = TRUE]], TRUE),
     "certificate_evaluation_method", path,
     paste(
       "the closed metric evaluator/method and independent certification",
@@ -6743,6 +6518,7 @@
   M_selected <- orders[["M_selected", exact = TRUE]]
   M_verification <- orders[["M_verification_used", exact = TRUE]]
   log_bounds <- c(lower_bounds[[1L]], upper_bounds[[1L]])
+  fit_info$historical <- .dp_v20_backend(raw)
   selected_objective <- .dpprior_soft_objective(
     fit_info, weight_target, tradeoff[["lambda", exact = TRUE]], M_selected,
     K_scales, log_bounds
@@ -6751,10 +6527,10 @@
     fit_info, weight_target, tradeoff[["lambda", exact = TRUE]], M_verification,
     K_scales, log_bounds
   )
-  eta <- log(c(
+  eta <- .dp_box_log(c(
     raw[["parameters", exact = TRUE]][["a", exact = TRUE]],
     raw[["parameters", exact = TRUE]][["b", exact = TRUE]]
-  ))
+  ), log_bounds)
   names(eta) <- c("log_shape", "log_rate")
   selected_value <- selected_objective(eta)
   refined_value <- refined_objective(eta)
@@ -6826,10 +6602,10 @@
     numeric(1)
   )
   names(neighbor_values) <- rownames(directions)[feasible]
-  input_eta <- log(c(
+  input_eta <- .dp_box_log(c(
     input_fit[["parameters", exact = TRUE]][["a", exact = TRUE]],
     input_fit[["parameters", exact = TRUE]][["b", exact = TRUE]]
-  ))
+  ), log_bounds)
   names(input_eta) <- names(eta)
   expected <- list(
     eta = eta, selected_objective = selected_value,
@@ -7220,7 +6996,7 @@
                                        target_weight, loss_type, scales,
                                        path) {
   moments <- tryCatch(
-    exact_K_moments(
+    .marginal_moments_fixed(
       J,
       parameters[["a", exact = TRUE]],
       parameters[["b", exact = TRUE]],
@@ -7285,9 +7061,9 @@
 }
 
 
-.dpprior_schema_is_retained_v2_package_version <- function(x) {
+.dpprior_schema_is_migration_destination_version <- function(x) {
   .dpprior_schema_is_scalar_character(x) &&
-    grepl("^2(?:[.-][0-9]+)+\\z", x, perl = TRUE)
+    grepl("^[23](?:[.-][0-9]+)+\\z", x, perl = TRUE)
 }
 
 
@@ -7309,7 +7085,7 @@
               "upgrade_DPprior_object") &&
     identical(migration[["lossless", exact = TRUE]], FALSE) &&
     identical(backend[["package", exact = TRUE]], "DPprior") &&
-    .dpprior_schema_is_retained_v2_package_version(
+    .dpprior_schema_is_migration_destination_version(
       backend[["package_version", exact = TRUE]]
     ) &&
     identical(backend[["implementation", exact = TRUE]],
@@ -7812,13 +7588,12 @@
   )
   baseline_method_ok <- switch(
     baseline_mode,
-    a2_moment = baseline[["method", exact = TRUE]] %in%
-      c("A2-MN", "A2-MN+NM"),
+    a2_moment = .dp_input_reference_method(baseline),
     a2_kl = identical(baseline[["method", exact = TRUE]], "A2-KL"),
     FALSE
   )
   .dpprior_schema_require(
-    identical(baseline[["schema", exact = TRUE]], "dpprior.result/1") &&
+    .dp_input_schema(baseline[["schema", exact = TRUE]]) &&
       baseline_method_ok && identical(baseline[["J", exact = TRUE]], J) &&
       !is.null(expected_parameterization) &&
       identical(parameterization, expected_parameterization) &&
@@ -7853,8 +7628,8 @@
   )
   baseline_M <- baseline_snapshot[["M", exact = TRUE]]
   baseline_moments <- tryCatch(
-    exact_K_moments(
-      J, baseline$parameters$a, baseline$parameters$b, M = baseline_M
+    .dp_input_moments(
+      J, baseline$parameters$a, baseline$parameters$b, baseline_M, baseline$method
     ),
     error = identity
   )
@@ -8667,12 +8442,16 @@
     x, raw, path = "diagnostics") {
   authority <- x[["authority", exact = TRUE]]
   authority_path <- paste0(path, ".authority")
+  # The historical extension and manually attached backend records do
+  # not claim to be a new DPprior_fit diagnostic request.
+  has_evidence <- !is.object(authority) && "evidence" %in% names(authority)
   .dpprior_schema_exact_names(
     authority,
     c(
       "method", "M_selected", "M_verification_required",
       "M_verification_used", "absolute_tolerance", "relative_tolerance",
-      "pmf_mass_tolerance", "warning_policy", "allow_approximate"
+      "pmf_mass_tolerance", "warning_policy", "allow_approximate",
+      if (has_evidence) "evidence"
     ),
     authority_path
   )
@@ -8826,93 +8605,38 @@
 
   a <- parameters[["a", exact = TRUE]]
   b <- parameters[["b", exact = TRUE]]
-  K_evidence <- tryCatch(
-    .get_K_pmf_support(
-      J, a, b, M = M_selected, M_verify = M_verification,
-      abs_tol = authority[["absolute_tolerance", exact = TRUE]],
-      rel_tol = authority[["relative_tolerance", exact = TRUE]]
-    ),
-    error = function(error) error
+  historical <- identical(raw[["schema"]][["version"]], 1L) &&
+    identical(raw[["provenance"]][["backend"]][["package_version"]], "2.0.0")
+  .dpprior_schema_require(
+    has_evidence || historical, "fit_diagnostic_evidence", authority_path,
+    "a complete numerical record for current fit diagnostics"
+  )
+  # Only an explicitly failed, unusable K component may replay a
+  # missing independent reference. Recheck the numerical values and
+  # both GL orders; this branch can never certify a successful component.
+  replay_failed <- has_evidence && identical(x$K$status, "approximate") &&
+    identical(x$K$usable, FALSE) && identical(x$K$verified, FALSE) &&
+    identical(authority$evidence$K$independent_pass, FALSE) &&
+    is.null(authority$evidence$K[["independent_nodes"]])
+  truth <- tryCatch(.diagnostic_canonical_truth(
+    parameters, J, M_selected, M_verification,
+    authority[["absolute_tolerance"]], authority[["relative_tolerance"]],
+    legacy = !has_evidence, replay_unavailable = replay_failed
+  ), error = identity)
+  .dpprior_schema_require(
+    !inherits(truth, "condition"), "fit_diagnostic_recomputation", path,
+    "successful selected/verifier diagnostic recomputation", truth
   )
   .dpprior_schema_require(
-    is.list(K_evidence) && !inherits(K_evidence, "condition") &&
-      is.numeric(K_evidence[["pmf", exact = TRUE]]) &&
-      is.numeric(K_evidence[["verification_pmf", exact = TRUE]]),
-    "fit_diagnostic_recomputation", path,
-    "successful selected/verifier diagnostic PMF recomputation", K_evidence
+    identical(authority[["evidence"]], truth$evidence),
+    "fit_diagnostic_evidence", authority_path,
+    "the freshly recomputed engines, comparisons and numerical evidence"
   )
-  selected_pmf <- unname(as.numeric(K_evidence[["pmf", exact = TRUE]]))
-  verifier_pmf <- unname(as.numeric(
-    K_evidence[["verification_pmf", exact = TRUE]]
-  ))
-  .dpprior_schema_require(
-    length(selected_pmf) == J && length(verifier_pmf) == J &&
-      all(is.finite(selected_pmf)) && all(is.finite(verifier_pmf)) &&
-      all(selected_pmf >= 0) && all(verifier_pmf >= 0),
-    "fit_diagnostic_recomputation", paste0(path, ".K.pmf"),
-    "finite nonnegative selected/verifier PMFs on support 1:J",
-    list(selected = selected_pmf, verifier = verifier_pmf)
-  )
-  selected_K <- .dpprior_target_pmf_moments(selected_pmf)
-  verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, M_verification))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_selected)),
-    variance = as.numeric(var_rho(a, b, M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_verification)),
-    variance = as.numeric(var_rho(a, b, M_verification))
-  )
-  delta <- c(
-    K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
-    K.variance = abs(
-      selected_K[["variance"]] - verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = sum(abs(selected_pmf - verifier_pmf)),
-    weights.mean = abs(selected_weight - verifier_weight),
-    coclustering.mean = abs(selected_rho[["mean"]] - verifier_rho[["mean"]]),
-    coclustering.variance = abs(
-      selected_rho[["variance"]] - verifier_rho[["variance"]]
-    )
-  )
-  absolute_tolerance <- authority[["absolute_tolerance", exact = TRUE]]
-  relative_tolerance <- authority[["relative_tolerance", exact = TRUE]]
-  scalar_tolerance <- function(selected, verifier) {
-    absolute_tolerance + relative_tolerance *
-      max(abs(selected), abs(verifier), 1)
-  }
-  refinement_tolerance <- c(
-    K.mean = scalar_tolerance(selected_K[["mean"]], verifier_K[["mean"]]),
-    K.variance = scalar_tolerance(
-      selected_K[["variance"]], verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = absolute_tolerance + relative_tolerance,
-    weights.mean = scalar_tolerance(selected_weight, verifier_weight),
-    coclustering.mean = scalar_tolerance(
-      selected_rho[["mean"]], verifier_rho[["mean"]]
-    ),
-    coclustering.variance = scalar_tolerance(
-      selected_rho[["variance"]], verifier_rho[["variance"]]
-    )
-  )
-  component_pass <- c(
-    alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
-              refinement_tolerance[c("K.mean", "K.variance", "K.pmf_l1")]) &&
-      abs(sum(selected_pmf) - 1) <=
-        authority[["pmf_mass_tolerance", exact = TRUE]] &&
-      abs(sum(verifier_pmf) - 1) <=
-        authority[["pmf_mass_tolerance", exact = TRUE]],
-    weights = delta[["weights.mean"]] <=
-      refinement_tolerance[["weights.mean"]],
-    coclustering = all(delta[c(
-      "coclustering.mean", "coclustering.variance"
-    )] <= refinement_tolerance[c(
-      "coclustering.mean", "coclustering.variance"
-    )])
-  )
+  selected_K <- truth$selected$K
+  selected_pmf <- selected_K$pmf
+  selected_weight <- truth$selected$weights$mean
+  selected_rho <- truth$selected$coclustering
+  component_pass <- truth$component_pass
   expected_status <- ifelse(component_pass, "converged", "approximate")
   expected_usable <- component_pass |
     (!component_pass & authority[["allow_approximate", exact = TRUE]])
@@ -8946,7 +8670,10 @@
     )
   )
   .dpprior_schema_require(
-    identical(x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components),
+    identical(x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components) ||
+      (!has_evidence && historical && .dp_v20_diagnostics_match(
+        raw, x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components
+      )),
     "fit_diagnostic_component_truth", path,
     paste(
       "component values and status flags freshly recomputed from canonical",
@@ -10249,6 +9976,8 @@
       identical(authority[["J", exact = TRUE]], sensitivity_J) &&
         sensitivity_status_rank[[result_status[[index]]]] >=
           sensitivity_status_rank[[authority[["status", exact = TRUE]]]] &&
+        (!identical(authority[["method", exact = TRUE]], "A1") ||
+          (!result_usable[[index]] && !result_verified[[index]])) &&
         (!result_usable[[index]] || authority[["usable", exact = TRUE]]) &&
         (!result_verified[[index]] || authority[["verified", exact = TRUE]]),
       "sensitivity_fit_status_authority",
@@ -11494,61 +11223,38 @@
       "controls", exact = TRUE
     ]]
   )
-  a <- parameters[["a", exact = TRUE]]
-  b <- parameters[["b", exact = TRUE]]
-  K <- .get_K_pmf_support(
-    J, a, b, M = M_selected, M_verify = M_verification,
-    abs_tol = tolerances[["absolute", exact = TRUE]],
-    rel_tol = tolerances[["relative", exact = TRUE]]
-  )
-  selected_pmf <- unname(as.numeric(K[["pmf", exact = TRUE]]))
-  verifier_pmf <- unname(as.numeric(K[["verification_pmf", exact = TRUE]]))
-  selected_K <- .dpprior_target_pmf_moments(selected_pmf)
-  verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, M_verification))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_selected)),
-    variance = as.numeric(var_rho(a, b, M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_verification)),
-    variance = as.numeric(var_rho(a, b, M_verification))
-  )
-  delta <- c(
-    K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
-    K.variance = abs(
-      selected_K[["variance"]] - verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = sum(abs(selected_pmf - verifier_pmf)),
-    weights.mean = abs(selected_weight - verifier_weight),
-    coclustering.mean = abs(selected_rho[["mean"]] - verifier_rho[["mean"]]),
-    coclustering.variance = abs(
-      selected_rho[["variance"]] - verifier_rho[["variance"]]
+  backend <- raw[["provenance"]][["backend"]]
+  resources <- raw[["computation"]][["resources"]]
+  has_evidence <- "diagnostic_evidence" %in% names(resources)
+  native <- identical(backend[["implementation"]], "R/14_diagnostics.R:DPprior_diagnostics")
+  # Public 2.0.0 did not retain the integration methods. A current
+  # record cannot opt into that exception by dropping the evidence.
+  contract <- resources[["diagnostic_contract", exact = TRUE]]
+  migrated <- identical(backend[["implementation"]], "schema_upgrade_v1") &&
+    identical(raw[["provenance"]][["migration"]][["adapter"]], "upgrade_DPprior_object")
+  if (native || migrated || has_evidence || !is.null(contract) ||
+      (!migrated && "component_elapsed_seconds" %in% names(resources))) {
+    historical <- identical(backend[["package_version"]], "2.0.0")
+    .dpprior_schema_require(
+      (native || migrated) && if (historical) {
+        !has_evidence && is.null(contract)
+      } else {
+        has_evidence && identical(contract, "component_integration")
+      },
+      "diagnostic_evidence", "result.computation.resources.diagnostic_evidence",
+      "native or migrated diagnostics with evidence consistent with the producer version"
     )
-  )
-  scalar_tolerance <- function(selected, verifier) {
-    tolerances[["absolute", exact = TRUE]] +
-      tolerances[["relative", exact = TRUE]] *
-        max(abs(selected), abs(verifier), 1)
   }
-  refinement_tolerance <- c(
-    K.mean = scalar_tolerance(
-      selected_K[["mean"]], verifier_K[["mean"]]
-    ),
-    K.variance = scalar_tolerance(
-      selected_K[["variance"]], verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = tolerances[["absolute", exact = TRUE]] +
-      tolerances[["relative", exact = TRUE]],
-    weights.mean = scalar_tolerance(selected_weight, verifier_weight),
-    coclustering.mean = scalar_tolerance(
-      selected_rho[["mean"]], verifier_rho[["mean"]]
-    ),
-    coclustering.variance = scalar_tolerance(
-      selected_rho[["variance"]], verifier_rho[["variance"]]
-    )
+  fresh <- .diagnostic_canonical_truth(
+    parameters, J, M_selected, M_verification,
+    tolerances[["absolute"]], tolerances[["relative"]], legacy = !has_evidence
   )
+  .dpprior_schema_require(
+    identical(resources[["diagnostic_evidence"]], fresh$evidence),
+    "diagnostic_evidence", "result.computation.resources.diagnostic_evidence",
+    "the freshly recomputed engines, comparisons and numerical evidence"
+  )
+  refinement_tolerance <- fresh$tolerances$diagnostics$refinement
   .dpprior_schema_require(
     is.numeric(tolerances[["refinement", exact = TRUE]]) &&
       !is.object(tolerances[["refinement", exact = TRUE]]) &&
@@ -11563,45 +11269,10 @@
     "the named refinement tolerances recomputed from the central formula",
     tolerances[["refinement", exact = TRUE]]
   )
-  component_pass <- c(
-    alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
-              refinement_tolerance[c("K.mean", "K.variance", "K.pmf_l1")]) &&
-      abs(sum(selected_pmf) - 1) <= tolerances[["pmf_mass", exact = TRUE]] &&
-      abs(sum(verifier_pmf) - 1) <= tolerances[["pmf_mass", exact = TRUE]],
-    weights = delta[["weights.mean"]] <=
-      refinement_tolerance[["weights.mean"]],
-    coclustering = all(delta[c(
-      "coclustering.mean", "coclustering.variance"
-    )] <= refinement_tolerance[c(
-      "coclustering.mean", "coclustering.variance"
-    )])
-  )
   list(
-    selected = list(
-      alpha = list(mean = a / b, CV = 1 / sqrt(a)),
-      K = list(
-        mean = unname(selected_K[["mean"]]),
-        variance = unname(selected_K[["variance"]]), estimand = "K_J",
-        source = "fresh_diagnostics_selected_order", M = M_selected,
-        pmf = selected_pmf
-      ),
-      weights = list(mean = selected_weight),
-      coclustering = as.list(selected_rho)
-    ),
-    verifier = list(
-      alpha = list(mean = a / b, CV = 1 / sqrt(a)),
-      K = list(
-        mean = unname(verifier_K[["mean"]]),
-        variance = unname(verifier_K[["variance"]]), estimand = "K_J",
-        source = "fresh_diagnostics_verifier_evidence", M = M_verification,
-        pmf = verifier_pmf
-      ),
-      weights = list(mean = verifier_weight),
-      coclustering = as.list(verifier_rho)
-    ),
-    delta = delta, refinement_tolerance = refinement_tolerance,
-    component_pass = component_pass
+    selected = fresh$selected, verifier = fresh$verifier,
+    delta = fresh$residuals$diagnostics, refinement_tolerance = refinement_tolerance,
+    component_pass = fresh$component_pass, evidence = fresh$evidence
   )
 }
 
@@ -11757,14 +11428,14 @@
 
 
 .dpprior_A2_migration_expected_audit <- function(
-    mode, J, source_parameters, target_K, M_verification) {
+    mode, J, source_parameters, target_K, M_verification, historical = FALSE) {
   M_selected <- as.integer(.QUAD_NODES_DEFAULT)
   a <- source_parameters[["a", exact = TRUE]]
   b <- source_parameters[["b", exact = TRUE]]
   candidate <- list(
     a = a, b = b, parameterization = "Gamma(shape=a, rate=b)"
   )
-  if (identical(mode, "a2_kl")) {
+  if (identical(mode, "a2_kl") && !is.null(target_K[["pmf"]])) {
     numerical <- tryCatch(
       withCallingHandlers({
         logS <- compute_log_stirling(J)
@@ -11814,7 +11485,9 @@
   }
   moments <- tryCatch(
     withCallingHandlers(
-      exact_K_moments(
+      if (historical) {
+        .dpprior_v20_fixed_audit_moments(J, a, b, M_selected, M_verification)
+      } else exact_K_moments(
         J, a, b, M = M_selected, M_verify = M_verification,
         abs_tol = 1e-10, rel_tol = 1e-8, strict = FALSE
       ),
@@ -11992,14 +11665,14 @@
     destination_package_version <- backend[["package_version", exact = TRUE]]
     .dpprior_schema_require(
       identical(backend[["package", exact = TRUE]], "DPprior") &&
-        .dpprior_schema_is_retained_v2_package_version(
+        .dpprior_schema_is_migration_destination_version(
           destination_package_version
         ) && identical(
           backend[["implementation", exact = TRUE]], "schema_upgrade_v1"
         ) && is.null(backend[["source_commit", exact = TRUE]]),
       "migration_quarantine_provenance", "result.provenance.backend",
       paste(
-        "a retained plain v2.x destination package version with the exact",
+        "a retained plain v2.x or v3.x destination package version with the exact",
         "DPprior/schema_upgrade_v1 backend identity"
       ),
       backend
@@ -12024,6 +11697,10 @@
       "discarded_legacy_fields", "public_candidate_quarantined",
       "required_action", "authority", "lossy", "consumer_policy"
     )
+    if (source_is_list && "diagnostic_archive" %in% names(source_view)) {
+      source_fields <- append(source_fields, "diagnostic_archive",
+                              after = match("discarded_legacy_fields", source_fields))
+    }
     source_shape <- source_is_list &&
       identical(names(source_view), source_fields)
     .dpprior_schema_require(
@@ -12101,12 +11778,15 @@
       source_view[["source_fields", exact = TRUE]], direct_source_fields
     )) {
       "direct"
-    } else if (identical(mode, "a2_moment") && identical(
+    } else if (identical(
       source_view[["source_fields", exact = TRUE]], wrapper_source_fields
     )) {
       "wrapper"
-    } else if (identical(mode, "a2_moment") && identical(
+    } else if (identical(
       source_view[["source_fields", exact = TRUE]], wrapper_diagnostic_fields
+    ) || identical(
+      source_view[["source_fields", exact = TRUE]],
+      c(wrapper_diagnostic_fields, "dominance_warning")
     )) {
       "wrapper_diagnostics"
     } else {
@@ -12148,7 +11828,9 @@
       "one ordinary retained frozen v1.1 target record", legacy_target
     )
 
-    if (identical(mode, "a2_moment")) {
+    # v1.1 KL wrappers dropped the target PMF. Only a direct KL fit
+    # can support a fixed-candidate PMF comparison.
+    if (identical(mode, "a2_moment") || !identical(source_route, "direct")) {
       legacy_fields <- if (identical(source_route, "direct")) {
         c("mu_K", "var_K", "type")
       } else {
@@ -12324,7 +12006,8 @@
       audit <- compatibility_views[[
         "fixed_candidate_recomputation", exact = TRUE
       ]]
-      expected_audit_fields <- if (identical(mode, "a2_kl")) {
+      expected_audit_fields <- if (identical(mode, "a2_kl") &&
+                                   identical(source_route, "direct")) {
         c(
           "method", "candidate_unchanged", "candidate", "M_selected",
           "M_verification", "selected", "verifier", "numerical_status",
@@ -12367,7 +12050,8 @@
         ), audit[c("M_selected", "M_verification")]
       )
       expected_audit <- .dpprior_A2_migration_expected_audit(
-        mode, target_J, source_parameters, target_K, M_verification
+        mode, target_J, source_parameters, target_K, M_verification,
+        historical = .dp_v20_backend(raw)
       )
       .dpprior_schema_require(
         !inherits(expected_audit, "condition") &&
@@ -12673,7 +12357,7 @@
             attempts, function(attempt) attempt[["method", exact = TRUE]],
             character(1)
           )),
-          unname(.DPPRIOR_DIAGNOSTIC_ATTEMPT_METHODS)
+          unname(.diagnostic_attempt_methods(expected_evidence$evidence))
         ) && all(vapply(attempts, function(attempt) {
           identical(attempt[["stage", exact = TRUE]], "diagnostic_component") &&
             !attempt[["selected", exact = TRUE]]
@@ -13296,9 +12980,11 @@
         ]] <= 1,
       K_support = TRUE,
       finite_parameters_inside_domain = all(
-        log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")])) >=
+        .dp_box_log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")]),
+                    controls[["log_bounds", exact = TRUE]]) >=
           controls[["log_bounds", exact = TRUE]][[1L]] &
-          log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")])) <=
+          .dp_box_log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")]),
+                    controls[["log_bounds", exact = TRUE]]) <=
           controls[["log_bounds", exact = TRUE]][[2L]]
       )
     ),
@@ -13311,9 +12997,11 @@
         ]] <= 1,
       K_support = TRUE,
       finite_parameters_inside_domain = all(
-        log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")])) >=
+        .dp_box_log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")]),
+                    controls[["log_bounds", exact = TRUE]]) >=
           controls[["log_bounds", exact = TRUE]][[1L]] &
-          log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")])) <=
+          .dp_box_log(unlist(raw[["parameters", exact = TRUE]][c("a", "b")]),
+                    controls[["log_bounds", exact = TRUE]]) <=
           controls[["log_bounds", exact = TRUE]][[2L]]
       ),
       fixed_input_scales = isTRUE(computation[["scaling", exact = TRUE]][[
@@ -13614,10 +13302,12 @@
         1e-10 &&
         tolerances[["K_stability", exact = TRUE]][["relative", exact = TRUE]] <=
           1e-8 &&
+        # Retain the historical v2.0.0 contract only for stored v2 records.
         identical(
           tolerances[["K_stability", exact = TRUE]][[
             "scale_floor", exact = TRUE
-          ]], 1
+          ]], if (identical(raw$provenance$backend$package_version, "2.0.0") ||
+                    identical(raw$provenance$migration$adapter, "upgrade_DPprior_object")) 1 else 0
         ) && identical(tolerances[["step", exact = TRUE]],
                        controls[["tol_step", exact = TRUE]]) &&
         identical(tolerances[["boundary", exact = TRUE]],
@@ -13626,6 +13316,7 @@
       "separate capped A2-MN adequacy/stability, step, and boundary controls",
       tolerances
     )
+    .dp_validate_newton_request(raw)
   }
 
   if (identical(mode, "a2_kl")) {
@@ -15592,6 +15283,33 @@
     )
     if (owns_selected_attempt) {
       selected_attempt <- attempts[[match(selected_attempt_id, attempt_ids)]]
+      if (identical(mode, "a2_kl") && identical(
+        raw$provenance$backend$implementation,
+        .dpprior_native_compatibility_specs()$a2_kl_v0$implementation
+      )) {
+        # Native KL producers also expose the source selection by name.
+        # A dropped or contradictory label must not describe a different fit.
+        resources <- computation[["resources", exact = TRUE]]
+        stage <- selected_attempt[["stage", exact = TRUE]]
+        method <- selected_attempt[["method", exact = TRUE]]
+        if (identical(stage, "initialization")) {
+          init <- resources[["initialization_method", exact = TRUE]]
+          .dpprior_schema_require(
+            identical(init, method) || (identical(method, "A2-MN") &&
+              (identical(init, "A2-MN+NM") || identical(init, "A2-MN+profile"))),
+            "kl_initialization_method", "result.computation.resources.initialization_method",
+            "the selected initialization backend", init
+          )
+          method <- paste0("initialization:", init)
+        }
+        .dpprior_schema_require(
+          identical(resources[["selected_source_candidate", exact = TRUE]], stage) &&
+            identical(resources[["selected_source_method", exact = TRUE]], method),
+          "kl_selected_source", "result.computation.resources",
+          "source candidate and method matching the selected KL attempt",
+          resources[c("selected_source_candidate", "selected_source_method")]
+        )
+      }
       fallback_stage <- selected_attempt[["stage", exact = TRUE]] %in%
         c("fallback", "recovery")
       .dpprior_schema_require(
@@ -15694,6 +15412,21 @@
       c(selected = selected_objective, minimum = minimum_objective,
         tolerance = selection_tolerance)
     )
+    # A historical nonconverged soft result may retain a failed primary
+    # attempt in an exact tie. Read it without granting it approval.
+    if (identical(mode, "dual_soft") &&
+        status %in% c("converged", "boundary")) {
+      supported <- vapply(
+        evaluations[pool], `[[`, logical(1), "optimizer_supported"
+      )
+      expected_index <- pool[[.dpprior_soft_minimum_index(objectives, supported)]]
+      .dpprior_schema_require(
+        identical(selected_index, expected_index), "soft_candidate_tie_break",
+        "result.computation.selected_candidate_id",
+        "the first optimizer-supported exact minimum of fresh soft losses",
+        selected_evaluation[["id", exact = TRUE]]
+      )
+    }
     tied_pool <- pool[objectives <= minimum_objective + selection_tolerance]
     if (identical(mode, "dual_hard")) {
       supported_ties <- tied_pool[vapply(
@@ -16152,7 +15885,7 @@
 
 
 .dpprior_validate_result_v1_impl <- function(
-    x, native_compatibility_constructor_pending = FALSE) {
+    x, native_compatibility_constructor_pending = FALSE, integration_pending = FALSE) {
   .dpprior_schema_require(
     typeof(x) == "list" && is.list(x),
     "type", "result", "an ordinary list", typeof(x)
@@ -16162,6 +15895,20 @@
     "an object inheriting from dpprior_result", class(x)
   )
   raw <- unclass(x)
+  if (!"origin" %in% names(raw) && is.list(raw[["computation"]]) &&
+      is.list(raw[["computation"]][["resources"]]) &&
+      "parent_contract" %in% names(raw[["computation"]][["resources"]])) {
+    .dpprior_schema_fail("missing_parent", "result.origin", "the originating fit")
+  }
+  if (!"request_state" %in% names(raw) && is.list(raw[["computation"]]) &&
+      is.list(raw[["computation"]][["resources"]]) &&
+      "request_contract" %in% names(raw[["computation"]][["resources"]])) {
+    .dpprior_schema_fail("missing_request", "result.request_state",
+                         "the corresponding public request state")
+  }
+  if (identical(raw[["schema", exact = TRUE]], list(name = "dpprior.result", version = 2L))) {
+    return(.dp_validate_result_v2(x))
+  }
   top <- .dpprior_validate_result_top_names(raw)
   .dpprior_validate_schema_record(
     raw[["schema", exact = TRUE]], .DPPRIOR_RESULT_SCHEMA_NAME,
@@ -16298,6 +16045,28 @@
   .dpprior_validate_provenance(
     raw[["provenance", exact = TRUE]], "result.provenance"
   )
+  if (identical(raw[["provenance"]][["migration"]][["adapter"]],
+                "upgrade_DPprior_object")) {
+    source <- raw[["compatibility"]][["views"]][["source"]]
+    if (identical(raw[["mode"]], "a1_proxy")) {
+      destination <- raw[["provenance"]][["backend"]][["package_version"]]
+      .dpprior_schema_require(
+        .dpprior_schema_is_migration_destination_version(destination) &&
+          identical(destination, unclass(raw[["target"]][["K"]])[["provenance"]][["backend"]][["package_version"]]),
+        "migration_destination", "result.provenance.backend.package_version",
+        "the same supported migration version on the A1 record and its target"
+      )
+    }
+    # The 2.0.0 adapter discarded the entire diagnostics bundle. Accept its
+    # historical summaries without fabricating the missing warning record.
+    historical <- identical(raw[["provenance"]][["backend"]][["package_version"]],
+                            "2.0.0")
+    .dpprior_schema_require(
+      .dpprior_v11_archive_valid(source, historical),
+      "migration_diagnostic_archive", "result.compatibility.views.source",
+      "consistent v1.1 diagnostic warnings, risk and source identity", source
+    )
+  }
   .dpprior_validate_native_compatibility_boundary(
     raw,
     allow_constructor_pending = native_compatibility_constructor_pending
@@ -18261,12 +18030,10 @@
         )
       }
       endpoint_identity <- c(
-        schema = identical(input_fit[["schema", exact = TRUE]],
-                           "dpprior.result/1"),
+        schema = .dp_input_schema(input_fit[["schema", exact = TRUE]]),
         mode = input_fit[["mode", exact = TRUE]] %in%
           c("a2_moment", "a2_kl", "dual_hard", "dual_soft"),
-        method = input_fit[["method", exact = TRUE]] %in%
-          .DPPRIOR_MODE_METHODS[[input_fit[["mode", exact = TRUE]]]],
+        method = .dp_input_reference_method(input_fit),
         J = identical(input_fit[["J", exact = TRUE]],
                       raw[["J", exact = TRUE]]),
         status = input_fit[["status", exact = TRUE]] %in%
@@ -18357,6 +18124,8 @@
   }
 
   .dpprior_validate_alias_identity(raw, top$aliases)
+  if (identical(mode, "a2_kl")) .dp_validate_kl_request(raw)
+  if (!integration_pending) .dp_check_native_integrals(raw)
   invisible(x)
 }
 
@@ -18470,7 +18239,7 @@
       logical(1)
     ))
   .dpprior_validate_result_v1_impl(
-    out, native_compatibility_constructor_pending = native_pending
+    out, native_compatibility_constructor_pending = native_pending, integration_pending = TRUE
   )
   out
 }
@@ -18626,7 +18395,8 @@
 .dpprior_append_compatibility_v2 <- function(x,
                                              aliases = character(),
                                              views = list(),
-                                             deprecations = list()) {
+                                             deprecations = list(),
+                                             integration_pending = FALSE) {
   .dpprior_schema_validate_character_vector(aliases, "aliases", named = TRUE)
   .dpprior_schema_validate_named_list(views, "views")
   .dpprior_schema_validate_named_list(deprecations, "deprecations")
@@ -18653,7 +18423,8 @@
     raw[[alias]] <- .dpprior_get_exact_path(raw, aliases[[alias]])
   }
   class(raw) <- class(x)
-  .dpprior_validate_object(raw)
+  if (integration_pending) .dpprior_validate_result_v1_impl(raw, integration_pending = TRUE) else
+    .dpprior_validate_object(raw)
   raw
 }
 

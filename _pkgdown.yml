@@ -8,9 +8,10 @@ template:
 home:
   title: 'DPprior: Prior Elicitation for Dirichlet Process Mixture Models'
   description: |
-    Decision-ready prior elicitation on the concentration parameter alpha in
-    Dirichlet Process mixture models via Design-Conditional Elicitation (DCE),
-    versioned canonical objects, and independently verified calibration.
+    Choose a Gamma prior for the concentration of a Dirichlet process
+    mixture. Given the number of units in the study, which cluster counts
+    seem plausible? Examine what the fitted prior implies
+    about the share of the population in each component.
 
     This research was supported by the Institute of Education Sciences, U.S. Department of Education, through Grant R305D240078 to the University of Alabama.
 
@@ -25,38 +26,48 @@ navbar:
     - reference
     - articles
     - news
+    - resources
     right:
     - search
     - github
   components:
+    resources:
+      text: Resources
+      menu:
+      - text: Explore priors
+        href: https://joonho112.github.io/dpprior-explorer/
+      - text: Reproduce the paper with DPprior 2.0.0
+        href: https://joonho112.github.io/DPprior-paper-replication/
+      - text: Read the preprint
+        href: https://arxiv.org/abs/2602.06301v3
     articles:
-      text: Vignettes
+      text: Guides
       menu:
       - text: '--- Applied Track ---'
-      - text: Introduction
+      - text: Why the prior matters
         href: articles/introduction.html
-      - text: Quick Start
+      - text: Quick start for a 50-site trial
         href: articles/quick-start.html
-      - text: Applied Guide
+      - text: Applied guide to cluster counts
         href: articles/applied-guide.html
-      - text: Dual-Anchor Framework
+      - text: Count and weight targets
         href: articles/dual-anchor.html
-      - text: Diagnostics
+      - text: Diagnostics for a fitted prior
         href: articles/diagnostics.html
-      - text: Case Studies
+      - text: Choosing units in three studies
         href: articles/case-studies.html
       - text: '--- Methodological Track ---'
-      - text: Theory Overview
+      - text: The cluster count distribution
         href: articles/theory-overview.html
-      - text: Stirling Numbers
+      - text: Stirling numbers and counts
         href: articles/theory-stirling.html
-      - text: Approximations (A1)
+      - text: Starting values (A1)
         href: articles/theory-approximations.html
-      - text: Newton Algorithm (A2)
+      - text: Newton’s method (A2-MN)
         href: articles/theory-newton.html
-      - text: Weight Distributions
+      - text: Weights and shared components
         href: articles/theory-weights.html
-      - text: API Reference
+      - text: Which function should I use?
         href: articles/api-reference.html
 articles:
 - title: Applied Track
@@ -78,33 +89,50 @@ articles:
   - theory-weights
   - api-reference
 reference:
-- title: Targets and Core Elicitation
-  desc: Canonical target construction and K-based calibration
+- title: Fitting a prior to cluster counts
+  desc: >-
+    <span id="targets-and-core-elicitation"></span>Specify how many units will
+    be clustered and what counts seem plausible. Fit a Gamma prior for the
+    concentration.
   contents:
   - DPprior_target_K
   - DPprior_fit
-- title: Dual-Anchor Calibration
-  desc: Current hard and soft workflows plus the retained v2.x legacy adapter
+- title: Cluster counts and population weights
+  desc: >-
+    <span id="dual-anchor-calibration"></span>Set a hard constraint on a
+    feature of the weights or a soft penalty for missing a target. Use
+    `DPprior_dual()` only to reproduce earlier analyses.
   contents:
   - DPprior_dual_hard
   - DPprior_dual_soft
   - DPprior_dual
-- title: Schema Migration
-  desc: Conservative validation and upgrade of serialized objects
+- title: Saved fits and diagnostics
+  desc: >-
+    <span id="schema-migration"></span>Keep the original file. Check a saved
+    result or convert a supported version 1.1 object for inspection. For new
+    work, refit from the original inputs.
   contents:
   - upgrade_DPprior_object
-- title: Approximation Algorithms
-  desc: A1 closed-form and A2 Newton-based algorithms
+- title: Starting values and fitting methods
+  desc: >-
+    <span id="approximation-algorithms"></span>A1 gives starting values. A2-MN
+    matches the mean and variance. A2-KL fits a count distribution by
+    minimizing the KL divergence from the target to the fitted distribution.
   contents:
   - DPprior_a1
   - DPprior_a2_newton
   - DPprior_a2_kl
-- title: Stirling Numbers
-  desc: Computation of unsigned Stirling numbers of the first kind
+- title: Stirling numbers
+  desc: >-
+    Tabulate unsigned Stirling numbers of the first kind on the log scale for
+    count probabilities.
   contents:
   - compute_log_stirling
-- title: K Distribution (Conditional)
-  desc: Antoniak distribution P(K | alpha)
+- title: Cluster counts at a fixed concentration
+  desc: >-
+    <span id="k-distribution-conditional-"></span>Use the Antoniak
+    distribution to find count probabilities, moments and quantiles for a
+    given number of units.
   contents:
   - pmf_K_given_alpha
   - log_pmf_K_given_alpha
@@ -116,8 +144,10 @@ reference:
   - moments_K_given_alpha
   - cv_K_given_alpha
   - dispersion_K_given_alpha
-- title: K Distribution (Marginal)
-  desc: Marginal distribution of K under Gamma prior on alpha
+- title: Cluster counts under a Gamma prior
+  desc: >-
+    <span id="k-distribution-marginal-"></span>Average over the concentration
+    to find the prior distribution of the count and summarize its variation.
   contents:
   - pmf_K_marginal
   - cdf_K_marginal
@@ -126,8 +156,11 @@ reference:
   - summary_K_marginal
   - K_moments
   - exact_K_moments
-- title: Weight Distribution (w1)
-  desc: Distribution of the first stick-breaking / size-biased weight
+- title: The component containing a randomly drawn unit
+  desc: >-
+    <span id="weight-distribution-w-"></span>Find the distribution of its
+    population share. This is the size-biased weight, which has the same
+    distribution as the first stick-breaking weight.
   contents:
   - mean_w1
   - var_w1
@@ -139,13 +172,21 @@ reference:
   - rw1
   - summary_w1
   - w1_grid
-- title: Maximum-Weight Tail Bounds
-  desc: Certified W-max bounds and the status-aware deferred direct interface
+- title: The largest population weight
+  desc: >-
+    <span id="maximum-weight-tail-bounds"></span>Bound the probability that
+    any component exceeds a given share. At 0 and 1 the probabilities are
+    exact. For other thresholds, the default method returns bounds alone below
+    0.5 and attempts integration at or above 0.5. Check `estimate_usable`
+    before reporting an estimate.
   contents:
   - wmax_tail_bounds
   - prob_wmax_exceeds
-- title: Co-clustering Probability (rho)
-  desc: Pairwise co-clustering probability functions
+- title: The probability of sharing a component
+  desc: >-
+    <span id="co-clustering-probability-rho-"></span>For a given set of
+    weights, `rho` is the chance that two independently drawn units share a
+    component. Examine how it varies across populations.
   contents:
   - mean_rho
   - var_rho
@@ -156,15 +197,19 @@ reference:
   - summary_rho
   - rho_conditional_grid
 - title: Diagnostics
-  desc: Prior validation and diagnostic tools
+  desc: >-
+    Compare the fitted prior with the count and weight judgments. Check the
+    error in the approximation used for starting values.
   contents:
   - DPprior_diagnostics
   - DPprior_error_bounds
   - check_dominance_risk
   - dual_anchor_diagnostics
   - compare_a1_a2
-- title: Visualization
-  desc: Plotting functions
+- title: Plots of priors and fitted results
+  desc: >-
+    <span id="visualization"></span>Plot the concentration, cluster count and
+    population weights, or compare fits as the weight on the count changes.
   contents:
   - plot.DPprior_fit
   - plot_alpha_prior
@@ -177,8 +222,11 @@ reference:
   - plot_tradeoff_dashboard
   - DPprior_colors
   - theme_DPprior
-- title: S3 Methods
-  desc: Print, summary, and coercion methods
+- title: Summaries and data frames
+  desc: >-
+    <span id="s-methods"></span>Use S3 methods to print and summarize fitted
+    priors and diagnostics. Convert a fit to a data frame to inspect its
+    status and scope.
   contents:
   - print.DPprior_fit
   - summary.DPprior_fit
@@ -191,8 +239,11 @@ reference:
   - summary.DPprior_error_bounds
   - print.w1_summary
   - print.rho_summary
-- title: Numerical Utilities
-  desc: Conversion, quadrature, and numerical helper functions
+- title: Variance conversions and numerical integration
+  desc: >-
+    <span id="numerical-utilities"></span>Translate uncertainty into a count
+    variance, integrate over a Gamma prior and evaluate the derivatives of its
+    log density.
   contents:
   - vif_to_variance
   - confidence_to_vif
@@ -204,8 +255,11 @@ reference:
   - logsumexp_vec
   - score_a
   - score_b
-- title: Computation
-  desc: Lower-level computational functions
+- title: Comparing priors and calculating derivatives
+  desc: >-
+    <span id="computation"></span>Compute changes in the count and weights
+    across fits, compare count distributions and obtain derivatives of the
+    count moments.
   contents:
   - compute_weight_diagnostics
   - compute_error_landscape
@@ -216,8 +270,11 @@ reference:
   - kl_divergence_K
   - kl_divergence_pmf
   - moments_with_jacobian
-- title: Validation & Verification
-  desc: Functions for verifying mathematical properties
+- title: Checks on probabilities and derivatives
+  desc: >-
+    <span id="validation-verification"></span>Check the Stirling numbers,
+    compare derivatives with finite differences and compare the conditional
+    count variance with its mean.
   contents:
   - validate_stirling
   - verify_jacobian
@@ -226,5 +283,3 @@ footer:
   structure:
     left: developed_by
     right: built_with
-  components:
-    developed_by: Developed by [JoonHo Lee (jlee296@ua.edu)](mailto:jlee296@ua.edu).

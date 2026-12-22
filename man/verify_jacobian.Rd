@@ -1,7 +1,7 @@
 % Please edit documentation in R/07_jacobian.R
 \name{verify_jacobian}
 \alias{verify_jacobian}
-\title{Verify Jacobian Against Finite Differences}
+\title{Compare derivatives of cluster count moments with finite differences}
 \usage{
 verify_jacobian(
   J,
@@ -15,55 +15,70 @@ verify_jacobian(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter.}
+\item{a, b}{Positive, finite Gamma shape and rate, respectively.}
 
-\item{b}{Numeric; rate parameter.}
+\item{eps}{Positive step multiplier for finite differences (default
+\code{1e-6}). For parameter \code{p} the step is \code{min(p / 4, eps * max(1, p))}.}
 
-\item{eps}{Positive relative step for five-point finite differences
-(default: 1e-6).}
+\item{M}{Initial quadrature order for the moments, an integer from
+10 to 512 (default 200). Full verification requires \code{M <= 256}.}
 
-\item{M}{Integer; number of quadrature nodes (default: 200 for verification).}
+\item{verbose}{If \code{TRUE} (the default), print the comparison.}
 
-\item{verbose}{Logical; if TRUE, print detailed comparison.}
-
-\item{abs_tol, rel_tol}{Non-negative mixed-error tolerances; at least one
-must be positive.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for this comparison, by default \code{5e-5} and \code{2e-3}. At least one
+must be positive. These do not change the separate checks in
+\code{\link[=moments_with_jacobian]{moments_with_jacobian()}}.}
 }
 \value{
-A named list with components:
-\describe{
-\item{\code{analytic}}{The score-identity Jacobian (legacy component
-name retained for compatibility)}
-\item{\code{numeric}}{The numerically computed Jacobian (finite differences)}
-\item{\code{abs_error}}{Matrix of absolute errors}
-\item{\code{rel_error}}{Matrix of relative errors}
-\item{\code{max_rel_error}}{Maximum relative error across all entries}
-\item{\code{status}}{One of \code{converged}, \code{approximate}, or
-\code{failed}.}
-\item{\code{component_status}}{Named statuses for order refinement and
-finite-difference agreement.}
-\item{\code{pass}}{Compatibility logical equal to
-\code{status == "converged"}.}
-\item{\code{conditioning}}{The structured conditioning result from the
-score-identity Jacobian.}
+A list, returned invisibly.
+\itemize{
+\item \code{analytic} contains the numerically integrated score derivatives
+and \code{numeric} the finite differences. Rows \code{dM1} and \code{dV} refer
+to the mean and variance. Columns \code{da} and \code{db} refer to shape
+and rate. \code{reference_M} and \code{step} give the order and steps used.
+\item \code{abs_error} gives absolute differences. \code{rel_error} divides each
+difference by \code{max(abs(y), abs_tol)}. \code{budget_ratio} divides it by
+the allowed discrepancy in \code{budget}. For a zero denominator, a
+zero difference gives zero and a positive difference gives \code{Inf}.
+The maxima are \code{max_abs_error}, \code{max_rel_error}, and \code{max_budget_ratio}.
+\item \code{component_status} reports the original derivative checks
+(\code{order_refinement}) and the new comparison (\code{finite_difference}).
+\code{status} is \code{"converged"} only when both pass. Nonfinite matrices
+or discrepancy ratios give \code{"failed"}. Other disagreements or
+incomplete checks give \code{"approximate"}. \code{pass} is true only for
+\code{"converged"}.
+\item \code{conditioning} describes the score Jacobian. For \code{J >= 3} its
+status is \code{"unverified"} if either check fails.
 }
 }
 \description{
-Compares the score-identity Jacobian against numerical finite differences to
-validate the implementation.
+Compare the Jacobian from \code{\link[=moments_with_jacobian]{moments_with_jacobian()}} with a second
+calculation that perturbs the Gamma shape and rate one at a time.
+Both matrices give derivatives on the original parameter scale.
 }
 \details{
-Uses the fourth-order, five-point central formula at a fixed recorded
-quadrature order. The algebra is independent of the score identity, although
-both computations use the package's marginal-moment integration layer.
+The fourth-order, five-point central difference uses one fixed
+quadrature order for every perturbation. This is the higher score
+order if available, otherwise the first score order. With the defaults
+it is 400. The calculation uses the same family of quadrature rules
+as the scores. The separate check in \code{\link[=moments_with_jacobian]{moments_with_jacobian()}} uses
+independently integrated moments and perturbs the log parameters.
 
-\strong{Important:} Release tests additionally compare both methods against
-adaptive log-Gamma integration with separately coded conditional moments.
+For a finite-difference entry \code{y} in the column for parameter \code{p},
+the allowed absolute discrepancy is
+\code{abs_tol / max(1, p) + rel_tol * abs(y)}. This enforces agreement
+on both the original and log scales. The reported discrepancies
+measure agreement between calculations. They provide no bound on
+the error in either derivative.
 }
 \examples{
-# Verify Jacobian for a specific case
-result <- verify_jacobian(J = 50, a = 2.0, b = 1.0, verbose = TRUE)
+z <- verify_jacobian(J = 50, a = 2, b = 1, verbose = FALSE)
+z$component_status
+z$reference_M
+c(score = z$analytic["dM1", "da"], finite_diff = z$numeric["dM1", "da"])
+z$max_budget_ratio
 
 }

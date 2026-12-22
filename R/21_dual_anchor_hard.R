@@ -1176,8 +1176,8 @@
 
   fresh <- tryCatch(
     list(
-      selected = exact_K_moments(J, a, b, M = M_selected),
-      refined = exact_K_moments(J, a, b, M = M_refined)
+      selected = .dp_input_moments(J, a, b, M_selected, raw_fit$method),
+      refined = .dp_input_moments(J, a, b, M_refined, raw_fit$method, TRUE)
     ),
     error = function(condition) condition
   )
@@ -1388,7 +1388,7 @@
   target_raw <- .dpprior_v2_canonical_record(target_K, "fit$target$K")
   parameters <- raw_fit[["parameters", exact = TRUE]]
   verification <- .dpprior_v2_canonical_record(
-    raw_fit[["verification", exact = TRUE]], "fit$verification"
+    .dp_input_snapshots(raw_fit), "fit$verification"
   )
   selected <- verification[["selected_snapshot", exact = TRUE]]
   verifier <- verification[["verifier_snapshot", exact = TRUE]]
@@ -1444,7 +1444,7 @@
   }
 
   list(
-    schema = "dpprior.result/1",
+    schema = .dpprior_upgrade_schema_label(raw_fit$schema),
     mode = raw_fit[["mode", exact = TRUE]],
     method = raw_fit[["method", exact = TRUE]],
     J = raw_fit[["J", exact = TRUE]],
@@ -1487,7 +1487,7 @@
     computation[["orders", exact = TRUE]], "fit$computation$orders"
   )
   verification <- .dpprior_v2_canonical_record(
-    raw_fit[["verification", exact = TRUE]], "fit$verification"
+    .dp_input_snapshots(raw_fit), "fit$verification"
   )
   selected <- .dpprior_v2_canonical_record(
     verification[["selected_snapshot", exact = TRUE]],
@@ -1517,8 +1517,8 @@
   )
   fresh <- tryCatch(
     list(
-      selected = exact_K_moments(J, a, b, M = M_selected),
-      refined = exact_K_moments(J, a, b, M = M_refined)
+      selected = .dp_input_moments(J, a, b, M_selected, raw_fit$method),
+      refined = .dp_input_moments(J, a, b, M_refined, raw_fit$method, TRUE)
     ),
     error = function(condition) condition
   )
@@ -1603,10 +1603,21 @@
   raw_fit <- .dpprior_v2_canonical_record(fit, "fit")
   fit_J <- raw_fit[["J", exact = TRUE]]
   fit_status <- raw_fit[["status", exact = TRUE]]
-  fit_usable <- raw_fit[["usable", exact = TRUE]]
-  fit_verified <- raw_fit[["verified", exact = TRUE]]
+  state <- .dp_effective_state(raw_fit)
+  fit_usable <- state$usable
+  fit_verified <- state$verified
   fit_method <- raw_fit[["method", exact = TRUE]]
   fit_mode <- raw_fit[["mode", exact = TRUE]]
+  # An inactive hard constraint or a soft endpoint can reproduce the K-only
+  # moments. Numerical agreement cannot establish the required parent mode.
+  if (fit_mode %in% c("dual_soft", "dual_hard")) {
+    .dpprior_v2_abort_invalid(
+      "Use the original K-only fit as input. A dual fit cannot start another dual calibration.",
+      "fit$mode", fit_mode, "an original K-only fit",
+      "input_fit_requires_k_only",
+      c("dpprior_dual_fit_error", "dpprior_status_contract_error")
+    )
+  }
   J <- .dpprior_validate_count(
     fit_J, "fit$J", minimum = 2L, maximum = .MAX_J_DEFAULT,
     .subclass = "dpprior_dual_fit_error"
@@ -1680,7 +1691,7 @@
     usable = fit_usable,
     verified = fit_verified,
     source = list(
-      schema = "dpprior.result/1",
+      schema = .dpprior_upgrade_schema_label(raw_fit$schema),
       class = fit_class,
       mode = fit_mode,
       method = fit_method,
@@ -1710,9 +1721,13 @@
     allowed = allowed, required = c("metric", "relation", required_value)
   )
 
-  if (!.dpprior_v2_plain_scalar(spec$metric, "character")) {
+  valid_label <- function(x) {
+    .dpprior_v2_plain_scalar(x, "character") &&
+      all(names(attributes(x)) == "names")
+  }
+  if (!valid_label(spec$metric)) {
     .dpprior_v2_abort_invalid(
-      "weight metric must be one named character scalar", "metric",
+      "weight metric must be a single string with no attributes except names", "metric",
       spec$metric, "named metric", "type",
       c("dpprior_dual_metric_error", "dpprior_type_error")
     )
@@ -1727,13 +1742,17 @@
       "unsupported_metric", "dpprior_dual_metric_error"
     )
   }
-  if (!.dpprior_v2_plain_scalar(spec$relation, "character")) {
+  if (!valid_label(spec$relation)) {
     .dpprior_v2_abort_invalid(
-      "relation must be one character scalar", "relation", spec$relation,
+      "relation must be a single string with no attributes except names",
+      "relation", spec$relation,
       "a supported named relation", "type",
       c("dpprior_dual_relation_error", "dpprior_type_error")
     )
   }
+  # A scalar label from x["name"] is not part of the estimand.
+  spec$metric <- unname(spec$metric)
+  spec$relation <- unname(spec$relation)
   relation_map <- c(
     "<=" = "at_most", "at_most" = "at_most",
     ">=" = "at_least", "at_least" = "at_least",
@@ -1756,6 +1775,7 @@
     raw_value, required_value, scalar = TRUE, open = FALSE,
     .subclass = "dpprior_dual_weight_value_error"
   )
+  value <- .dp_input_scalar(value, required_value)
   threshold <- probability <- NULL
 
   if (spec$metric %in% c("wsb_tail", "wmax_tail_upper")) {
@@ -1770,6 +1790,7 @@
       spec$threshold, "threshold", scalar = TRUE, open = FALSE,
       .subclass = "dpprior_dual_metric_error"
     )
+    threshold <- .dp_input_scalar(threshold, "threshold")
   } else if (!is.null(spec$threshold)) {
     .dpprior_v2_abort_invalid(
       sprintf("threshold is not defined for metric '%s'", spec$metric),
@@ -1801,6 +1822,7 @@
       probability_value, "probability", scalar = TRUE, open = FALSE,
       .subclass = "dpprior_dual_metric_error"
     )
+    probability <- .dp_input_scalar(probability, "probability")
   } else if (!is.null(spec[["probability", exact = TRUE]]) ||
              !is.null(spec[["prob", exact = TRUE]])) {
     .dpprior_v2_abort_invalid(
@@ -1899,12 +1921,27 @@
         independently_certified = TRUE,
         details = list(formula = "(b/(b-log(1-threshold)))^a")
       ),
-      wsb_mean = list(
-        value = mean_w1(a, b, M = M),
-        method = "generalized_gauss_laguerre",
-        independently_certified = FALSE,
-        details = list(M = as.integer(M))
-      ),
+      wsb_mean = {
+        # A verified scalar may have replaced the requested Laguerre
+        # calculation. Preserve the actual method and its independent check.
+        # Neither method supplies a global domain enclosure.
+        result <- .dp_weight_moments(a, b, M, components = "mean")
+        .dp_weight_require(result)
+        audit <- result$audit$mean
+        error <- result$evidence$laplace$error[["mean"]]
+        if (!result$is_fallback) error <- error + audit$difference
+        list(
+          value = result$value[["mean"]],
+          method = result$method, independently_certified = FALSE,
+          numerical_error = error,
+          details = list(
+            is_fallback = result$is_fallback,
+            laguerre_reason = result$evidence$laguerre_reason,
+            comparison_method = if (result$is_fallback) "legendre" else "log_laplace",
+            point_check = audit
+          )
+        )
+      },
       wsb_quantile = list(
         value = quantile_w1(spec$probability, a, b),
         method = "closed_form_beta_gamma_quantile",
@@ -1951,6 +1988,8 @@
     ))
   }
   rounding_bound <- 64 * .Machine$double.eps * max(1, abs(value))
+  if (identical(spec$metric, "wsb_mean"))
+    rounding_bound <- rounding_bound + evaluated$numerical_error
   certified <- isTRUE(evaluated$independently_certified)
   list(
     metric = spec$metric,
@@ -2145,13 +2184,15 @@
     constraint_tol, "constraint_tol", allowed = c("abs", "rel")
   )
   tol_abs <- .dpprior_validate_scalar(
-    constraint_tol$abs %||% 1e-6, "constraint_tol$abs", lower = 0,
+    constraint_tol$abs %||% 1e-6, "constraint_tol$abs", lower = 0, upper = 1e-6,
     .subclass = "dpprior_dual_control_error"
   )
+  tol_abs <- .dp_input_scalar(tol_abs, "constraint_tol$abs")
   tol_rel <- .dpprior_validate_scalar(
-    constraint_tol$rel %||% 1e-6, "constraint_tol$rel", lower = 0,
+    constraint_tol$rel %||% 1e-6, "constraint_tol$rel", lower = 0, upper = 1e-6,
     .subclass = "dpprior_dual_control_error"
   )
+  tol_rel <- .dp_input_scalar(tol_rel, "constraint_tol$rel")
   M <- .dpprior_validate_count(
     M, "M", minimum = 10L,
     maximum = as.integer(floor(.QUADRATURE_MAX_NODES / 2)),
@@ -2164,8 +2205,7 @@
     maximum = .QUADRATURE_MAX_NODES,
     .subclass = "dpprior_dual_verification_error"
   )
-  if (!is.numeric(log_bounds) || is.object(log_bounds) ||
-      !is.null(dim(log_bounds)) || length(log_bounds) != 2L ||
+  if (!.dpprior_is_plain_numeric(log_bounds) || length(log_bounds) != 2L ||
       anyNA(log_bounds) || any(!is.finite(log_bounds)) ||
       log_bounds[[1L]] >= log_bounds[[2L]] ||
       log_bounds[[1L]] < -.EXP_MAX || log_bounds[[2L]] > .EXP_MAX) {
@@ -2227,6 +2267,7 @@
       ),
       .subclass = "dpprior_dual_control_error"
     )
+    control[[nm]] <- .dp_input_scalar(control[[nm]], paste0("control$", nm))
   }
   auto_cap <- list(
     scan_keep = control$scan_keep > control$scan_points &&
@@ -2328,7 +2369,7 @@
     return(list(ok = FALSE, error = "invalid log-parameter candidate"))
   }
   out <- tryCatch(
-    exact_K_moments(J, exp(eta[[1L]]), exp(eta[[2L]]), M = M),
+    .marginal_moments_fixed(J, exp(eta[[1L]]), exp(eta[[2L]]), M = M),
     error = identity
   )
   if (inherits(out, "condition")) {
@@ -4133,9 +4174,9 @@
     ),
     finite_parameters_inside_domain = .dpprior_new_check(
       value = all(
-        log(unlist(selected_snapshot$parameters[c("a", "b")])) >=
+        .dp_box_log(unlist(selected_snapshot$parameters[c("a", "b")]), settings$log_bounds) >=
           settings$log_bounds[[1L]] &
-          log(unlist(selected_snapshot$parameters[c("a", "b")])) <=
+          .dp_box_log(unlist(selected_snapshot$parameters[c("a", "b")]), settings$log_bounds) <=
             settings$log_bounds[[2L]]
       ),
       reference = TRUE, tolerance = NULL,
@@ -4220,10 +4261,10 @@
       iterations = termination_iterations,
       boundary_reason = if (identical(status, "boundary")) {
         if (min(
-          log(unlist(selected_snapshot$parameters[c("a", "b")])) -
+          .dp_box_log(unlist(selected_snapshot$parameters[c("a", "b")]), settings$log_bounds) -
             settings$log_bounds[[1L]],
           settings$log_bounds[[2L]] -
-            log(unlist(selected_snapshot$parameters[c("a", "b")]))
+            .dp_box_log(unlist(selected_snapshot$parameters[c("a", "b")]), settings$log_bounds)
         ) <= settings$control$boundary_tol) {
           "declared_log_parameter_boundary"
         } else {
@@ -4468,7 +4509,7 @@
     ))
   }
 
-  start_eta <- log(c(fit_info$a, fit_info$b))
+  start_eta <- .dp_box_log(c(fit_info$a, fit_info$b), settings$log_bounds)
   K_objective <- function(eta) {
     moments <- .dpprior_v2_K_moments_safe(fit_info$J, eta, settings$M)
     if (!isTRUE(moments$ok)) return(.PENALTY_INF)
@@ -4527,12 +4568,59 @@
     add_candidate(unconstrained_candidate)
   }
 
-  # Always retain the untouched input candidate. It can demonstrate immediate
-  # feasibility, but it has no optimizer-exit evidence of its own.
-  add_candidate(.dpprior_v2_hard_candidate(
-    start_eta, "input_fit", fit_info, spec, settings$M,
-    effective_tolerance
-  ))
+  input_candidate <- .dpprior_v2_hard_candidate(
+    start_eta, "input_fit", fit_info, spec, settings$M, effective_tolerance
+  )
+  add_candidate(input_candidate)
+  # The standard difference step can yield a failed line search on a
+  # flat, strictly feasible K optimum. Preserve that failure and require
+  # a new successful exit before treating the input as an optimum.
+  # The maximum per-moment residual is abs_tol + rel_tol * scale.
+  # Its squared scaled norm can exceed one machine epsilon. This bound
+  # only allows a retry, never an exit or verification override.
+  retry_radius <- function(loss) {
+    isTRUE(loss$value <= max(.Machine$double.eps, sum((1e-8 + 1e-8 / loss$scales)^2)))
+  }
+  first_exit <- attempts[[length(attempts)]]$exit_code
+  if (!.dpprior_v2_exit_zero(first_exit) &&
+      isTRUE(input_candidate$valid) &&
+      isTRUE(input_candidate$constraint$raw < -effective_tolerance) &&
+      retry_radius(input_candidate$K)) {
+    checked <- .dpprior_v2_verify_candidate(
+      input_candidate, fit_info, spec, settings, effective_tolerance
+    )
+    if (isTRUE(checked$passed) &&
+        isTRUE(checked$constraint_refined$raw < -effective_tolerance) &&
+        retry_radius(checked$K_loss_refined)) {
+      # A genuine fresh optimization. The original exit code is unchanged.
+      retry_control <- list(maxit = settings$control$maxit,
+        factr = max(1, settings$control$optim_reltol / .Machine$double.eps),
+        ndeps = c(1e-6, 1e-6), pgtol = settings$control$optim_reltol)
+      retry <- .dpprior_v2_capture(stats::optim(
+        par = start_eta, fn = K_objective, method = "L-BFGS-B",
+        lower = rep(settings$log_bounds[[1L]], 2L),
+        upper = rep(settings$log_bounds[[2L]], 2L), control = retry_control
+      ))
+      k <- length(attempts) + 1L
+      opt <- retry$value
+      failed <- inherits(opt, "condition")
+      attempts[[k]] <- .dpprior_v2_make_attempt(
+        "K_only_L-BFGS-B", start = start_eta,
+        bounds = list(lower = rep(settings$log_bounds[[1L]], 2L),
+                      upper = rep(settings$log_bounds[[2L]], 2L)),
+        control = retry_control, exit_code = if (failed) 1L else opt$convergence,
+        message = if (failed) "retry error" else opt$message %||% "retry completed",
+        counts = if (failed) NULL else list(evaluations = unname(opt$counts[["function"]])),
+        objective = if (failed) NA_real_ else opt$value, elapsed = retry$elapsed,
+        warning = retry$warning, error = retry$error, candidate = if (failed) NULL else
+          list(eta = opt$par, a = exp(opt$par[[1L]]), b = exp(opt$par[[2L]]))
+      )
+      if (!failed) add_candidate(.dpprior_v2_hard_candidate(
+        opt$par, "K_only_L-BFGS-B", fit_info, spec, settings$M,
+        effective_tolerance, opt$convergence, k
+      ))
+    }
+  }
 
   scan_started <- proc.time()[["elapsed"]]
   log_a_grid <- sort(unique(c(
@@ -4853,9 +4941,8 @@
   } else {
     candidate$source
   }
-  # Phase 6 selected-order quarantine: the public identity is tied to the
-  # fit-order computation at returned (a,b). Refined values remain only in the
-  # verification record and gate satisfaction/status jointly with this one.
+  # Report the moments at the fitted order and the returned (a, b).
+  # Both orders enter the check of the constraint.
   constraint <- candidate$constraint
   K <- candidate$K
   achieved_K_selected <- list(
@@ -5047,59 +5134,112 @@
 }
 
 
-#' Dual-anchor calibration with a verified hard inequality
+#' Fit a prior subject to a limit on a population weight
 #'
-#' Minimizes the fixed-input-scale cluster-count loss subject to one named
-#' weight inequality. This hard method has no lambda: lambda belongs only to
-#' soft trade-off calibration.
+#' Fit a Gamma prior for the concentration parameter under one weight
+#' restriction. The fit seeks to keep the mean and variance of the occupied
+#' cluster count as close as possible to their targets under the loss
+#' described below.
 #'
-#' @param fit A `DPprior_fit` object retaining positive `a`, positive `b`, `J`,
-#'   and the requested K mean and variance.
-#' @param constraint A named list with `metric`, `relation`, and `bound`.
-#'   Supported metrics are `"wsb_tail"` (requires `threshold`),
-#'   `"wsb_mean"`, `"wsb_quantile"` (requires `probability`), and
-#'   `"wmax_tail_upper"` (requires `threshold`). Relations may be `"<="` or
-#'   `"at_most"`, and `">="` or `"at_least"` except that a certified W-max
-#'   upper bound supports only an at-most safety constraint.
-#' @param constraint_tol Named list containing non-negative `abs` and `rel`
-#'   tolerances. Independent satisfaction uses
-#'   `abs + rel * max(abs(bound), 1e-8)`.
-#' @param M Fit-order Gauss--Laguerre quadrature order, no greater than 256 so
-#'   that a required higher-order verification remains available.
-#' @param M_verify Independent verification order. It must be at least
-#'   `max(2*M, M+40)` and no greater than 512. The default is that required
-#'   minimum.
-#' @param log_bounds Two finite increasing bounds shared by `log(a)` and
-#'   `log(b)`.
-#' @param control Named solver-control list. Supported components are
-#'   `maxit`, `scan_points`, `scan_keep`, `profile_starts`, `root_tol`,
-#'   `optim_reltol`, `penalty`, `boundary_tol`,
-#'   `verification_abs_tol`, `verification_rel_tol`, `perturbation_step`, and
-#'   `perturbation_abs_tol`.
-#' @param allow_approximate Whether to return an independently verified
-#'   feasible scan candidate without successful optimizer evidence. The
-#'   result remains visibly `status = "approximate"` and intrinsically
-#'   `usable = FALSE`; this flag changes return-versus-condition behavior only.
-#' @param ... Must be empty. In particular, supplying `lambda` raises a typed
-#'   invalid-input condition before fitting.
-#'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_dual_hard}
-#'   object for an approved solution. The \code{constraint} extension contains
-#'   the named inequality, achieved metric, signed residual, tolerance, and
-#'   independent satisfaction certificate. Certified infeasibility, unknown
-#'   feasibility, and an unapproved approximate result raise a typed condition
-#'   whose \code{condition$result} contains the complete canonical object.
+#' @param fit The original count fit, for example from [DPprior_fit()].
+#'   Use a complete, verified and usable A2 fit with positive Gamma shape
+#'   and rate. A fit with scope `"fit_only"` qualifies if all three flags
+#'   are true. A fit with failed diagnostics does not. Start each comparison
+#'   from the original count fit, even after a previous weight adjustment.
+#' @param constraint A named list giving the `metric`, `relation` and
+#'   `bound`. By default a randomly drawn unit may have at most a 0.30
+#'   probability of belonging to a component with more than half the
+#'   population weight. See Details for the other choices.
+#' @param constraint_tol A named list of absolute (`abs`) and relative
+#'   (`rel`) tolerances. Each ranges from 0 to `1e-6` and defaults to `1e-6`.
+#' @param M Number of Gauss-Laguerre nodes for fitting, an integer from
+#'   10 to 256. The default is 80.
+#' @param M_verify Number of nodes for verification, from
+#'   `max(2 * M, M + 40)` to 512. The default is this lower limit.
+#' @param M_v Deprecated name for `M_verify`. Supply the order only once.
+#' @param log_bounds Two increasing finite limits for both the log shape
+#'   and log rate. The defaults are -15 and 15. Both starting values
+#'   on the log scale must fall within these limits.
+#' @param control Named list of optional settings for the search
+#'   (`maxit`, `scan_points`, `scan_keep`, `profile_starts`, `root_tol`,
+#'   `optim_reltol`, `penalty`, `boundary_tol`). The remaining
+#'   settings control verification (`verification_abs_tol`,
+#'   `verification_rel_tol`) and perturbation checks (`perturbation_step`,
+#'   `perturbation_abs_tol`).
+#' @param allow_approximate If `TRUE`, return an approximate solution for
+#'   inspection, including a feasible point for which the optimizer did
+#'   not establish convergence. It remains unusable. The default is to
+#'   signal an error for such a result.
+#' @param ... Must be empty. Supplying `lambda` here gives an input error.
+#'   For a trade-off, use [DPprior_dual_soft()].
 #'
 #' @details
-#' The signed residual is `achieved - bound` for an at-most constraint and
-#' `bound - achieved` for an at-least constraint. Thus feasibility always has
-#' the auditable form `constraint_residual <= constraint_tolerance$effective`.
-#' `constraint_satisfied` is set only from a fresh higher-order calculation;
-#' optimizer exit codes are never treated as constraint evidence.
-#' Decision-ready use requires the returned object's mode-specific contract
-#' together with \code{usable = TRUE} and \code{verified = TRUE}.
+#' The size-biased weight is the population share of the component to
+#' which a randomly drawn unit belongs. The default concerns this share.
+#' The largest share in a sample of `fit$J` units answers a different
+#' question.
 #'
-#' @family elicitation
+#' Use one of the following values for `metric`.
+#'
+#' * `"wsb_tail"` gives the probability that the size-biased weight exceeds
+#'   `threshold`.
+#' * `"wsb_mean"` gives the expected size-biased weight.
+#' * `"wsb_quantile"` gives its quantile at `probability` (or `prob`).
+#' * `"wmax_tail_upper"` uses the upper bound from [wmax_tail_bounds()]
+#'   for the probability that any component exceeds `threshold`.
+#'   This bound can establish only an upper limit on that probability.
+#'   Asking for a lower limit with this metric raises an error.
+#'
+#' Use `"<="` or `"at_most"` for an upper limit and `">="` or `"at_least"`
+#' for a lower limit. Give `bound` and any required `threshold` or
+#' `probability` as single numbers between 0 and 1, inclusive.
+#'
+#' The loss is the sum of the squared differences between the fitted
+#' and target count moments. Before squaring, each difference is divided
+#' by the larger of one and the absolute value of its target. These
+#' scales stay fixed throughout the search.
+#'
+#' @return A `DPprior_dual_hard` object inheriting from `DPprior_fit`.
+#'   The result uses `dpprior.result/2`. Compare `achieved$K` with
+#'   `target$K$implied` and read the fitted weight statistic in
+#'   `achieved$weight$value`. The `constraint` list
+#'   reports the direction, residual, tolerance and result of the check.
+#'   An error reporting infeasibility, uncertain feasibility or an
+#'   approximate solution carries the result in `condition$result`.
+#'   Failure to find a feasible point alone leaves feasibility unresolved.
+#'
+#' @section Reading the constraint:
+#' For an upper limit the residual is the fitted value minus the bound.
+#' For a lower limit the sign is reversed. The higher-order check sets
+#' `constraint$satisfied` using the residual and the tolerance
+#' `abs + rel * max(abs(bound), 1e-8)`. A residual at or below that
+#' tolerance satisfies the inequality.
+#'
+#' Read `scope` in `as.data.frame()` along with `complete`, `verified`
+#' and `usable`. A verified hard fit has scope `"sensitivity_only"`, even
+#' when the constraint is inactive. Use it for sensitivity analysis to
+#' see how the weight restriction changes the prior. Verification alone
+#' does not justify adopting it as the primary prior.
+#'
+#' When the fitted value is at the limit, `constraint$active` can be true
+#' and `status` can be `"boundary"`.
+#' If the search reaches a limit on the log shape or log rate, a scope
+#' of `boundary_review` calls for reviewing those limits before refitting.
+#' Such a result is unusable even if the inequality is satisfied.
+#'
+#' @examples
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, M = 160)
+#' hard <- DPprior_dual_hard(count, M = 160)
+#' hard$constraint[c("satisfied", "active", "residual")]
+#' as.data.frame(hard)[c("scope", "status", "complete", "verified", "usable")]
+#' # Compare the original target of five clusters with the fitted mean
+#' # under the default probability limit of 0.30.
+#' c(target = count$target$K$implied$mean, fitted = hard$achieved$K$mean)
+#'
+#' @seealso [prob_wsb_exceeds()]
+#'
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_dual_hard <- function(
     fit,
@@ -5113,7 +5253,14 @@ DPprior_dual_hard <- function(
     log_bounds = .LOG_BOUNDS_DEFAULT,
     control = list(),
     allow_approximate = FALSE,
-    ...) {
+    ..., M_v = NULL) {
+  .dp_dual_check_orders(
+    match.call(definition = function(...) NULL),
+    c(M = !missing(M), M_verify = !missing(M_verify),
+      log_bounds = !missing(log_bounds), control = !missing(control),
+      allow_approximate = !missing(allow_approximate)),
+    soft = FALSE
+  )
   dots <- match.call(expand.dots = FALSE)$...
   if (!is.null(dots) && length(dots)) {
     dot_names <- names(dots)
@@ -5137,10 +5284,11 @@ DPprior_dual_hard <- function(
   fit_info <- .dpprior_v2_normalize_fit(fit)
   .dpprior_v2_require_decision_ready_fit(fit_info, mode = "hard")
   spec <- .dpprior_v2_normalize_weight_spec(constraint, mode = "hard")
+  if (!missing(M_v)) M_verify <- M_v
   settings <- .dpprior_v2_normalize_hard_controls(
     constraint_tol, M, M_verify, log_bounds, control, allow_approximate
   )
-  start_eta <- log(c(fit_info$a, fit_info$b))
+  start_eta <- .dp_box_log(c(fit_info$a, fit_info$b), settings$log_bounds)
   if (any(start_eta < settings$log_bounds[[1L]]) ||
       any(start_eta > settings$log_bounds[[2L]])) {
     .dpprior_v2_abort_invalid(
@@ -5158,6 +5306,7 @@ DPprior_dual_hard <- function(
 
   backend_result <- .dpprior_v2_hard_backend(fit_info, spec, settings)
   result <- .dpprior_v2_hard_canonical_result(backend_result)
+  result <- .dp_attach_origin(result, fit)
   raw_result <- unclass(result)
   return_policy <- .dpprior_v2_hard_return_policy(
     raw_result[["status", exact = TRUE]], settings$allow_approximate

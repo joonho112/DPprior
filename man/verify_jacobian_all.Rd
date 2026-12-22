@@ -1,23 +1,27 @@
 % Please edit documentation in R/07_jacobian.R
 \name{verify_jacobian_all}
 \alias{verify_jacobian_all}
-\title{Run All Module 07 Verification Tests}
+\title{Run the score, Jacobian, and Newton checks}
 \usage{
 verify_jacobian_all(verbose = TRUE)
 }
 \arguments{
-\item{verbose}{Logical; if TRUE, print detailed results.}
+\item{verbose}{If \code{TRUE}, print each comparison and the Newton iterates.}
 }
 \value{
-Logical; TRUE if all tests pass.
+\code{TRUE} invisibly if all checks pass for these cases,
+otherwise \code{FALSE} invisibly.
 }
 \description{
-Comprehensive verification suite for the score-based Jacobian module.
+Check the mean of each Gamma score at three parameter pairs and
+compare Jacobians with finite differences at four settings.
+The remaining checks compare count moments to \code{\link[=exact_K_moments]{exact_K_moments()}}
+within \code{1e-10}, inspect conditioning on the log scale, and try
+matching a mean of five and variance of eight for 50 units.
 }
 \examples{
 \dontrun{
-verify_jacobian_all()
-
+DPprior:::verify_jacobian_all()
 }
 }
 \keyword{internal}

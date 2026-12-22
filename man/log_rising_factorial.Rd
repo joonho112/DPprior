@@ -1,39 +1,36 @@
 % Please edit documentation in R/04_pmf_conditional.R
 \name{log_rising_factorial}
 \alias{log_rising_factorial}
-\title{Log Rising Factorial (Pochhammer Symbol)}
+\title{Logarithm of the rising factorial}
 \usage{
 log_rising_factorial(alpha, J)
 }
 \arguments{
-\item{alpha}{Numeric; concentration parameter (must be positive scalar).}
+\item{alpha}{A single finite, positive concentration.}
 
-\item{J}{Integer; number of terms (must be >= 1).}
+\item{J}{Number of factors, an integer from 1 to 500.}
 }
 \value{
-Numeric; \eqn{\log(\alpha)_J}.
+A single number, \eqn{\log\{(\alpha)_J\}}{log((alpha)_J)}.
 }
 \description{
-Computes the logarithm of the rising factorial (Pochhammer symbol)
-\eqn{(\alpha)_J = \alpha(\alpha+1)\cdots(\alpha+J-1)}.
+Compute the natural logarithm of the rising factorial (Pochhammer
+symbol) \eqn{(\alpha)_J=\alpha(\alpha+1)\cdots(\alpha+J-1)}{(alpha)_J = alpha * (alpha+1) * ... * (alpha+J-1)}.
 }
 \details{
-Although the identity
-\deqn{\log(\alpha)_J = \log\Gamma(\alpha+J) - \log\Gamma(\alpha)}
-is exact, subtracting the two log-gamma values loses accuracy when
-\eqn{\alpha} is large relative to \eqn{J}. The implementation instead uses
-finite sums with \code{log1p()} corrections, choosing the algebraically
-equivalent branch whose ratios are small.
+The identity
+\deqn{\log\{(\alpha)_J\}=\log\Gamma(\alpha+J)-\log\Gamma(\alpha)}{log((alpha)_J) = log Gamma(alpha+J) - log Gamma(alpha)}
+can lose precision when evaluated by subtraction at large \code{alpha}.
+Instead the calculation sums logarithms. For \code{alpha >= J} it
+factors \code{alpha} out of each term and uses \code{log1p(r / alpha)} for
+\code{r} from 1 to \code{J - 1}. Otherwise it factors out \code{r} and uses
+\code{log1p(alpha / r)}. A single factor gives \code{log(alpha)}.
 }
 \examples{
 \dontrun{
-# (2)_3 = 2 * 3 * 4 = 24
-exp(log_rising_factorial(2, 3))
-
-# (1)_5 = 5!
-exp(log_rising_factorial(1, 5))
+exp(DPprior:::log_rising_factorial(2, 3))  # 2 * 3 * 4
+exp(DPprior:::log_rising_factorial(1, 5))
 factorial(5)
-
 }
 }
 \keyword{internal}

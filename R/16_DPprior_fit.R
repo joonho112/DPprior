@@ -10,10 +10,13 @@
 # spine; compatibility views are never an input to a decision below.
 
 
-#' Convert a qualitative confidence level to a variance inflation factor
+#' Choose a variance multiplier from a confidence rating
 #'
-#' @param confidence One of low, medium, or high.
-#' @return The corresponding variance inflation factor.
+#' The rating describes how closely the investigator expects the count of
+#' occupied clusters to concentrate around its target mean.
+#'
+#' @param confidence One of `"low"`, `"medium"`, or `"high"`.
+#' @return The multiplier 5, 2.5, or 1.5, respectively.
 #' @keywords internal
 confidence_to_vif_fit <- function(confidence) {
   choices <- c("low", "medium", "high")
@@ -24,11 +27,15 @@ confidence_to_vif_fit <- function(confidence) {
 }
 
 
-#' Convert a variance inflation factor to a K variance
+#' Calculate the target variance of the cluster count
 #'
-#' @param mu_K Target mean.
-#' @param vif Variance inflation factor.
-#' @return vif times mu_K minus one.
+#' The multiplier applies to the mean count in excess of one.
+#' For example, a mean of 5 and a multiplier of 2.5 give a variance of 10.
+#'
+#' @param mu_K Target mean number of occupied clusters. One finite number.
+#' @param vif One finite multiplier. If it is at most 1, the function warns
+#'   and uses 1.01.
+#' @return The target variance, `vif * (mu_K - 1)`, after any substitution.
 #' @keywords internal
 vif_to_variance_fit <- function(mu_K, vif) {
   if (!.dpprior_is_plain_numeric(mu_K) || length(mu_K) != 1L ||
@@ -199,6 +206,7 @@ vif_to_variance_fit <- function(mu_K, vif) {
   request_names <- names(raw[["request", exact = TRUE]])
   if (identical(kind, "pmf")) return("strict_pmf")
   if (identical(kind, "interval")) return("interval")
+  if (identical(kind, "moments") && "K_interval" %in% request_names) return("interval_moments")
   if (identical(kind, "cv")) return("coefficient_of_variation")
   if ("confidence" %in% request_names) return("qualitative_confidence")
   "direct_variance"
@@ -243,8 +251,9 @@ vif_to_variance_fit <- function(mu_K, vif) {
   requested_raw <- .dpprior_fit_exact_raw(requested)
   identical(backend_raw[["J", exact = TRUE]],
             requested_raw[["J", exact = TRUE]]) &&
-    identical(backend_raw[["implied", exact = TRUE]],
-              requested_raw[["implied", exact = TRUE]]) &&
+    .dp_equal_moment_fields(backend_raw[["implied", exact = TRUE]],
+                            requested_raw[["implied", exact = TRUE]],
+                            c("mean", "variance")) &&
     identical(backend_raw[["pmf", exact = TRUE]],
               requested_raw[["pmf", exact = TRUE]])
 }
@@ -323,6 +332,16 @@ vif_to_variance_fit <- function(mu_K, vif) {
   raw <- .dpprior_fit_exact_raw(fit)
   target_K <- .dpprior_fit_require_target(target_K, raw[["J", exact = TRUE]])
 
+  if (.dp_is_profile(raw)) {
+    return(.dp_profile_rebind(raw, target_K, wrapper_resource, diagnostics))
+  }
+  supplement <- raw[["integration", exact = TRUE]]
+  if (!is.null(supplement)) {
+    raw <- unclass(.dp_integration_view(fit))
+    if (identical(wrapper_resource$contract, "canonical_dpprior.result/2_integration"))
+      wrapper_resource$contract <- "canonical_dpprior.result/1_passthrough"
+  }
+
   compatibility <- raw[["compatibility", exact = TRUE]]
   aliases <- compatibility[["top_level_aliases", exact = TRUE]]
   alias_names <- names(aliases)
@@ -393,13 +412,12 @@ vif_to_variance_fit <- function(mu_K, vif) {
     extension = extension
   )
   rebuilt <- .dpprior_append_compatibility_v2(
-    rebuilt,
+    rebuilt, integration_pending = !is.null(supplement),
     aliases = aliases,
     views = compatibility[["views", exact = TRUE]],
     deprecations = compatibility[["deprecations", exact = TRUE]]
   )
-  .dpprior_validate_result_v1(rebuilt)
-  rebuilt
+  .dp_with_integration(rebuilt, supplement)
 }
 
 
@@ -407,13 +425,14 @@ vif_to_variance_fit <- function(mu_K, vif) {
                                       requested_dispatch,
                                       wrapper_resource) {
   fit <- .dpprior_require_schema(fit, kind = "fit", allow_legacy = FALSE)
+  fit <- .dp_direct_calculation(fit)
   raw <- .dpprior_fit_exact_raw(fit)
   expected_mode <- switch(
     requested_dispatch,
     A1 = "a1_proxy", `A2-MN` = "a2_moment", `A2-KL` = "a2_kl"
   )
   method_ok <- if (identical(requested_dispatch, "A2-MN")) {
-    raw[["method", exact = TRUE]] %in% c("A2-MN", "A2-MN+NM")
+    raw[["method", exact = TRUE]] %in% c("A2-MN", "A2-MN+NM", "A2-MN+profile")
   } else {
     identical(raw[["method", exact = TRUE]], requested_dispatch)
   }
@@ -455,7 +474,8 @@ vif_to_variance_fit <- function(mu_K, vif) {
     }
     if (!identical(.dpprior_fit_target_route(requested_target),
                    "direct_variance") ||
-        !identical(before, requested_raw[["used", exact = TRUE]]) ||
+        !.dp_equal_moment_fields(before, requested_raw[["used", exact = TRUE]],
+                                 c("mu_K", "var_K")) ||
         !identical(projection[["policy", exact = TRUE]], "nearest") ||
         !isTRUE(projection[["opt_in", exact = TRUE]])) {
       .dpprior_fit_abort(
@@ -630,78 +650,16 @@ vif_to_variance_fit <- function(mu_K, vif) {
   a <- parameters[["a", exact = TRUE]]
   b <- parameters[["b", exact = TRUE]]
   J <- raw[["J", exact = TRUE]]
-  K_evidence <- .get_K_pmf_support(
-    J, a, b, M = M_selected, M_verify = M_verification,
-    abs_tol = authority[["absolute_tolerance", exact = TRUE]],
-    rel_tol = authority[["relative_tolerance", exact = TRUE]]
+  truth <- .diagnostic_canonical_truth(
+    parameters, J, M_selected, M_verification,
+    authority[["absolute_tolerance"]], authority[["relative_tolerance"]]
   )
-  selected_pmf <- unname(as.numeric(K_evidence[["pmf", exact = TRUE]]))
-  verifier_pmf <- unname(as.numeric(
-    K_evidence[["verification_pmf", exact = TRUE]]
-  ))
-  selected_K <- .dpprior_target_pmf_moments(selected_pmf)
-  verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, M_verification))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_selected)),
-    variance = as.numeric(var_rho(a, b, M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_verification)),
-    variance = as.numeric(var_rho(a, b, M_verification))
-  )
-  delta <- c(
-    K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
-    K.variance = abs(
-      selected_K[["variance"]] - verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = sum(abs(selected_pmf - verifier_pmf)),
-    weights.mean = abs(selected_weight - verifier_weight),
-    coclustering.mean = abs(
-      selected_rho[["mean"]] - verifier_rho[["mean"]]
-    ),
-    coclustering.variance = abs(
-      selected_rho[["variance"]] - verifier_rho[["variance"]]
-    )
-  )
-  scalar_tolerance <- function(selected, verifier) {
-    authority[["absolute_tolerance", exact = TRUE]] +
-      authority[["relative_tolerance", exact = TRUE]] *
-      max(abs(selected), abs(verifier), 1)
-  }
-  tolerance <- c(
-    K.mean = scalar_tolerance(
-      selected_K[["mean"]], verifier_K[["mean"]]
-    ),
-    K.variance = scalar_tolerance(
-      selected_K[["variance"]], verifier_K[["variance"]]
-    ),
-    K.pmf_l1 = authority[["absolute_tolerance", exact = TRUE]] +
-      authority[["relative_tolerance", exact = TRUE]],
-    weights.mean = scalar_tolerance(selected_weight, verifier_weight),
-    coclustering.mean = scalar_tolerance(
-      selected_rho[["mean"]], verifier_rho[["mean"]]
-    ),
-    coclustering.variance = scalar_tolerance(
-      selected_rho[["variance"]], verifier_rho[["variance"]]
-    )
-  )
-  passed <- c(
-    alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
-              tolerance[c("K.mean", "K.variance", "K.pmf_l1")]) &&
-      abs(sum(selected_pmf) - 1) <=
-        authority[["pmf_mass_tolerance", exact = TRUE]] &&
-      abs(sum(verifier_pmf) - 1) <=
-        authority[["pmf_mass_tolerance", exact = TRUE]],
-    weights = delta[["weights.mean"]] <= tolerance[["weights.mean"]],
-    coclustering = all(delta[c(
-      "coclustering.mean", "coclustering.variance"
-    )] <= tolerance[c(
-      "coclustering.mean", "coclustering.variance"
-    )])
-  )
+  authority$evidence <- truth$evidence
+  selected_K <- truth$selected$K
+  selected_pmf <- selected_K$pmf
+  selected_weight <- truth$selected$weights$mean
+  selected_rho <- truth$selected$coclustering
+  passed <- truth$component_pass
   status <- ifelse(passed, "converged", "approximate")
   usable <- passed | (!passed & allow_approximate)
 
@@ -816,14 +774,16 @@ vif_to_variance_fit <- function(mu_K, vif) {
     error = function(error) error
   )
   if (inherits(diagnostics, "condition")) {
-    if (inherits(diagnostics, "dpprior_condition")) stop(diagnostics)
+    if (inherits(diagnostics, "dpprior_diagnostics_error") &&
+        identical(diagnostics[["result"]], fit)) stop(diagnostics)
     .dpprior_fit_abort(
       paste("Fit-attached diagnostics failed:", conditionMessage(diagnostics)),
       "fit_diagnostics_computation_failed",
       "dpprior_diagnostics_computation_error",
       result = fit, action = "inspect_parameters_and_quadrature_orders",
       cause = list(
-        class = class(diagnostics)[[1L]], message = conditionMessage(diagnostics)
+        class = class(diagnostics)[[1L]], code = diagnostics[["code"]],
+        message = conditionMessage(diagnostics)
       )
     )
   }
@@ -919,63 +879,129 @@ vif_to_variance_fit <- function(mu_K, vif) {
 }
 
 
-#' Fit a Gamma hyperprior from an occupied-cluster target
+#' Fit a Gamma prior for the concentration parameter
 #'
-#' \code{DPprior_fit()} constructs one canonical \eqn{K_J} target, or accepts
-#' one from \code{\link{DPprior_target_K}}, dispatches to A1, A2-MN, or A2-KL,
-#' and returns the numerical producer's native canonical result without
-#' flattening or reinterpreting its evidence.
+#' Specify how many clusters the `J` units in a study might occupy.
+#' With a target mean and variance, the default method (A2-MN) seeks
+#' a Gamma prior that matches those moments at the specified `J`.
+#' With a target distribution, the default method (A2-KL) minimizes
+#' the Kullback-Leibler divergence from the target to the fitted
+#' distribution numerically.
 #'
-#' @param J Integer design size. When \code{target_K} is supplied, \code{J}
-#'   must match the target exactly.
-#' @param mu_K,var_K Optional direct target mean and variance.
-#' @param confidence Optional \code{"low"}, \code{"medium"}, or
-#'   \code{"high"} qualitative uncertainty route.
-#' @param method One of \code{"A2-MN"}, \code{"A1"}, or \code{"A2-KL"}.
-#' @param target_pmf Optional strict target PMF on \eqn{1,\ldots,J}.
-#' @param check_diagnostics Whether to attach freshly verified canonical
-#'   diagnostics.
-#' @param warn_dominance Deprecated first-size-biased-weight warning adapter.
-#' @param M Selected quadrature order.
-#' @param verbose Whether the numerical producer prints progress.
-#' @param warning_policy Optional ordinary list with exact canonical fields
-#'   \code{estimand}, \code{direction}, \code{weight_threshold}, and
-#'   \code{action_threshold}. The legacy \code{threshold} field is accepted
-#'   here and normalized immediately for compatibility.
-#' @param a1_projection A1 projection policy: \code{"error"} or an explicit
-#'   opt-in to \code{"nearest"}.
-#' @param cv_K Optional coefficient of variation \eqn{SD(K_J)/E(K_J)}.
-#' @param K_interval Optional canonical interval-target specification.
-#' @param target_K Optional validated \code{dpprior.target/1} K target. It
-#'   cannot be combined with scalar target arguments.
+#' @param J Number of units to be clustered, up to 500. Use the same
+#'   `J` as in `target_K`. At least three units are needed to identify
+#'   both Gamma parameters from the cluster count.
+#' @param mu_K,var_K Target mean and variance of the number of occupied
+#'   clusters. If only the mean is supplied, `confidence = "medium"`
+#'   determines the variance.
+#' @param confidence One of `"low"`, `"medium"`, or `"high"`. These multiply
+#'   `mu_K - 1` by 5, 2.5, or 1.5, respectively, to obtain the target
+#'   variance. Omit this argument when specifying uncertainty another way.
+#' @param method Use `"A2-MN"` to match moments, `"A1"` for approximate
+#'   starting values, or `"A2-KL"` to fit a distribution. If the target
+#'   contains a probability mass function, only `"A2-KL"` applies.
+#' @param target_pmf Probabilities for counts 1 through `J`.
+#'   See [DPprior_target_K()] for allowed forms.
+#' @param check_diagnostics If `TRUE`, also check the implied distributions
+#'   of the concentration parameter, the count, and the weights.
+#' @param warn_dominance Deprecated. Use `warning_policy` instead.
+#' @param M Number of quadrature nodes, an integer of at least 10 (default
+#'   80). For either A2 method or when requesting diagnostics, use at most
+#'   256. Verification requires at least `max(2 * M, M + 40)` nodes and
+#'   allows at most 512. Specifying `M` disables the automatic retry below.
+#' @param verbose If `TRUE`, print progress during fitting.
+#' @param warning_policy Optional list with exactly four entries in this
+#'   order. Name them `estimand`, `direction`, `weight_threshold`, and
+#'   `action_threshold`. See [DPprior_diagnostics()] for the allowed
+#'   values. The rule requires `check_diagnostics = TRUE`. For older
+#'   calls using `threshold` in place of `weight_threshold`, this function
+#'   accepts the four entries in any order. For the direction printed
+#'   in a warning, see Interpreting warnings below.
+#' @param a1_projection For A1 only. The default `"error"` rejects an
+#'   infeasible target. For a variance at or below `mu_K - 1`, use
+#'   `"nearest"` with a directly specified `var_K` to allow an adjustment.
+#'   The adjusted variance must still be feasible for `J`.
+#' @param cv_K Target standard deviation divided by the expected count.
+#' @param K_interval List specifying an interval for the count. See
+#'   [DPprior_target_K()] for the interpretation of each family.
+#' @param target_K A target made by [DPprior_target_K()]. When supplied,
+#'   omit all the other arguments that specify the count target.
 #' @param ... Must be empty.
 #'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_fit} object.
-#'   Use \code{parameters$a} and \code{parameters$b} for the Gamma shape and
-#'   rate; \code{target$K}, \code{achieved}, and \code{residuals} for the
-#'   scientific claim; and \code{computation}, \code{verification}, and
-#'   \code{provenance} for its audit trail. A result is decision-ready only
-#'   when its mode-specific contract and \code{status}, \code{usable}, and
-#'   \code{verified} fields permit that use. If a backend signals a typed
-#'   calibration condition, the canonical target or result is retained in
-#'   \code{condition$result}.
-#'
 #' @details
-#' Supply exactly one uncertainty route: direct \code{var_K},
-#' \code{confidence}, \code{cv_K}, \code{K_interval}, or
-#' \code{target_pmf}. A pre-built \code{target_K} is an alternative to all
-#' scalar target arguments. Compatibility aliases are non-authoritative; new
-#' code should use the canonical nested fields.
+#' At a fixed `J`, choose one way to express uncertainty. For example,
+#' `mu_K = 5` with medium confidence gives a variance of 10. To ask
+#' for a variance of 8 instead, supply `var_K = 8` and omit `confidence`.
+#' If the number of units changes, reconsider the target and repeat the
+#' calibration. With just two units, the count takes only two values
+#' and its mean determines its variance.
+#'
+#' A1 gives an approximation. A2-MN refines the starting values at the
+#' study's sample size. Output marked `"A2-MN+profile"` or `"A2-MN+NM"`
+#' identifies the alternative numerical method used to match the same
+#' moments. See [DPprior_a2_newton()].
+#'
+#' If an A2-MN fit with low confidence passes its
+#' checks but a subsequent diagnostic fails the numerical approximation
+#' check, the function can retry once with 160 nodes and verify with 320.
+#' This retry requires that `M` was omitted. If the result is named
+#' `fit`, inspect the first attempt in `fit$request_state$previous`.
+#'
+#' For A2-KL with a moment target, the function constructs a discrete
+#' distribution from a scaled chi-squared variable. Convergence alone
+#' does not establish a global minimum. Inspect the fitted probabilities
+#' and the search limits, particularly when the objective is nearly flat.
+#' See [DPprior_a2_kl()] for control of the search.
+#'
+#' @section Interpreting warnings:
+#' For `estimand = "W_SB"` the probability is always that the weight
+#' **exceeds** `weight_threshold`. The direction compares this probability
+#' with `action_threshold`. With `direction = "below"`, the warning from
+#' this function in version 3.0.0 prints the wrong sign inside the
+#' probability. For example, at `J = 50`, `mu_K = 5` and `var_K = 8`,
+#' the probability of exceeding 0.5 is about 0.4815. A warning at an
+#' action threshold of 0.5 means that 0.4815 is below 0.5.
+#' Check the probability with [prob_wsb_exceeds()]. For `"W_max"` the
+#' policy here reports `"indeterminate"`. Use [prob_wmax_exceeds()]
+#' to examine that probability separately.
+#'
+#' @return A `DPprior_fit` object. For a fit named `fit`, inspect
+#'   `as.data.frame(fit)`. The `status` column describes how the computation
+#'   ended. The `scope` column tells which part of the analysis the checks
+#'   cover. The `complete` flag indicates whether the request was completed.
+#'   The `verified` and `usable` flags refer to the result within that scope.
+#'
+#'   Before using a count fit in a model, look for `scope = "verified"`
+#'   and three true flags. An incomplete request cannot supply a checked
+#'   prior. A1 gives starting values (`"initialization_only"`).
+#'   With `check_diagnostics = FALSE`, an A2-MN or A2-KL fit can
+#'   have three true flags with scope `"fit_only"`. You can inspect the
+#'   calibration or use it as the starting point for [DPprior_dual_hard()]
+#'   or [DPprior_dual_soft()]. Repeat the count fit with diagnostics
+#'   before using its parameters in a model.
+#'
+#'   `fit$parameters$a` is the shape and `fit$parameters$b` is the rate.
+#'   Compare `fit$target$K$implied` with `fit$achieved$K` and inspect
+#'   `fit$residuals`. The fields `computation`, `verification`, and
+#'   `provenance` record attempts, checks, and how the target was obtained.
+#'   Use these nested fields in new code. If calibration signals a condition
+#'   caught as `e`, `e$result` may contain the target or a partial result.
 #'
 #' @examples
-#' target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
-#' fit <- DPprior_fit(
-#'   J = 50, target_K = target, method = "A2-MN",
-#'   check_diagnostics = FALSE
-#' )
+#' fit <- DPprior_fit(J = 50, mu_K = 5)
+#' as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
 #' fit$parameters
-#' fit[c("status", "usable", "verified")]
-#' @family elicitation
+#' fit$achieved$K[c("mean", "variance")]
+#'
+#' target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
+#' count <- DPprior_fit(50, target_K = target, check_diagnostics = FALSE)
+#' as.data.frame(count)[c("scope", "complete", "verified", "usable")]
+#'
+#' # At two sites the count cannot identify both parameters.
+#' tryCatch(DPprior_fit(2L, 1.4, 0.24),
+#'          dpprior_inverse_domain_error = function(e) e$code)
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_fit <- function(J, mu_K = NULL, var_K = NULL,
                         confidence = c("medium", "low", "high"),
@@ -989,6 +1015,7 @@ DPprior_fit <- function(J, mu_K = NULL, var_K = NULL,
                         a1_projection = c("error", "nearest"),
                         cv_K = NULL, K_interval = NULL,
                         target_K = NULL, ...) {
+  M_explicit <- !missing(M)
   method_was_missing <- missing(method)
   confidence_explicit <- !missing(confidence)
   projection_explicit <- !missing(a1_projection)
@@ -1121,7 +1148,8 @@ DPprior_fit <- function(J, mu_K = NULL, var_K = NULL,
     target_K <- .dp_target_K(
       J = J, mu_K = mu_K, var_K = var_K,
       confidence = confidence_used, cv_K = cv_K,
-      K_interval = K_interval, target_pmf = target_pmf
+      K_interval = K_interval, target_pmf = target_pmf,
+      inverse = !identical(method, "A1")
     )
     target_K <- .dp_target_K_stop_unusable(target_K)
   }
@@ -1158,6 +1186,19 @@ DPprior_fit <- function(J, mu_K = NULL, var_K = NULL,
   implied <- target_raw[["implied", exact = TRUE]]
   implied_mean <- implied[["mean", exact = TRUE]]
   implied_variance <- implied[["variance", exact = TRUE]]
+  if (J >= 2L && !identical(method, "A1")) {
+    request <- target_raw[["request", exact = TRUE]]
+    if (has_target_pmf) {
+      if (identical(target_argument, "scalar_arguments")) {
+        request <- list(J = J, mu_K = mu_K, var_K = var_K,
+                        target_pmf = target_pmf, K_interval = K_interval)
+      }
+      .dp_assert_inverse_pmf(J, target_raw[["pmf", exact = TRUE]], request)
+    } else if (identical(target_argument, "target_K")) {
+      # Scalar inputs were checked when deriving the requested variance.
+      .dp_assert_inverse(J, implied_mean, implied_variance, request)
+    }
+  }
   if (identical(method, "A1") && identical(a1_projection, "nearest") &&
       implied_variance <= implied_mean - 1 &&
       !identical(.dpprior_fit_target_route(target_K), "direct_variance")) {
@@ -1183,97 +1224,107 @@ DPprior_fit <- function(J, mu_K = NULL, var_K = NULL,
     )
   }
 
-  wrapper_resource <- .dpprior_fit_wrapper_resource(
-    target_K, target_argument, method_was_missing, requested_method,
-    method, M, check_diagnostics, warning_policy,
-    a1_projection, projection_explicit
-  )
+  attempt <- function(M) {
+    wrapper_resource <- .dpprior_fit_wrapper_resource(
+      target_K, target_argument, method_was_missing, requested_method,
+      method, M, check_diagnostics, warning_policy,
+      a1_projection, projection_explicit
+    )
 
-  backend <- tryCatch(
-    switch(
-      method,
-      A1 = {
-        if (verbose) message("Using A1 closed-form approximation")
-        DPprior_a1(
-          J, implied_mean, implied_variance, projection = a1_projection
-        )
-      },
-      `A2-MN` = {
-        if (verbose) message("Using A2-MN Newton refinement")
-        DPprior_a2_newton(
-          J, implied_mean, implied_variance, M = M, verbose = verbose
-        )
-      },
-      `A2-KL` = {
-        if (verbose) message("Using A2-KL divergence minimization")
-        if (has_target_pmf) {
-          DPprior_a2_kl(
-            J, target = target_raw[["pmf", exact = TRUE]],
-            method = "pmf", M = M, verbose = verbose
+    backend <- tryCatch(
+      switch(
+        method,
+        A1 = {
+          if (verbose) message("Using A1 closed-form approximation")
+          DPprior_a1(
+            J, implied_mean, implied_variance, projection = a1_projection
           )
-        } else {
-          DPprior_a2_kl(
-            J, target = list(
-              mu_K = implied_mean, var_K = implied_variance
-            ),
-            method = "chisq", M = M, verbose = verbose
+        },
+        `A2-MN` = {
+          if (verbose) message("Using A2-MN Newton refinement")
+          DPprior_a2_newton(
+            J, implied_mean, implied_variance, M = M, verbose = verbose
           )
+        },
+        `A2-KL` = {
+          if (verbose) message("Using A2-KL divergence minimization")
+          if (has_target_pmf) {
+            DPprior_a2_kl(
+              J, target = target_raw[["pmf", exact = TRUE]],
+              method = "pmf", M = M, verbose = verbose
+            )
+          } else {
+            DPprior_a2_kl(
+              J, target = list(
+                mu_K = implied_mean, var_K = implied_variance
+              ),
+              method = "chisq", M = M, verbose = verbose
+            )
+          }
         }
-      }
-    ),
-    error = function(error) error
-  )
-  if (inherits(backend, "condition")) {
-    .dpprior_fit_resignal_backend(
-      backend, target_K, method, wrapper_resource
+      ),
+      error = function(error) error
     )
-  }
-
-  fit <- tryCatch(
-    .dpprior_fit_bind_backend(backend, target_K, method, wrapper_resource),
-    error = function(error) error
-  )
-  if (inherits(fit, "condition")) {
-    if (inherits(fit, "dpprior_fit_error")) stop(fit)
-    .dpprior_fit_abort(
-      paste("Backend canonical cross-binding failed:", conditionMessage(fit)),
-      "backend_schema_binding_failed", "dpprior_backend_contract_error",
-      result = target_K, action = "use_a_current_canonical_backend",
-      cause = list(
-        class = class(fit)[[1L]],
-        code = fit[["code", exact = TRUE]] %||% "unknown",
-        message = conditionMessage(fit)
-      )
-    )
-  }
-
-  fit <- .dpprior_fit_stop_unusable_backend(fit, method)
-
-  if (check_diagnostics) {
-    fit <- .dpprior_fit_attach_diagnostics(fit, M, warning_policy)
-  }
-  .dpprior_validate_result_v1(fit)
-
-  if (check_diagnostics) {
-    diagnostics <- .dpprior_fit_exact_raw(fit)[["diagnostics", exact = TRUE]]
-    warnings <- diagnostics[["warnings", exact = TRUE]]
-    if (length(warnings)) {
-      .dpprior_warn(
-        warnings[[1L]],
-        c("dpprior_diagnostic_policy_warning", "dpprior_estimand_warning"),
-        "warning_policy", warning_policy,
-        "explicit estimand-specific user policy", "policy_triggered"
+    if (inherits(backend, "condition")) {
+      .dpprior_fit_resignal_backend(
+        backend, target_K, method, wrapper_resource
       )
     }
+
+    fit <- tryCatch(
+      .dpprior_fit_bind_backend(backend, target_K, method, wrapper_resource),
+      error = function(error) error
+    )
+    if (inherits(fit, "condition")) {
+      if (inherits(fit, "dpprior_fit_error")) stop(fit)
+      .dpprior_fit_abort(
+        paste("Backend canonical cross-binding failed:", conditionMessage(fit)),
+        "backend_schema_binding_failed", "dpprior_backend_contract_error",
+        result = target_K, action = "use_a_current_canonical_backend",
+        cause = list(
+          class = class(fit)[[1L]],
+          code = fit[["code", exact = TRUE]] %||% "unknown",
+          message = conditionMessage(fit)
+        )
+      )
+    }
+
+    # The profile fit has already been verified at the backend. Until the
+    # requested components are attached its outward-facing flags stay false.
+    pending_profile <- check_diagnostics && .dp_is_profile(unclass(fit)) &&
+      isTRUE(unclass(fit)$verification$passed) && is.null(unclass(fit)[["diagnostics"]])
+    if (!pending_profile) fit <- .dpprior_fit_stop_unusable_backend(fit, method)
+
+    if (check_diagnostics) {
+      fit <- .dpprior_fit_attach_diagnostics(fit, M, warning_policy)
+    }
+    .dpprior_validate_result_v1(fit)
+
+    if (check_diagnostics) {
+      diagnostics <- .dpprior_fit_exact_raw(fit)[["diagnostics", exact = TRUE]]
+      warnings <- diagnostics[["warnings", exact = TRUE]]
+      if (length(warnings)) {
+        .dpprior_warn(
+          warnings[[1L]],
+          c("dpprior_diagnostic_policy_warning", "dpprior_estimand_warning"),
+          "warning_policy", warning_policy,
+          "explicit estimand-specific user policy", "policy_triggered"
+        )
+      }
+    }
+    fit
   }
-  fit
+  .dp_run_request(attempt, M, M_explicit)
 }
 
 
-#' Verify the canonical DPprior_fit wrapper
+#' Check the structure of an A1 fit
 #'
-#' @param verbose Whether to print a success message.
-#' @return Invisibly TRUE.
+#' Fit the starting approximation for 20 units, a mean count of 4 and
+#' a variance of 8. The check skips diagnostics.
+#'
+#' @param verbose If `TRUE`, report success.
+#' @return Invisible `TRUE` on success. A failed check raises an error.
 #' @keywords internal
 verify_DPprior_fit <- function(verbose = TRUE) {
   verbose <- .dpprior_validate_control(verbose, "verbose", type = "logical")

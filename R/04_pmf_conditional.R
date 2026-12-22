@@ -39,18 +39,28 @@
 # Internal Validation Helpers
 # =============================================================================
 
-#' Validate Precomputed Log-Stirling Matrix Size
+#' Check the Stirling table for one cluster count distribution
 #'
-#' Checks that the log-Stirling matrix is properly formatted and large enough
-#' for the given sample size J.
+#' Check the table before using its row for `J` units. Entries in
+#' row `J + 1` and columns 2 through `J + 1` must be finite. These
+#' columns correspond to the possible counts 1 through `J`.
 #'
-#' @param J Sample size (integer >= 1).
-#' @param logS Pre-computed log-Stirling matrix from \code{compute_log_stirling()}.
+#' @param J A previously validated number of units from 1 to 500.
+#' @param logS A square numeric matrix from [compute_log_stirling()].
 #'
-#' @return Invisible \code{TRUE} if validation passes.
+#' @return `TRUE`, invisibly. A missing, nonsquare or undersized table
+#'   or a nonfinite entry in the required part of the row raises an
+#'   error. This check does not recompute the Stirling numbers.
 #'
 #' @keywords internal
 .check_logS_size <- function(J, logS) {
+  if (missing(logS)) {
+    .dpprior_abort_invalid(
+      "logS is required. Supply logS = compute_log_stirling(J).",
+      c("dpprior_stirling_table_error", "dpprior_missing_error"),
+      "logS", NULL, "compute_log_stirling(J)", "missing_logS"
+    )
+  }
   if (!is.matrix(logS) || !is.numeric(logS)) {
     .dpprior_abort_invalid(
       "logS must be a numeric matrix returned by compute_log_stirling()",
@@ -92,33 +102,30 @@
 # Rising Factorial (Pochhammer Symbol)
 # =============================================================================
 
-#' Log Rising Factorial (Pochhammer Symbol)
+#' Logarithm of the rising factorial
 #'
-#' Computes the logarithm of the rising factorial (Pochhammer symbol)
-#' \eqn{(\alpha)_J = \alpha(\alpha+1)\cdots(\alpha+J-1)}.
+#' Compute the natural logarithm of the rising factorial (Pochhammer
+#' symbol) \eqn{(\alpha)_J=\alpha(\alpha+1)\cdots(\alpha+J-1)}{(alpha)_J = alpha * (alpha+1) * ... * (alpha+J-1)}.
 #'
-#' @param alpha Numeric; concentration parameter (must be positive scalar).
-#' @param J Integer; number of terms (must be >= 1).
+#' @param alpha A single finite, positive concentration.
+#' @param J Number of factors, an integer from 1 to 500.
 #'
-#' @return Numeric; \eqn{\log(\alpha)_J}.
+#' @return A single number, \eqn{\log\{(\alpha)_J\}}{log((alpha)_J)}.
 #'
 #' @details
-#' Although the identity
-#' \deqn{\log(\alpha)_J = \log\Gamma(\alpha+J) - \log\Gamma(\alpha)}
-#' is exact, subtracting the two log-gamma values loses accuracy when
-#' \eqn{\alpha} is large relative to \eqn{J}. The implementation instead uses
-#' finite sums with \code{log1p()} corrections, choosing the algebraically
-#' equivalent branch whose ratios are small.
+#' The identity
+#' \deqn{\log\{(\alpha)_J\}=\log\Gamma(\alpha+J)-\log\Gamma(\alpha)}{log((alpha)_J) = log Gamma(alpha+J) - log Gamma(alpha)}
+#' can lose precision when evaluated by subtraction at large `alpha`.
+#' Instead the calculation sums logarithms. For `alpha >= J` it
+#' factors `alpha` out of each term and uses `log1p(r / alpha)` for
+#' `r` from 1 to `J - 1`. Otherwise it factors out `r` and uses
+#' `log1p(alpha / r)`. A single factor gives `log(alpha)`.
 #'
 #' @examples
 #' \dontrun{
-#' # (2)_3 = 2 * 3 * 4 = 24
-#' exp(log_rising_factorial(2, 3))
-#'
-#' # (1)_5 = 5!
-#' exp(log_rising_factorial(1, 5))
+#' exp(DPprior:::log_rising_factorial(2, 3))  # 2 * 3 * 4
+#' exp(DPprior:::log_rising_factorial(1, 5))
 #' factorial(5)
-#'
 #' }
 #' @keywords internal
 log_rising_factorial <- function(alpha, J) {
@@ -146,52 +153,45 @@ log_rising_factorial <- function(alpha, J) {
 # Log-PMF Computation
 # =============================================================================
 
-#' Log-PMF of K Given Alpha (Antoniak Distribution)
+#' Log probabilities of the cluster count at a fixed concentration
 #'
-#' Computes \eqn{\log P(K_J = k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J}.
+#' Compute the natural logarithm of the probability of each possible
+#' number of occupied clusters. The log probabilities remain useful
+#' when a probability is too small to represent on its original scale.
 #'
-#' @param J Integer; sample size (number of observations, must be >= 1).
-#' @param alpha Numeric; DP concentration parameter (must be positive scalar).
-#' @param logS Matrix; pre-computed log-Stirling matrix from
-#'   \code{\link{compute_log_stirling}}.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive Dirichlet process concentration.
+#' @param logS The matrix returned by [compute_log_stirling()] for `J`
+#'   or a larger number of units.
 #'
-#' @return Numeric vector of length \eqn{J+1} containing
-#'   \eqn{\log P(K_J = k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J}.
-#'   Entry \code{[1]} corresponds to \eqn{k=0} and always equals \code{-Inf}.
-#'   The mathematical support is \eqn{\{1,\ldots,J\}}; the leading structural
-#'   zero is retained in the vector representation for compatibility.
+#' @return A numeric vector of length `J + 1`. Element `k + 1` gives
+#'   \eqn{\log P(K_J=k\mid\alpha)}{log P(K_J=k | alpha)}. At least one cluster is occupied,
+#'   so the first element, for zero clusters, is `-Inf`.
 #'
 #' @details
-#' Uses the Antoniak distribution formula in log-space:
-#' \deqn{\log P(K_J = k \mid \alpha) = \log|s(J,k)| + k\log\alpha - \log(\alpha)_J}
+#' For \eqn{k=1,\ldots,J}{k=1,...,J}, the Antoniak distribution gives
+#' \deqn{\log P(K_J=k\mid\alpha) =
+#' \log |s(J,k)| + k\log\alpha - \log\{(\alpha)_J\},}{log P(K_J=k | alpha) = log |s(J,k)| + k * log(alpha) - log((alpha)_J),}
+#' where \eqn{|s(J,k)|} is an unsigned Stirling number of the first
+#' kind and \eqn{(\alpha)_J}{(alpha)_J} is the rising factorial.
 #'
-#' where \eqn{|s(J,k)|} is the unsigned Stirling number of the first kind and
-#' \eqn{(\alpha)_J} is the rising factorial. The implementation normalizes the
-#' equivalent log-weights over \eqn{k=1,\ldots,J} with log-sum-exp. This avoids
-#' cancellation in a separately evaluated log-gamma normalizer at very large
-#' finite \eqn{\alpha}.
-#'
-#' This log-space computation is numerically stable for large \eqn{J} where
-#' direct computation would overflow.
+#' The first two terms give the log weights. The function uses the
+#' log-sum-exp formula to normalize them over counts from 1 to `J`.
+#' This avoids overflow at large `J` and the loss of precision from
+#' subtracting two log gamma values at large `alpha`.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
-#' log_pmf <- log_pmf_K_given_alpha(50, 2.0, logS)
+#' lp <- log_pmf_K_given_alpha(50, 1e-8, logS)
+#' # Zero clusters are impossible. Fifty are possible but very unlikely.
+#' lp[c(1, 51)]
+#' exp(lp[c(1, 51)])
+#' sum(exp(lp))
 #'
-#' # Convert to probabilities (numerically stable softmax)
-#' pmf <- exp(log_pmf - max(log_pmf))
-#' pmf <- pmf / sum(pmf)
-#' sum(pmf)  # Should be 1
+#' @seealso [compute_log_stirling()]
 #'
-#' # Or use pmf_K_given_alpha() directly
-#' pmf2 <- pmf_K_given_alpha(50, 2.0, logS)
-#' sum(pmf2)  # Should be 1
-#'
-#' @seealso \code{\link{pmf_K_given_alpha}} for normalized PMF,
-#'   \code{\link{compute_log_stirling}} for Stirling computation
-#'
-#' @family conditional_K
-#'
+#' @concept conditional_K
+#' @family conditional counts
 #' @export
 log_pmf_K_given_alpha <- function(J, alpha, logS) {
   # Input validation
@@ -235,81 +235,62 @@ log_pmf_K_given_alpha <- function(J, alpha, logS) {
 # Normalized PMF
 # =============================================================================
 
-#' PMF of K Given Alpha (Antoniak Distribution)
+#' Probabilities of the cluster count at a fixed concentration
 #'
-#' Computes \eqn{P(K_J = k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J} using
-#' the Antoniak distribution derived from the Dirichlet process.
+#' Compute the probability of each number of occupied clusters among
+#' `J` units under a Dirichlet process prior with fixed `alpha`.
 #'
-#' @param J Integer; sample size (number of observations, must be >= 1).
-#' @param alpha Numeric; DP concentration parameter (must be positive scalar).
-#' @param logS Matrix; pre-computed log-Stirling matrix from
-#'   \code{\link{compute_log_stirling}}.
-#' @param normalize Logical; if \code{TRUE} (default), apply a final
-#'   probability-scale normalization. If \code{FALSE}, directly exponentiate
-#'   the already normalized log-PMF.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive Dirichlet process concentration.
+#' @param logS The matrix returned by [compute_log_stirling()] for `J`
+#'   or a larger number of units.
+#' @param normalize If `TRUE` (the default), divide the probabilities
+#'   by their sum after exponentiating the log probabilities. If `FALSE`,
+#'   skip this final adjustment. In both cases the log probabilities
+#'   have already been normalized.
 #'
-#' @return Numeric vector of length \eqn{J+1} containing
-#'   \eqn{P(K_J = k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J}.
-#'   Entry \code{[1]} corresponds to \eqn{k=0} and always equals 0. The
-#'   mathematical support is \eqn{\{1,\ldots,J\}}. The vector sums to 1 up to
-#'   floating-point tolerance in either normalization mode.
+#' @return A numeric vector of length `J + 1` that sums to one up to
+#'   rounding error. Element `k + 1` gives \eqn{P(K_J=k\mid\alpha)}{P(K_J=k | alpha)}.
+#'   The first element is zero because at least one cluster is occupied.
 #'
 #' @details
-#' The Antoniak distribution gives the exact PMF of the number of occupied
-#' clusters \eqn{K_J} in a Dirichlet process with concentration parameter
-#' \eqn{\alpha}:
-#' \deqn{P(K_J = k \mid \alpha) = |s(J,k)| \frac{\alpha^k}{(\alpha)_J}}
+#' The Antoniak distribution gives the probability of \eqn{k} clusters
+#' for \eqn{k=1,\ldots,J}{k=1,...,J},
+#' \deqn{P(K_J=k\mid\alpha) = |s(J,k)|\frac{\alpha^k}{(\alpha)_J},}{P(K_J=k | alpha) = |s(J,k)| * alpha^k / (alpha)_J,}
+#' where \eqn{|s(J,k)|} is an unsigned Stirling number of the first
+#' kind and \eqn{(\alpha)_J=\alpha(\alpha+1)\cdots(\alpha+J-1)}{(alpha)_J = alpha * (alpha+1) * ... * (alpha+J-1)} is
+#' the rising factorial.
 #'
-#' where \eqn{|s(J,k)|} is the unsigned Stirling number of the first kind
-#' and \eqn{(\alpha)_J} is the rising factorial.
-#'
-#' Key properties:
-#' \itemize{
-#'   \item \eqn{P(K_J = 0) = 0} always (at least one cluster exists)
-#'   \item \eqn{P(K_J = J) > 0} for all \eqn{\alpha > 0}
-#'   \item As \eqn{\alpha \to 0^+}, mass concentrates on \eqn{K_J = 1}
-#'   \item As \eqn{\alpha \to \infty}, mass concentrates on \eqn{K_J = J}
-#' }
-#'
-#' Extremely small support probabilities may underflow to structural zeros on
-#' the probability scale. Setting \code{normalize = TRUE} applies a final
-#' normalization after exponentiation; \code{normalize = FALSE} skips only
-#' that final correction and does not return unnormalized Antoniak weights.
+#' As \eqn{\alpha}{alpha} approaches zero from above, the probability of a
+#' single cluster approaches one. As \eqn{\alpha}{alpha} increases without
+#' bound, the probability of `J` distinct clusters approaches one.
+#' Every count from one to `J` has positive probability for finite
+#' positive `alpha`. A very small probability may round to zero.
+#' Use [log_pmf_K_given_alpha()] to examine such probabilities.
 #'
 #' @examples
-#' # Compute PMF for J=50, alpha=2
-#' logS <- compute_log_stirling(50)
-#' pmf <- pmf_K_given_alpha(50, 2.0, logS)
+#' J <- 50
+#' logS <- compute_log_stirling(J)
+#' mass <- pmf_K_given_alpha(J, alpha = 2, logS = logS)
+#' mass[5 + 1]  # Probability of exactly five occupied clusters
 #'
-#' # Verify normalization
-#' sum(pmf)  # Should be 1
+#' # Compare moments computed from the probabilities with the finite sums.
+#' k <- 0:J
+#' mu <- sum(k * mass)
+#' c(mean = mu, var = sum((k - mu)^2 * mass))
+#' moments_K_given_alpha(J, 2)
 #'
-#' # Verify P(K=0) = 0
-#' pmf[1]    # Should be 0
-#'
-#' # Most likely number of clusters (mode)
-#' which.max(pmf) - 1  # Subtract 1 for 0-indexing
-#'
-#' # Compare with moments
-#' k_vals <- 0:50
-#' mean_K <- sum(k_vals * pmf)
-#' var_K <- sum(k_vals^2 * pmf) - mean_K^2
-#'
-#' # These should match digamma formulas
-#' mean_K_given_alpha(50, 2.0)
-#' var_K_given_alpha(50, 2.0)
-#'
-#' @seealso \code{\link{log_pmf_K_given_alpha}} for log-scale computation,
-#'   \code{\link{mode_K_given_alpha}}, \code{\link{cdf_K_given_alpha}},
-#'   \code{\link{quantile_K_given_alpha}}
+#' @seealso [mode_K_given_alpha()], [cdf_K_given_alpha()],
+#'   [quantile_K_given_alpha()]. Use [pmf_K_marginal()] for a Gamma
+#'   prior on `alpha`.
 #'
 #' @references
 #' Antoniak, C. E. (1974). Mixtures of Dirichlet Processes with Applications
 #' to Bayesian Nonparametric Problems. \emph{The Annals of Statistics},
 #' 2(6), 1152-1174.
 #'
-#' @family conditional_K
-#'
+#' @concept conditional_K
+#' @family conditional counts
 #' @export
 pmf_K_given_alpha <- function(J, alpha, logS, normalize = TRUE) {
   normalize <- .dpprior_validate_control(
@@ -341,22 +322,28 @@ pmf_K_given_alpha <- function(J, alpha, logS, normalize = TRUE) {
 # Distribution Summary Functions
 # =============================================================================
 
-#' Mode of K Given Alpha
+#' Most probable cluster count at a fixed concentration
 #'
-#' Computes the mode (most likely value) of \eqn{K_J \mid \alpha}.
+#' Find the number of occupied clusters with the largest conditional
+#' probability under a Dirichlet process prior.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive Dirichlet process concentration.
+#' @param logS The matrix returned by [compute_log_stirling()] for `J`
+#'   or a larger number of units.
 #'
-#' @return Integer; the value \eqn{k} that maximizes \eqn{P(K_J = k \mid \alpha)}.
+#' @return One integer between 1 and `J`. If several counts have the
+#'   same largest computed probability, the function returns the
+#'   smallest of them.
 #'
 #' @examples
-#' logS <- compute_log_stirling(50)
-#' mode_K_given_alpha(50, 2.0, logS)
+#' # With two units and alpha = 1, one and two clusters are equally likely.
+#' logS <- compute_log_stirling(2)
+#' pmf_K_given_alpha(2, 1, logS)
+#' mode_K_given_alpha(2, 1, logS)
 #'
-#' @family conditional_K
-#'
+#' @concept conditional_K
+#' @family conditional counts
 #' @export
 mode_K_given_alpha <- function(J, alpha, logS) {
   pmf <- pmf_K_given_alpha(J, alpha, logS, normalize = TRUE)
@@ -364,38 +351,30 @@ mode_K_given_alpha <- function(J, alpha, logS) {
 }
 
 
-#' CDF of K Given Alpha
+#' Cumulative probabilities of the cluster count at a fixed concentration
 #'
-#' Computes the cumulative distribution function \eqn{P(K_J \leq k \mid \alpha)}
-#' for \eqn{k = 0, 1, \ldots, J}.
+#' Compute the probability of at most \eqn{k} occupied clusters under a
+#' Dirichlet process prior for each count from zero through `J`.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive Dirichlet process concentration.
+#' @param logS The matrix returned by [compute_log_stirling()] for `J`
+#'   or a larger number of units.
 #'
-#' @return Numeric vector of length \eqn{J+1} containing
-#'   \eqn{P(K_J \leq k \mid \alpha)} for \eqn{k = 0, 1, \ldots, J}.
-#'
-#' @details
-#' The CDF satisfies:
-#' \itemize{
-#'   \item \eqn{F(0) = 0} (since \eqn{P(K_J = 0) = 0})
-#'   \item \eqn{F(J) = 1}
-#'   \item \eqn{F(k)} is non-decreasing in \eqn{k}
-#' }
+#' @return A nondecreasing numeric vector of length `J + 1`. Element
+#'   `k + 1` gives \eqn{P(K_J\leq k\mid\alpha)}{P(K_J <= k | alpha)}. The first element is
+#'   zero and the last is one.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
-#' cdf <- cdf_K_given_alpha(50, 2.0, logS)
+#' cdf <- cdf_K_given_alpha(50, 2, logS)
+#' mass <- pmf_K_given_alpha(50, 2, logS)
+#' # Two ways to find the probability of at most five clusters.
+#' cdf[5 + 1]
+#' sum(mass[1:6])
 #'
-#' # Verify CDF ends at 1
-#' cdf[51]  # Should be 1
-#'
-#' # P(K <= 5)
-#' cdf[6]
-#'
-#' @family conditional_K
-#'
+#' @concept conditional_K
+#' @family conditional counts
 #' @export
 cdf_K_given_alpha <- function(J, alpha, logS) {
   pmf <- pmf_K_given_alpha(J, alpha, logS, normalize = TRUE)
@@ -407,45 +386,33 @@ cdf_K_given_alpha <- function(J, alpha, logS) {
 }
 
 
-#' Quantile of K Given Alpha
+#' Quantiles of the cluster count at a fixed concentration
 #'
-#' Computes the \eqn{p}-th quantile of \eqn{K_J \mid \alpha}, defined as
-#' the smallest \eqn{k} such that \eqn{P(K_J \leq k \mid \alpha) \geq p}.
+#' Find the smallest number of occupied clusters \eqn{k} from one
+#' through `J` for which \eqn{P(K_J\leq k\mid\alpha)\geq p}{P(K_J <= k | alpha) >= p}. The
+#' median corresponds to `p = 0.5`.
 #'
-#' @param p Numeric; probability level(s) in \eqn{[0, 1]}. Can be scalar or vector.
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param p One or more probabilities between zero and one, inclusive.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive Dirichlet process concentration.
+#' @param logS The matrix returned by [compute_log_stirling()] for `J`
+#'   or a larger number of units.
 #'
-#' @return Integer (or integer vector); the \eqn{p}-th quantile(s) of
-#'   \eqn{K_J \mid \alpha}.
-#'
-#' @details
-#' For \eqn{p = 0.5}, this gives the median. Note that for discrete
-#' distributions, the quantile is defined as the smallest value where
-#' the CDF meets or exceeds \eqn{p}.
-#'
-#' Edge cases:
-#' \itemize{
-#'   \item \eqn{p = 0}: returns 1 (the lower endpoint of the support)
-#'   \item \eqn{p = 1}: returns J (the maximum possible K)
-#' }
+#' @return An integer vector with one count for each probability, in
+#'   the order supplied. For `p = 0` the answer is one, the smallest
+#'   possible count. For `p = 1` it is `J`, even if a cumulative
+#'   probability rounded to one at a smaller count.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
+#' quantile_K_given_alpha(c(0, 0.25, 0.5, 0.75, 1), 50, 2, logS)
+#' # The median is the first count with cumulative probability at least 0.5.
+#' k <- quantile_K_given_alpha(0.5, 50, 2, logS)
+#' cdf <- cdf_K_given_alpha(50, 2, logS)
+#' c(below = cdf[k], through = cdf[k + 1])
 #'
-#' # Single quantile (median)
-#' quantile_K_given_alpha(0.5, 50, 2.0, logS)
-#'
-#' # Multiple quantiles
-#' quantile_K_given_alpha(c(0.25, 0.5, 0.75), 50, 2.0, logS)
-#'
-#' # Edge cases
-#' quantile_K_given_alpha(0, 50, 2.0, logS)  # Returns 1
-#' quantile_K_given_alpha(1, 50, 2.0, logS)  # Returns 50
-#'
-#' @family conditional_K
-#'
+#' @concept conditional_K
+#' @family conditional counts
 #' @export
 quantile_K_given_alpha <- function(p, J, alpha, logS) {
   p <- .dpprior_validate_probability(p, "p", scalar = FALSE)
@@ -487,25 +454,24 @@ quantile_K_given_alpha <- function(p, J, alpha, logS) {
 # Moments from PMF (for verification)
 # =============================================================================
 
-#' Mean of K from PMF
+#' Conditional mean from the cluster count probabilities
 #'
-#' Computes \eqn{E[K_J \mid \alpha]} by summing over the PMF.
-#' This is primarily for verification against the closed-form digamma formula.
+#' Weight each count by its conditional probability.
+#' The probabilities from [pmf_K_given_alpha()] correspond to counts
+#' `0:J`. The first probability is zero.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
 #'
-#' @return Numeric; the conditional mean \eqn{E[K_J \mid \alpha]}.
+#' @return One conditional mean, \eqn{E(K_J\mid\alpha)}{E(K_J | alpha)}.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#'
-#' # Should match mean_K_given_alpha(50, 2.0)
-#' mean_K_from_pmf(50, 2.0, logS)
-#' mean_K_given_alpha(50, 2.0)
-#'
+#' c(probabilities = DPprior:::mean_K_from_pmf(50, 2, logS),
+#'   finite_sum = mean_K_given_alpha(50, 2))
 #' }
 #' @keywords internal
 mean_K_from_pmf <- function(J, alpha, logS) {
@@ -515,25 +481,25 @@ mean_K_from_pmf <- function(J, alpha, logS) {
 }
 
 
-#' Variance of K from PMF
+#' Conditional variance from the cluster count probabilities
 #'
-#' Computes \eqn{Var(K_J \mid \alpha)} by summing over the PMF.
-#' This is primarily for verification against the closed-form trigamma formula.
+#' Weight each squared deviation from the conditional mean by its
+#' probability.
+#' The probabilities from [pmf_K_given_alpha()] correspond to counts
+#' `0:J`. The first probability is zero.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
 #'
-#' @return Numeric; the conditional variance \eqn{Var(K_J \mid \alpha)}.
+#' @return One conditional variance, \eqn{\mathrm{Var}(K_J\mid\alpha)}{Var(K_J | alpha)}.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#'
-#' # Should match var_K_given_alpha(50, 2.0)
-#' var_K_from_pmf(50, 2.0, logS)
-#' var_K_given_alpha(50, 2.0)
-#'
+#' c(probabilities = DPprior:::var_K_from_pmf(50, 2, logS),
+#'   finite_sum = var_K_given_alpha(50, 2))
 #' }
 #' @keywords internal
 var_K_from_pmf <- function(J, alpha, logS) {
@@ -548,35 +514,30 @@ var_K_from_pmf <- function(J, alpha, logS) {
 # Comprehensive Summary
 # =============================================================================
 
-#' Summary of Conditional PMF
+#' Summarize the cluster count distribution at a fixed concentration
 #'
-#' Returns a comprehensive summary of the conditional distribution
-#' \eqn{K_J \mid \alpha}.
+#' Compute the moments and quantiles from the conditional probabilities
+#' of the number of occupied clusters.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
 #'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{J}}{Sample size}
-#'     \item{\code{alpha}}{Concentration parameter}
-#'     \item{\code{mean}}{Conditional mean \eqn{E[K_J \mid \alpha]}}
-#'     \item{\code{var}}{Conditional variance \eqn{Var(K_J \mid \alpha)}}
-#'     \item{\code{sd}}{Conditional standard deviation}
-#'     \item{\code{mode}}{Most likely value of K}
-#'     \item{\code{median}}{Median of K}
-#'     \item{\code{quantiles}}{25th, 50th, and 75th percentiles}
-#'     \item{\code{pmf}}{Full PMF vector}
-#'     \item{\code{cdf}}{Full CDF vector}
-#'   }
+#' @return A list with `J` and `alpha`, the conditional `mean`, `var`
+#'   and `sd`, the `mode`, `median` and the three `quantiles` named
+#'   `q25`, `q50` and `q75`. A tie for the mode gives the smaller count.
+#'   Element `k + 1` of `pmf` gives the probability of exactly `k`
+#'   clusters. The same element of `cdf` gives the probability of at
+#'   most `k` clusters. Both vectors start with zero.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' summary <- summary_pmf_K_given_alpha(50, 2.0, logS)
-#' print(summary)
-#'
+#' s <- DPprior:::summary_pmf_K_given_alpha(50, 2, logS)
+#' s[c("mean", "var", "mode", "quantiles")]
+#' k <- s$median
+#' c(below = s$cdf[k], through = s$cdf[k + 1])
 #' }
 #' @keywords internal
 summary_pmf_K_given_alpha <- function(J, alpha, logS) {
@@ -610,24 +571,27 @@ summary_pmf_K_given_alpha <- function(J, alpha, logS) {
 # Verification Functions
 # =============================================================================
 
-#' Verify PMF Consistency with Moments
+#' Compare two calculations of the conditional count moments
 #'
-#' Verifies that moments computed from the PMF match the closed-form
-#' digamma/trigamma formulas.
+#' Compare the mean and variance from the count probabilities with
+#' the finite sums in [mean_K_given_alpha()] and [var_K_given_alpha()].
+#' The printed labels `digamma` and `trigamma` refer to equivalent
+#' formulas for these sums.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param tol Numeric; tolerance for comparison (default: 1e-8).
-#' @param verbose Logical; if \code{TRUE}, print results.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
+#' @param tol Absolute tolerance for each moment. The default is `1e-8`.
+#' @param verbose If `TRUE` (the default), print both comparisons.
 #'
-#' @return Logical; \code{TRUE} if verification passes.
+#' @return A logical value, invisibly. Both absolute differences must
+#'   be strictly less than `tol` for the check to return `TRUE`.
 #'
 #' @examples
 #' \dontrun{
 #' logS <- compute_log_stirling(50)
-#' verify_pmf_moments(50, 2.0, logS)
-#'
+#' DPprior:::verify_pmf_moments(50, 2, logS)
 #' }
 #' @keywords internal
 verify_pmf_moments <- function(J, alpha, logS, tol = 1e-8, verbose = TRUE) {
@@ -662,17 +626,20 @@ verify_pmf_moments <- function(J, alpha, logS, tol = 1e-8, verbose = TRUE) {
 }
 
 
-#' Verify PMF Normalization
+#' Check the sum of the conditional cluster count probabilities
 #'
-#' Verifies that the PMF sums to 1.
+#' Sum the probabilities returned by [pmf_K_given_alpha()] after its
+#' final normalization on the probability scale.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param tol Numeric; tolerance (default: 1e-10).
-#' @param verbose Logical; if \code{TRUE}, print results.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
+#' @param tol Absolute tolerance for the sum. The default is `1e-10`.
+#' @param verbose If `TRUE` (the default), print the sum and result.
 #'
-#' @return Logical; \code{TRUE} if verification passes.
+#' @return A logical value, invisibly. The check returns `TRUE` if the
+#'   absolute difference between the sum and one is less than `tol`.
 #'
 #' @keywords internal
 verify_pmf_normalization <- function(J, alpha, logS, tol = 1e-10, verbose = TRUE) {
@@ -691,17 +658,21 @@ verify_pmf_normalization <- function(J, alpha, logS, tol = 1e-10, verbose = TRUE
 }
 
 
-#' Verify Zero Probability at K=0
+#' Check the probability assigned to zero occupied clusters
 #'
-#' Verifies that P(K_J = 0 | alpha) = 0.
+#' With at least one unit, the count cannot be zero. Check the first
+#' entry in the conditional probability vector, which represents this
+#' impossible count.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param tol Numeric; tolerance (default: 1e-15).
-#' @param verbose Logical; if \code{TRUE}, print results.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
+#' @param tol Tolerance for the first entry. The default is `1e-15`.
+#' @param verbose If `TRUE` (the default), print the entry and result.
 #'
-#' @return Logical; \code{TRUE} if verification passes.
+#' @return A logical value, invisibly. The check returns `TRUE` when
+#'   the first probability is strictly less than `tol`.
 #'
 #' @keywords internal
 verify_zero_probability <- function(J, alpha, logS, tol = 1e-15, verbose = TRUE) {
@@ -719,17 +690,24 @@ verify_zero_probability <- function(J, alpha, logS, tol = 1e-15, verbose = TRUE)
 }
 
 
-#' Verify CDF Properties
+#' Check consecutive cumulative probabilities and the final value
 #'
-#' Verifies that the CDF is non-decreasing and ends at 1.
+#' Check that the conditional cumulative probabilities for `0:J` do
+#' not decrease beyond the tolerance and that the final probability
+#' is close to one. The printed label `CDF[J]` refers to the count
+#' `J`, stored at position `J + 1`.
 #'
-#' @param J Integer; sample size.
-#' @param alpha Numeric; DP concentration parameter.
-#' @param logS Matrix; pre-computed log-Stirling matrix.
-#' @param tol Numeric; tolerance (default: 1e-10).
-#' @param verbose Logical; if \code{TRUE}, print results.
+#' @param J Number of units to cluster, an integer from 1 to 500.
+#' @param alpha A single finite, positive concentration.
+#' @param logS The matrix from [compute_log_stirling()] for `J` or a
+#'   larger number of units.
+#' @param tol Absolute tolerance for both tests. The default is `1e-10`.
+#' @param verbose If `TRUE` (the default), print the smallest increment,
+#'   the final probability and both test results.
 #'
-#' @return Logical; \code{TRUE} if verification passes.
+#' @return A logical value, invisibly. The check returns `TRUE` if
+#'   every increment is at least `-tol` and the final value differs
+#'   from one by strictly less than `tol`.
 #'
 #' @keywords internal
 verify_cdf_properties <- function(J, alpha, logS, tol = 1e-10, verbose = TRUE) {
@@ -757,20 +735,28 @@ verify_cdf_properties <- function(J, alpha, logS, tol = 1e-10, verbose = TRUE) {
 }
 
 
-#' Run All PMF Verifications
+#' Check the conditional count distribution over a grid
 #'
-#' Runs comprehensive verification tests for the conditional PMF module.
+#' For each combination of design size and concentration, check the
+#' sum of the probabilities, the probability of zero clusters, the
+#' first two moments and the cumulative probabilities. A failed check
+#' skips the remaining comparisons for that combination.
 #'
-#' @param J_values Integer vector; sample sizes to test.
-#' @param alpha_values Numeric vector; concentration parameters to test.
-#' @param verbose Logical; if \code{TRUE}, print detailed results.
+#' @param J_values One or more integer design sizes from 1 to 500.
+#'   The default checks 10, 50 and 100 units. A single Stirling table
+#'   for the largest design serves all the comparisons.
+#' @param alpha_values Finite, positive concentrations to check. The
+#'   default checks 0.5, 1, 2 and 5.
+#' @param verbose If `TRUE` (the default), print the results for each
+#'   combination and the overall result.
 #'
-#' @return Logical; \code{TRUE} if all verifications pass.
+#' @return A single logical value, invisibly. If every combination
+#'   passes, the result is `TRUE`. An empty concentration vector runs
+#'   no comparisons and also gives `TRUE`.
 #'
 #' @examples
 #' \dontrun{
-#' verify_pmf_all()
-#'
+#' DPprior:::verify_pmf_all()
 #' }
 #' @keywords internal
 verify_pmf_all <- function(J_values = c(10, 50, 100),

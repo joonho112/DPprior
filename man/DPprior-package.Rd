@@ -3,68 +3,59 @@
 \name{DPprior-package}
 \alias{DPprior}
 \alias{DPprior-package}
-\title{DPprior: Decision-Ready Prior Elicitation for Dirichlet Process Mixtures}
+\title{DPprior: Prior Elicitation for Dirichlet Process Mixture Models}
 \description{
-\pkg{DPprior} implements Design-Conditional Elicitation (DCE) for a Gamma
-shape-rate prior on the Dirichlet Process concentration parameter. Version
-2 translates beliefs about the occupied-cluster count \eqn{K_J} and named
-weight estimands into validated, auditable calibration results.
+Choose a Gamma prior for the concentration parameter of a Dirichlet
+process mixture. Start with the number of units in the study. How many
+distinct components might they occupy? How uncertain is that count?
 }
 \details{
-Start with \code{\link{DPprior_target_K}} when a reusable cluster-count
-target is useful, then call \code{\link{DPprior_fit}}. The wrapper dispatches
-to A1, A2-MN, or A2-KL and returns the numerical producer's native canonical
-result. A1 is an explicitly approximate shifted-Negative-Binomial proxy;
-A2-MN performs exact finite-design moment matching; A2-KL targets a complete
-cluster-count distribution.
+Suppose we expect five clusters among 50 sites. The call
+\code{fit <- DPprior_fit(J = 50, mu_K = 5)} uses the default medium
+confidence, which sets the variance of the count to 10. To use
+a variance of 8 instead, add \code{var_K = 8}. For an interval or a
+distribution over counts, see \code{\link[=DPprior_target_K]{DPprior_target_K()}}.
 
-For an additional weight requirement, use
-\code{\link{DPprior_dual_hard}} for a verified inequality or
-\code{\link{DPprior_dual_soft}} for a fixed-scale trade-off. The hard and
-soft modes have separate semantics and neither silently changes the
-cluster-count target inherited from the input fit.
+With a mean and variance, \code{\link[=DPprior_fit]{DPprior_fit()}} uses A2-MN to match the
+two moments at the given sample size. A1 supplies approximate starting
+values. With a target distribution, A2-KL minimizes the Kullback-Leibler
+divergence from the target to the fitted distribution numerically.
+The search can end without reaching the global minimum.
 }
-\section{Canonical object contract}{
+\section{Reading a fit}{
 
-Current producers return a \code{dpprior.result/1} object. Its common
-top-level fields include \code{status}, \code{usable}, \code{verified},
-\code{parameters}, \code{target}, \code{achieved}, \code{residuals},
-\code{computation}, \code{verification}, and \code{provenance}. Scientific
-consumers should use these canonical fields. Compatibility aliases are
-explicitly non-authoritative migration views.
+Inspect \code{as.data.frame(fit)}. Read \code{status} to see how the fit ended.
+For a count fit with diagnostics, check that \code{scope} is \code{"verified"}
+and \code{complete}, \code{verified} and \code{usable} are all true. When diagnostics
+are omitted, all three can be true for \code{"fit_only"}. Repeat the fit
+with diagnostics before using it in a model. If a fitting error is
+caught as \code{e}, \code{e$result} may contain a partial result.
 
-A result is decision-ready only when its mode-specific contract and the
-public \code{status}/\code{usable}/\code{verified} fields permit that use.
-Optimizer exit alone is never verification. When calibration cannot return
-an approved result, a typed condition retains the complete canonical object
-in \code{condition$result}; inspect that evidence before revising the target
-or controls.
-}
+Check whether the fitted prior describes a plausible study. For example,
+\code{\link[=prob_wsb_exceeds]{prob_wsb_exceeds()}} asks how likely a randomly drawn site is to belong
+to a component with more than a specified share of the population.
+\code{\link[=prob_wmax_exceeds]{prob_wmax_exceeds()}} asks how likely it is that any component has
+such a share. Neither measures the fraction of the 50 sites in the
+largest observed cluster.
 
-\section{Legacy retention policy}{
+If a limit on a weight is important, use \code{\link[=DPprior_dual_hard]{DPprior_dual_hard()}} for
+a sensitivity analysis. Use \code{\link[=DPprior_dual_soft]{DPprior_dual_soft()}} to examine what
+a reduction in the weight probability costs in terms of the count
+moments. Start each comparison from the original count fit.
 
-\code{\link{DPprior_dual}} is the retained historical equality-loss adapter.
-It remains available throughout v2.x, will not be removed before v3.0, and
-requires a migration review before any removal. It emits one lifecycle
-warning and always labels its output legacy, approximate, and unverified;
-it is not a hard-constraint certificate.
+For a prior chosen for the study, use the full precision of
+\code{fit$parameters$a} for the shape and \code{fit$parameters$b} for the rate.
 }
 
-\section{Key function groups}{
+\section{Earlier analyses}{
 
-\describe{
-\item{Targets and fitting}{\code{\link{DPprior_target_K}},
-\code{\link{DPprior_fit}}, \code{\link{DPprior_a1}},
-\code{\link{DPprior_a2_newton}}, and \code{\link{DPprior_a2_kl}}.}
-\item{Dual-anchor calibration}{\code{\link{DPprior_dual_hard}},
-\code{\link{DPprior_dual_soft}}, and retained
-\code{\link{DPprior_dual}}.}
-\item{Migration}{\code{\link{upgrade_DPprior_object}} validates current
-objects and conservatively upgrades exactly recognized 1.1 objects.}
-\item{Diagnostics and visualization}{\code{\link{DPprior_diagnostics}},
-\code{\link{DPprior_error_bounds}}, \code{\link{plot.DPprior_fit}}, and
-\code{\link{summary.DPprior_fit}}.}
-}
+Lee (in press) used DPprior 2.0.0. See the
+\href{https://joonho112.github.io/DPprior-paper-replication/}{replication guide}
+for that environment. Keep original binary files and rerun the
+recorded calls for a new analysis. See \code{\link[=upgrade_DPprior_object]{upgrade_DPprior_object()}}
+for reading saved results. The earlier equality loss in \code{\link[=DPprior_dual]{DPprior_dual()}}
+gives an unverified approximation. For interactive examples see the
+\href{https://joonho112.github.io/dpprior-explorer/}{DPprior Explorer}.
 }
 
 \section{Acknowledgments}{
@@ -78,8 +69,11 @@ the Institute or the U.S. Department of Education.
 }
 
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
+Preprint DOI \doi{10.48550/arXiv.2602.06301}.
 
 Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., and Miratrix, L. (2025).
 Improving the estimation of site-specific effects and their distribution
@@ -88,13 +82,9 @@ in multisite trials.
 \doi{10.3102/10769986241254286}
 }
 \seealso{
-Useful links:
-\itemize{
-  \item \url{https://joonho112.github.io/DPprior/}
-  \item \url{https://github.com/joonho112/DPprior}
-  \item Report bugs at \url{https://github.com/joonho112/DPprior/issues}
-}
-
+\code{\link[=DPprior_a1]{DPprior_a1()}}, \code{\link[=DPprior_a2_newton]{DPprior_a2_newton()}}, \code{\link[=DPprior_a2_kl]{DPprior_a2_kl()}},
+\code{\link[=DPprior_diagnostics]{DPprior_diagnostics()}}, \code{\link[=DPprior_error_bounds]{DPprior_error_bounds()}},
+\code{\link[=summary.DPprior_fit]{summary.DPprior_fit()}}, \code{\link[=plot.DPprior_fit]{plot.DPprior_fit()}}.
 }
 \author{
 \strong{Maintainer}: JoonHo Lee \email{jlee296@ua.edu} (\href{https://orcid.org/0009-0006-4019-8703}{ORCID})

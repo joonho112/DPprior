@@ -1,322 +1,341 @@
 ---
-title: "Quick Start: Your First Prior in 5 Minutes"
+title: "Choosing a prior for a trial with 50 sites"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  Learn how to elicit your first Gamma hyperprior for α in a Dirichlet Process 
-  model in just 5 minutes using the DPprior package.
+  Fit a Gamma prior for the concentration parameter, examine the implied
+  cluster counts and population shares, and use the shape and rate in a model.
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Quick Start: Your First Prior in 5 Minutes}
+  %\VignetteIndexEntry{Choosing a prior for a trial with 50 sites}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
-library(DPprior)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      out.width = "100%", dpi = 130)
 ```
 
-## Overview
+## How many groups of sites might we see? {#overview}
 
-This vignette demonstrates the fastest path to eliciting a Gamma hyperprior 
-for the concentration parameter $\alpha$ in a Dirichlet Process mixture model. 
-By the end of this 5-minute tutorial, you will be able to:
- 
-1. Specify your prior belief about the number of clusters
-2. Convert that belief into Gamma hyperparameters
-3. Visualize and verify your elicited prior
+Suppose we expect the 50 sites in a trial to fall into about five
+clusters of sites with similar treatment effects. A prior that gives
+us five clusters on average could still assign considerable probability
+to just one or two. How much variation in the count are we willing to
+allow?
 
-## 1. Minimal Example
+In a Dirichlet process mixture, the concentration parameter $\alpha$
+affects how often a site starts a new cluster. We will choose a Gamma
+prior for $\alpha$ by specifying the mean and variance of $K_{50}$,
+the number of clusters occupied by the 50 sites. The sites are the
+units we cluster. The number of participants at a site does not enter
+this calculation.
 
-Let's walk through a concrete scenario. Suppose you are analyzing a multisite 
-educational trial with 50 sites, and you expect that these sites will cluster 
-into approximately 5 distinct effect groups. This setup mirrors the "DP-inform" 
-prior elicitation approach used in 
-[Lee et al. (2025)](https://doi.org/10.3102/10769986241254286), who demonstrated 
-the benefits of informative Dirichlet Process priors for estimating site-specific 
-effects in multisite trials. While that paper relied on chi-square discrepancy 
-measures with computationally intensive grid search, the DPprior package 
-provides fast calibrated priors for the same elicitation task, using exact
-moment matching by default with a closed-form approximation available for rapid
-exploration.
+## Fit the prior {#minimal-example}
+
+We start with the default, `confidence = "medium"`. For a mean of five
+this sets the variance to $2.5(5-1)=10$, or a standard deviation of
+about 3.2 clusters. We will examine what this choice implies before
+adopting it.
 
 ```{r minimal-example}
 library(DPprior)
-
-# Just two inputs needed:
-# 1. J: Number of sites (or observations for clustering)
-# 2. mu_K: Expected number of clusters
-
-fit <- DPprior_fit(J = 50, mu_K = 5, confidence = "medium")
-
-# View the result
-print(fit)
+fit <- NULL
+fit <- DPprior_fit(J = 50, mu_K = 5)
+decision <- as.data.frame(fit)
+fields <- c("status", "scope", "complete", "verified", "usable")
+decision[fields]
 ```
 
-That's it! You now have a principled Gamma hyperprior for $\alpha$.
+The algorithm converged. The scope is `"verified"`, and `complete`,
+`verified` and `usable` are all true. The requested calculations,
+including diagnostics, passed their numerical checks. We still have to
+decide whether this prior makes sense for the trial.
 
-For a reusable or reviewable specification, construct the same canonical
-cluster-count target explicitly and pass it to the wrapper:
+This example uses DPprior 3.0.0. Check `packageVersion("DPprior")`
+when comparing results. The
+[replication guide for Lee's paper](https://joonho112.github.io/DPprior-paper-replication/)
+uses version 2.0.0.
 
-```{r canonical-target}
-target_K <- DPprior_target_K(J = 50, mu_K = 5, confidence = "medium")
-fit_from_target <- DPprior_fit(
-  J = 50,
-  target_K = target_K,
-  method = "A2-MN",
-  check_diagnostics = FALSE
-)
-fit_from_target$target$K$implied[c("mean", "variance")]
+## Compare the fitted moments with the targets {#understanding-the-output}
+
+The first row below gives the moments we requested. The second gives
+the moments of $K_{50}$ under the fitted Gamma prior, averaging over
+$\alpha$.
+
+```{r count-moments}
+moments <- function(x) unlist(x[c("mean", "variance")])
+rbind(target = moments(fit$target$K$implied),
+      fitted = moments(fit$achieved$K))
 ```
 
-## 2. Understanding the Output
+The two rows agree to the precision shown. What is the probability of
+only one or two clusters? The first two entries of the diagnostic
+probability vector correspond to counts of one and two.
 
-The `DPprior_fit()` function returns a canonical `dpprior.result/1` object.
-Its scientific fields are nested; compatibility aliases are not authoritative.
-Let's examine the key components:
-
-```{r output-components}
-# The Gamma hyperparameters
-cat("Gamma shape (a):", round(fit$parameters$a, 4), "\n")
-cat("Gamma rate  (b):", round(fit$parameters$b, 4), "\n")
-
-# What these imply about alpha
-alpha_mean <- fit$parameters$a / fit$parameters$b
-alpha_sd <- sqrt(fit$parameters$a) / fit$parameters$b
-cat("\nPrior mean of α:", round(alpha_mean, 3), "\n")
-cat("Prior SD of α:  ", round(alpha_sd, 3), "\n")
-
-# The target specification and decision fields
-cat("\nTarget E[K]:", fit$target$K$implied$mean, "\n")
-cat("Target Var(K):", round(fit$target$K$implied$variance, 2), "\n")
-fit[c("status", "usable", "verified")]
+```{r few-clusters}
+few <- function(x) sum(x$diagnostics$K$pmf[1:2])
+few(fit)
 ```
 
-**Interpretation**: The elicited prior $\alpha \sim \text{Gamma}(a, b)$ implies 
-that you expect around `r round(fit$target$K$implied$mean, 1)` clusters when sampling
-$J = `r fit$J`$ observations, with uncertainty captured by the variance.
+About one trial in four would have at most two occupied clusters under
+this prior. The mean alone would give little indication of how often
+this might happen.
 
-## 3. Visualizing Your Prior
+## What else does the prior imply? {#visualizing-your-prior}
 
-The DPprior package provides built-in visualization functions to help you 
-understand and communicate your elicited prior.
+### Read the four panels together {#full-dashboard-view}
 
-### 3.1 Full Dashboard View
-
-The `plot()` method displays a comprehensive four-panel dashboard:
-
-```{r fig-dashboard, fig.cap="Prior elicitation dashboard showing the distributions of α, K, and w₁.", fig.height=7}
-plot(fit)
+```{r prior-panels, fig.width=11, fig.height=8.5, fig.cap="Prior distributions for the 50-site trial. The most probable count is three, even though the mean is five. The weight panel concerns population shares.", fig.alt="Four panels show a right-skewed Gamma density, count probabilities peaking at three, the distribution of a random site's component weight and a table of prior summaries."}
+invisible(plot(fit, base_size = 10))
 ```
 
-The dashboard includes:
+The first panel shows the prior for $\alpha$. Its interval, labeled
+“CI” in the plot, contains the central 95% of the prior probability.
+The second shows the distribution of $K_{50}$. Three clusters are
+more probable than five. Counts well above five pull up the mean.
 
-- **Panel (A)**: The Gamma prior density for the concentration parameter $\alpha$, 
-  with key statistics (mean, CV, 95% CI)
-- **Panel (B)**: The implied marginal PMF of the number of clusters $K_J$, 
-  showing E[K], Var(K), and mode
-- **Panel (C)**: The prior density of the first stick-breaking weight $w_1$, 
-  with dominance risk assessment (useful for detecting overly concentrated priors)
-- **Panel (D)**: Summary statistics table consolidating all key diagnostics
+The third panel raises a different question. Imagine drawing one site
+from the population of sites. How likely is it to belong to a component
+that accounts for more than half that population? A component with a
+larger share is more likely to contain the site. Its share is called a
+*size-biased weight*. The first stick-breaking weight $W_1$ has this
+distribution.
 
-### 3.2 Individual Plots
-
-You can also create individual plots for more focused analysis:
-
-```{r fig-alpha1, fig.cap="Prior density for the concentration parameter α.", eval=FALSE}
-plot_alpha_prior(fit)
+```{r site-weight}
+a <- fit$parameters$a
+b <- fit$parameters$b
+prob_wsb_exceeds(0.5, a, b)
 ```
 
-```{r fig-alpha2, echo=FALSE, fig.cap="Prior density for the concentration parameter alpha.", fig.alt="A smooth right-skewed density curve showing the Gamma prior on the concentration parameter alpha."}
-invisible(plot_alpha_prior(fit))
+The probability is about 0.497. The chance that *any* component has
+more than half the population is a separate quantity. So is the chance
+that more than 25 of the 50 trial sites fall in one cluster. The fourth
+panel collects the numerical summaries for this fit.
+
+### Examine a single distribution {#individual-plots}
+
+For a closer look, `plot_alpha_prior(fit)`, `plot_K_prior(fit)` and
+`plot_w1_prior(fit)` draw the first three panels separately. The
+combined display uses **ggplot2** and **gtable**. For base R graphics,
+use `plot(fit, engine = "base")`. The calculation itself needs neither
+plotting package.
+
+## How much variation in the count? {#choose-uncertainty-and-a-fitting-method}
+
+### Compare three confidence ratings {#confidence-levels}
+
+Holding the expected count at five, we can ask which rating comes
+closest to our judgment about one or two clusters. We use the same
+quadrature order, 160, for all three calculations so the most diffuse
+prior receives the same numerical check as the others.
+
+```{r ratings}
+compare_rating <- function(rating) {
+  x <- DPprior_fit(J = 50, mu_K = 5, confidence = rating, M = 160)
+  z <- as.data.frame(x)
+  stopifnot(z$scope == "verified", z$complete, z$verified, z$usable)
+  c(variance = x$achieved$K$variance, at_most_two = few(x),
+    shape = x$parameters$a, rate = x$parameters$b,
+    cv_alpha = 1 / sqrt(x$parameters$a))
+}
+ratings <- c("low", "medium", "high")
+round(t(vapply(ratings, compare_rating, numeric(5))), 3)
 ```
 
+Moving from low to high confidence reduces the probability of at most
+two clusters from about 40% to 15%. The coefficient of variation of
+$\alpha$ also falls. These labels express uncertainty about the count
+before we see the data. They say nothing about the precision of an
+estimated treatment effect.
 
+### Specify a variance directly {#direct-variance}
 
-```{r fig-K1, fig.cap="Marginal PMF of the number of clusters K.", eval =FALSE}
-plot_K_prior(fit)
+Suppose we would put the probability of at most two clusters closer
+to 20%. We can try a variance of eight, omitting `confidence`.
+
+```{r compare-variances}
+narrower <- DPprior_fit(J = 50, mu_K = 5, var_K = 8)
+c(variance_10 = few(fit), variance_8 = few(narrower))
 ```
 
-```{r fig-K2, echo=FALSE, fig.cap="Marginal PMF of the number of clusters K.", fig.alt="A bar plot of the prior probability mass for the number of clusters, centered near the target mean."}
-invisible(plot_K_prior(fit))
+A variance of eight comes close to that judgment. For the remainder
+of this example, suppose the investigators are comfortable with a
+probability near one quarter and with the population shares implied
+by the original fit. We retain `fit`.
+
+### Choose what to match {#compare-the-algorithms}
+
+For a mean and variance, the default method, A2-MN, starts with an
+approximation (A1) and solves for the moments at the specified number
+of sites. We can see how much the second step matters here.
+
+```{r approximation}
+start <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, method = "A1")
+rbind(A1_proxy = moments(start$achieved$K),
+      A1_at_50_sites = moments(start$diagnostics$K),
+      A2_MN_at_50_sites = moments(fit$diagnostics$K))
 ```
 
+The A1 approximation gives the requested moments by construction.
+With those starting values the actual count at 50 sites has a mean
+of 4.41 and a variance of 5.62. A2-MN brings them to five and ten.
+The distinction matters most here for the spread of the count.
 
-```{r fig-w1_!, fig.cap="Distribution of the first stick-breaking weight w₁.", eval=FALSE}
-plot_w1_prior(fit)
+If the investigators instead specify
+probabilities for the full range of counts, A2-KL minimizes the
+Kullback–Leibler divergence from that target to the fitted distribution.
+Inspect the fitted probabilities and the search limits. Where the
+objective is nearly flat, a stopping rule can be met away from the
+minimum.
+
+## Pass the shape and rate to a model {#using-your-prior-in-practice}
+
+### Check the selected fit in R {#prepare-the-model-data-in-r}
+
+For this trial we selected a count fit by matching moments. The function
+below checks that choice and takes the number of sites from the fit.
+We clear the previous input before making a new one so a failed call
+cannot leave an older set of values in its place.
+
+```{r model-data}
+trial_data <- function(x) {
+  stopifnot(inherits(x, "DPprior_fit"))
+  z <- as.data.frame(x)
+  stopifnot(isTRUE(x$usable), isTRUE(x$verified),
+            isTRUE(is.finite(x$J) & x$J > 0),
+            identical(x$mode, "a2_moment"),
+            identical(x$status, "converged"),
+            isTRUE(z$scope == "verified"), isTRUE(z$complete),
+            isTRUE(z$verified), isTRUE(z$usable),
+            isTRUE(x$verification$performed), isTRUE(x$verification$passed))
+  pars <- c(x$parameters$a, x$parameters$b)
+  stopifnot(length(pars) == 2, all(is.finite(pars)), all(pars > 0))
+  parts <- c("alpha", "K", "weights", "coclustering")
+  checked <- function(d) {
+    identical(d$status, "converged") && isTRUE(d$verified) && isTRUE(d$usable)
+  }
+  stopifnot(all(vapply(x$diagnostics[parts], checked, logical(1))))
+  list(J = x$J, prior_shape = x$parameters$a, prior_rate = x$parameters$b)
+}
+model_data <- NULL
+model_data <- trial_data(fit)
+print(model_data, digits = 17)
 ```
 
-```{r fig-w1_2, echo=FALSE, fig.cap="Distribution of the first stick-breaking weight w1.", fig.alt="A density plot for the first stick-breaking weight with visual reference lines for dominance thresholds."}
-invisible(plot_w1_prior(fit))
+The Gamma prior has mean $a/b$ and standard deviation $\sqrt{a}/b$.
+The model uses the original shape $a$ and **rate** $b$. Its scale
+would be $1/b$. Copying rounded output can change the prior.
+
+Why check the scope? We can save the same target as an object and
+repeat the calculation with diagnostics omitted.
+
+```{r omitted-diagnostics}
+target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)
+count_only <- DPprior_fit(J = 50, target_K = target,
+                         method = "A2-MN", check_diagnostics = FALSE)
+as.data.frame(count_only)[fields]
+tryCatch(trial_data(count_only), error = function(e) conditionMessage(e))
 ```
 
-## 4. Three Ways to Specify Your Uncertainty
+All three flags are true for the calculation we requested. The scope
+is `"fit_only"`. We can examine the calibration or start a weight
+comparison from it. To use the count prior itself, repeat the fit with
+diagnostics. Here we tested `count_only` without assigning the result. The list
+`model_data` still contains the values from `fit`.
 
-The `DPprior_fit()` function offers flexibility in how you express your prior 
-uncertainty about the number of clusters:
+### Stan {#stan}
 
-### Method 1: Confidence Level (Recommended for Beginners)
+The following fragments show where the two values enter a larger
+model. They omit the likelihood and are not run here. Supply
+`model_data` as part of the data passed to Stan.
 
-The simplest approach uses qualitative confidence levels. The low-confidence
-case is especially diffuse, so the example requests 160 quadrature nodes and
-requires the package's independent higher-order diagnostic check to pass.
-
-```{r method-confidence}
-# Low confidence = high uncertainty (wide prior). Use a higher quadrature
-# order so this diffuse prior's diagnostics pass independent verification.
-fit_low <- DPprior_fit(
-  J = 50, mu_K = 5, confidence = "low", M = 160L
-)
-
-# Medium confidence = moderate uncertainty (default)
-fit_med <- DPprior_fit(J = 50, mu_K = 5, confidence = "medium")
-
-# High confidence = low uncertainty (concentrated prior)
-fit_high <- DPprior_fit(J = 50, mu_K = 5, confidence = "high")
-
-# Compare the resulting Gamma parameters
-comparison <- data.frame(
-  Confidence = c("Low", "Medium", "High"),
-  var_K = round(c(fit_low$target$K$implied$variance,
-                  fit_med$target$K$implied$variance,
-                  fit_high$target$K$implied$variance), 2),
-  a = round(c(fit_low$parameters$a, fit_med$parameters$a,
-              fit_high$parameters$a), 3),
-  b = round(c(fit_low$parameters$b, fit_med$parameters$b,
-              fit_high$parameters$b), 3),
-  CV_alpha = round(1/sqrt(c(fit_low$parameters$a,
-                            fit_med$parameters$a,
-                            fit_high$parameters$a)), 3)
-)
-comparison
-```
-
-**Interpretation**: Higher confidence (lower uncertainty) leads to a more 
-concentrated prior on $\alpha$, reflected in the lower coefficient of 
-variation (CV).
-
-### Method 2: Direct Variance Specification
-
-For users who want precise control:
-
-```{r method-variance}
-# Specify variance of K directly
-fit_direct <- DPprior_fit(J = 50, mu_K = 5, var_K = 10)
-cat("Direct specification: var_K = 10\n")
-cat("  Gamma(a =", round(fit_direct$parameters$a, 3),
-    ", b =", round(fit_direct$parameters$b, 3), ")\n")
-```
-
-### Method 3: Different Calibration Methods
-
-For advanced users, different calibration algorithms are available:
-
-```{r method-algorithms}
-# A2-MN (default): Exact moment matching via Newton's method
-fit_newton <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, method = "A2-MN")
-
-# A1: Fast closed-form approximation (good for large J)
-fit_approx <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, method = "A1")
-
-cat("A2-MN: Gamma(", round(fit_newton$parameters$a, 3), ", ",
-    round(fit_newton$parameters$b, 3), ")\n", sep = "")
-cat("A1:    Gamma(", round(fit_approx$parameters$a, 3), ", ",
-    round(fit_approx$parameters$b, 3), ")\n", sep = "")
-```
-
-## 5. Using Your Prior in Practice
-
-Once you have elicited your Gamma hyperparameters, you can use them in your 
-Bayesian software of choice.
-
-### Stan
 ```stan
 data {
   int<lower=1> J;
+  real<lower=0> prior_shape;
+  real<lower=0> prior_rate;
 }
 parameters {
   real<lower=0> alpha;
 }
 model {
-  // Elicited prior from DPprior
-  alpha ~ gamma(1.6, 0.816);  // Use fit$parameters$a and $b from R
+  alpha ~ gamma(prior_shape, prior_rate);
 }
 ```
 
-### JAGS
-```r
+### JAGS {#jags}
+
+JAGS uses the same shape and rate. Include the two names in the data
+list and the following line in the model block.
+
+```
 model {
-  # Elicited prior from DPprior
-  alpha ~ dgamma(1.6, 0.816)  # Note: JAGS uses rate parameterization
-  
-  # ... rest of your DP mixture model
+  alpha ~ dgamma(prior_shape, prior_rate)
 }
 ```
 
-### R (for simulation)
-```{r r-usage}
-# Draw samples from the elicited prior
-n_samples <- 10000
-alpha_samples <- rgamma(
-  n_samples,
-  shape = fit$parameters$a,
-  rate = fit$parameters$b
-)
+### Draw from the prior in R {#r-for-simulation}
 
-cat("Summary of sampled α values:\n")
-cat("  Mean:", round(mean(alpha_samples), 3), "\n")
-cat("  SD:  ", round(sd(alpha_samples), 3), "\n")
-cat("  95% CI: [", round(quantile(alpha_samples, 0.025), 3), ", ",
-    round(quantile(alpha_samples, 0.975), 3), "]\n", sep = "")
+```{r draw-seed}
+set.seed(42)
 ```
 
-## What's Next?
+```{r r-usage}
+n_samples <- 10000
+alpha_samples <- rgamma(n_samples, shape = model_data$prior_shape,
+                         rate = model_data$prior_rate)
+probs <- c(0.025, 0.975)
+rbind(simulated = quantile(alpha_samples, probs),
+      gamma = qgamma(probs, shape = model_data$prior_shape,
+                     rate = model_data$prior_rate))
+```
 
-This quick start covered the essentials. For more advanced topics:
+The first row estimates the central 95% prior interval for $\alpha$
+from 10,000 draws. The second uses the Gamma quantiles directly. The
+small difference is due to simulation. No trial outcomes entered
+either calculation.
 
-- Use `DPprior_dual_hard()` for a verified weight inequality and
-  `DPprior_dual_soft()` for an explicit fixed-scale trade-off. The retained
-  `DPprior_dual()` function is a legacy equality-loss adapter, not a hard
-  constraint certificate; it remains available throughout v2.x and will not
-  be removed before v3.0 and a migration review.
- 
-- **[Applied Guide](applied-guide.html)**: Comprehensive elicitation workflow 
-  with sensitivity analysis
-- **[Dual-Anchor Framework](dual-anchor.html)**: Control both cluster count AND 
-  cluster weight concentration
-- **[Diagnostics](diagnostics.html)**: Verify your prior meets your specifications
-- **[Case Studies](case-studies.html)**: Real-world examples from education, 
-  medicine, and policy research
+## If the population shares seem too large {#whats-next}
 
-## Summary
+The [guide to weight constraints](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+examines the cost, in count moments, of reducing the probability we
+found above. Lee's worked example uses a study-specific rule to choose
+a soft adjustment. In that analysis we need the selected fit from
+the original grid, identified by `point_id`. Refitting at the same
+$\lambda$ loses that link. If no candidate qualifies, the rule supplies
+no prior. The older `DPprior_dual()` reproduces a different loss.
 
-| Step | Action | Code |
-|------|--------|------|
-| 1 | Define context | `J <- 50` |
-| 2 | Set expected clusters | `mu_K <- 5` |
-| 3 | Choose confidence | `confidence = "medium"` |
-| 4 | Elicit prior | `fit <- DPprior_fit(J = J, mu_K = mu_K, confidence = "medium")` |
-| 5 | Visualize | `plot(fit)` |
-| 6 | Use in model | `alpha ~ gamma(fit$parameters$a, fit$parameters$b)` |
+The `trial_data()` function above checks the moment fit in this trial.
+It rejects A2-KL and both weight adjustments. For the soft adjustment,
+first check the selected candidate against the study criterion. Use
+the shape and rate stored in that candidate at full precision. The
+rounded values in a methods section are for reporting.
 
-## References
+## What to record {#summary}
 
-Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025). 
-Improving the estimation of site-specific effects and their distribution in 
-multisite trials. *Journal of Educational and Behavioral Statistics*, 50(5), 
-731–764. https://doi.org/10.3102/10769986241254286
+For this trial we expected five occupied clusters across 50 sites and
+chose a count variance of ten. The fitted prior assigns about 24% to
+one or two clusters. We accepted a probability of about 50% that a
+random site belongs to a component accounting for more than half the
+population of sites.
 
+Save the elicited targets, the package version and the full result
+with `saveRDS()` in binary form. A stored success flag from version
+2.0.0 can coexist with failed diagnostics. Refit from the original
+inputs for a new analysis. The
+[applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+discusses sensitivity to the inputs. When comparing with the
+[Explorer](https://joonho112.github.io/dpprior-explorer/), check the
+software version there as well.
 
+## References {#references}
 
----
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight
+control. *Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
 
-*For questions or feedback, please visit the [GitHub repository](https://github.com/joonho112/DPprior).*
+For the software citation, use `citation("DPprior")`. The
+[package repository](https://github.com/joonho112/DPprior) provides
+the source code and issue tracker.

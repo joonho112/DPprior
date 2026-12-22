@@ -44,11 +44,12 @@
 
 .dpprior_soft_scalar <- function(x, name, lower = NULL, upper = NULL,
                                  lower_open = FALSE, upper_open = FALSE) {
-  .dpprior_validate_scalar(
+  value <- .dpprior_validate_scalar(
     x, name, lower = lower, upper = upper,
     lower_open = lower_open, upper_open = upper_open,
     .subclass = "dpprior_dual_soft_scalar_error"
   )
+  .dp_input_scalar(value, name)
 }
 
 .dpprior_soft_integer <- function(x, name, lower = 1L) {
@@ -299,9 +300,14 @@
   normalized
 }
 
-.dpprior_soft_eval <- function(a, b, fit_info, target, M) {
+.dpprior_soft_eval <- function(a, b, fit_info, target, M, endpoint = FALSE,
+                               verifier = FALSE) {
   moments <- tryCatch(
-    exact_K_moments(fit_info$J, a, b, M),
+    if (isTRUE(fit_info[["historical"]])) {
+      .dp_v20_moments(fit_info$J, a, b, M)
+    } else if (endpoint && fit_info$source$method %in% c("A2-MN+profile", "A2-KL")) {
+      .dp_input_moments(fit_info$J, a, b, M, fit_info$source$method, verifier)
+    } else .marginal_moments_fixed(fit_info$J, a, b, M),
     error = identity
   )
   if (inherits(moments, "condition") || !is.list(moments) ||
@@ -575,6 +581,14 @@
   )
 }
 
+# Among eligible candidates, a successful exit breaks only exact ties.
+# Retain generation order when both (or neither) optimizers succeeded.
+.dpprior_soft_minimum_index <- function(fresh_objective, optimizer_supported) {
+  tied <- which(fresh_objective == min(fresh_objective))
+  supported <- tied[optimizer_supported[tied]]
+  if (length(supported)) supported[[1L]] else tied[[1L]]
+}
+
 .dpprior_soft_stability <- function(selected, verification, abs_tol, rel_tol) {
   selected_values <- c(
     K_mean = selected$K$mean,
@@ -661,7 +675,7 @@
   objective <- .dpprior_soft_objective(
     fit_info, target, lambda, M_verify, scales, log_bounds
   )
-  eta <- log(c(candidate$a, candidate$b))
+  eta <- .dp_box_log(c(candidate$a, candidate$b), log_bounds)
   names(eta) <- c("log_shape", "log_rate")
   base <- objective(eta)
   selected_base <- objective_selected(eta)
@@ -745,7 +759,7 @@
   local_component_pass <- base <= local_values + local_tolerance
   local_minimum_passed <- length(local_values) > 0L &&
     all(local_component_pass)
-  reference_eta <- log(c(fit_info$a, fit_info$b))
+  reference_eta <- .dp_box_log(c(fit_info$a, fit_info$b), log_bounds)
   reference_objective <- objective(reference_eta)
   reference_tolerance <- controls$objective_abs_tol +
     controls$objective_rel_tol * max(abs(base), abs(reference_objective), 1)
@@ -786,10 +800,10 @@
                                  M_fit, M_verify, scales, controls,
                                  log_bounds, endpoint = FALSE) {
   selected <- .dpprior_soft_eval(
-    candidate$a, candidate$b, fit_info, target, M_fit
+    candidate$a, candidate$b, fit_info, target, M_fit, endpoint
   )
   verification <- .dpprior_soft_eval(
-    candidate$a, candidate$b, fit_info, target, M_verify
+    candidate$a, candidate$b, fit_info, target, M_verify, endpoint, verifier = TRUE
   )
   performed <- isTRUE(selected$ok) && isTRUE(verification$ok)
   if (!performed) {
@@ -1369,7 +1383,7 @@
       weight = list(value = selected_snapshot$achieved$weight$value)
     ), fit_info, target, lambda, scales
   )
-  eta <- log(c(candidate$a, candidate$b))
+  eta <- .dp_box_log(c(candidate$a, candidate$b), log_bounds)
   boundary_distance <- min(
     eta - log_bounds[1L], log_bounds[2L] - eta
   )
@@ -1572,11 +1586,10 @@
     }
     target_raw <- unclass(fit_info$target_K$canonical)
     endpoint_identity <- c(
-      schema = identical(input_reference$schema, "dpprior.result/1"),
+      schema = .dp_input_schema(input_reference$schema),
       mode = input_reference$mode %in%
         c("a2_moment", "a2_kl", "dual_hard", "dual_soft"),
-      method = input_reference$method %in%
-        .DPPRIOR_MODE_METHODS[[input_reference$mode]],
+      method = .dp_input_reference_method(input_reference),
       J = identical(input_reference$J, fit_info$J),
       status = input_reference$status %in% c("converged", "boundary"),
       usable = isTRUE(input_reference$usable),
@@ -1972,46 +1985,119 @@
   ))
 }
 
-#' Calibrate a fixed-scale soft Dual-Anchor trade-off
+#' Balance the cluster count against a population weight target
 #'
-#' @param fit A K-only \code{DPprior_fit} object.
-#' @param target Named weight target with \code{metric}, \code{relation}, and
-#'   \code{value}; threshold or probability is required when the metric needs
-#'   it. Relations are \code{"target"}, \code{"at_most"}, or
-#'   \code{"at_least"}.
-#' @param lambda Mandatory finite scalar satisfying \code{0 < lambda <= 1}.
-#' @param max_iter Maximum iterations for each optimizer attempt.
-#' @param M_fit Selected quadrature order.
-#' @param M_verify Independent verification order; by default at least twice
-#'   \code{M_fit} and at least \code{M_fit + 40}.
-#' @param log_bounds Two finite log-parameter bounds.
-#' @param control Optimizer and verification controls.
-#' @param allow_approximate Return a finite but unusable approximate candidate
-#'   when \code{TRUE}; otherwise signal a typed condition retaining the result.
-#' @param start Optional positive \code{c(a,b)} warm start.
-#' @param ... Must be empty. Unknown or legacy hard-mode arguments are rejected
-#'   as typed invalid input without evaluating their expressions.
+#' Fit a Gamma prior for one choice of `lambda`. A larger `lambda` gives
+#' more weight to the mean and variance of the occupied cluster count.
+#' Compare the fitted count moments and weight statistic with all three
+#' targets to judge the compromise.
 #'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_dual_soft}
-#'   object. The \code{tradeoff} extension records the fixed input-derived K
-#'   scales, lambda, weight target, component losses, and total objective.
-#'   Soft objects never contain \code{constraint_satisfied}. Unapproved
-#'   approximate, infeasible, or failed outcomes are signalled as typed
-#'   conditions whose \code{condition$result} retains the complete object;
-#'   \code{allow_approximate} changes return policy, not scientific status.
+#' @param fit The original count fit, for example from [DPprior_fit()].
+#'   Use a complete, verified and usable A2 fit. A fit with scope
+#'   `"fit_only"` qualifies if all three flags are true. A fit with failed
+#'   diagnostics does not. Start each comparison from the original count
+#'   fit, even after a previous weight adjustment.
+#' @param target A named list with `metric`, `relation` and `value`.
+#'   Supply a single `value` between 0 and 1, inclusive. Use `"target"`
+#'   for a two-sided loss, `"at_most"` or `"<="` for an upper target,
+#'   or `"at_least"` or `">="` for a lower target. See Details for the
+#'   additional argument required by some metrics.
+#' @param lambda A single number greater than zero and at most one.
+#'   It must be large enough for `1 - lambda` to differ from one.
+#'   At one the function checks the original count fit without running
+#'   an optimizer.
+#' @param max_iter Iteration limit for the first optimizer, from 1 to
+#'   100000. The second optimizer defaults to twice this limit.
+#' @param M_fit Number of Gauss-Laguerre nodes for fitting, an integer
+#'   from 10 to 256. The default is 80. This is the fifth argument.
+#' @param M_verify Number of nodes for verification, from
+#'   `max(2 * M_fit, M_fit + 40)` to 512. The default is this lower limit.
+#' @param M Alternative to `M_fit`. Use the exact name `M`.
+#' @param M_f,M_v Deprecated names for `M_fit` and `M_verify`, respectively.
+#'   Supply each order only once.
+#' @param log_bounds Two increasing finite limits for both the log shape
+#'   and log rate. The defaults are -15 and 15.
+#' @param control Named list of optional settings for the optimizers
+#'   (`primary` and `fallback`), search limits (`boundary_tol`), and
+#'   checks (`verification_abs_tol`, `verification_rel_tol`,
+#'   `objective_abs_tol`, `objective_rel_tol`, `stationarity_step`,
+#'   `stationarity_tol`).
+#' @param allow_approximate If `TRUE`, return an approximate candidate for
+#'   inspection. It remains unusable. By default such a result raises an
+#'   error.
+#' @param start Optional positive starting values `c(a, b)` for the Gamma
+#'   shape and rate. Their logs must lie within `log_bounds`. By default
+#'   the search starts at the count fit. Omit `start` for `lambda = 1`.
+#' @param ... Must be empty. Unrecognized arguments, including arguments
+#'   for a hard constraint, raise an input error before evaluation.
 #'
-#' @details A soft result is decision-ready only when its mode-specific
-#'   contract and \code{status}, \code{usable}, and \code{verified} fields
-#'   permit that use. Lambda is a trade-off weight, not a constraint
-#'   probability or a hard-satisfaction certificate.
+#' @details
+#' The size-biased weight is the population share of the component
+#' containing a randomly drawn unit. Use `"wsb_mean"` for its mean,
+#' `"wsb_quantile"` with `probability` (or `prob`) for a quantile, or
+#' `"wsb_tail"` with `threshold` for the probability of exceeding that
+#' share. For `"wmax_tail_upper"`, the statistic is an upper bound on
+#' the probability that any component exceeds `threshold`. Supply the
+#' threshold or probability as one number in the closed unit interval.
 #'
-#' @family elicitation
+#' The count loss sums two squared errors. Divide the error in each
+#' moment by the larger of one and the absolute value of its target
+#' before squaring. These scales stay fixed. The weight loss is the
+#' squared difference between the fitted statistic and `value`. For
+#' a one-sided target, only departures in the undesired direction
+#' contribute to this loss.
+#'
+#' The objective is `lambda * K_loss + (1 - lambda) * weight_loss`.
+#' Even a verified result may miss a one-sided target. Use
+#' [DPprior_dual_hard()] when an inequality must hold.
+#'
+#' @return A `DPprior_dual_soft` object inheriting from `DPprior_fit`
+#'   (`dpprior.result/2`). Read the target in `target$weight`, the
+#'   fitted statistic in `achieved$weight$value`, and the scales,
+#'   `lambda` and losses in `tradeoff`. There is no constraint check.
+#'   Read `scope`, `status`, `complete`, `verified` and `usable` in
+#'   `as.data.frame()`. A successful, verified soft fit has scope
+#'   `"verified"` even if the starting count fit has scope `"fit_only"`.
+#'   The checks cover the count moments and the weight statistic.
+#'   For `lambda < 1` they also examine the slope of the loss and
+#'   compare the loss at nearby points. These checks cannot establish
+#'   a global minimum.
+#'
+#'   The soft fit leaves `diagnostics` empty. To obtain the probability
+#'   of each possible cluster count, run [DPprior_diagnostics()] on
+#'   the soft fit.
+#'   Check that the fitted probability or other statistic meets the
+#'   study criterion. Review the search limits for `boundary_review`
+#'   before refitting. If calibration fails, the error can carry the
+#'   result in `condition$result`. Allowing an approximation cannot
+#'   recover a failed search with no candidate.
+#'
+#' @examples
+#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, M = 160)
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.25)
+#' soft <- DPprior_dual_soft(count, goal, lambda = 0.5, M_fit = 160)
+#' as.data.frame(soft)[c("scope", "complete", "verified", "usable")]
+#' # How far did the fit move toward 0.25, and what happened to the mean?
+#' as.data.frame(soft)[c("weight_achieved_value", "achieved_mu_K")]
+#'
+#' @seealso [compute_tradeoff_curve()], [prob_wsb_exceeds()]
+#' @concept elicitation
+#' @family elicitation functions
 #' @export
 DPprior_dual_soft <- function(
     fit, target, lambda, max_iter = 100L,
     M_fit = .QUAD_NODES_DEFAULT, M_verify = NULL,
     log_bounds = .LOG_BOUNDS_DEFAULT, control = list(),
-    allow_approximate = FALSE, start = NULL, ...) {
+    allow_approximate = FALSE, start = NULL, ...,
+    M = NULL, M_f = NULL, M_v = NULL) {
+  .dp_dual_check_orders(
+    match.call(definition = function(...) NULL),
+    c(M_fit = !missing(M_fit), M_verify = !missing(M_verify),
+      log_bounds = !missing(log_bounds), control = !missing(control),
+      allow_approximate = !missing(allow_approximate), start = !missing(start)),
+    soft = TRUE
+  )
   dots <- match.call(expand.dots = FALSE)$...
   if (!is.null(dots) && length(dots)) {
     dot_names <- names(dots)
@@ -2079,6 +2165,9 @@ DPprior_dual_soft <- function(
       "integer in [1,100000]", "dual_soft_max_iter"
     )
   }
+  if (!missing(M)) M_fit <- M
+  if (!missing(M_f)) M_fit <- M_f
+  if (!missing(M_v)) M_verify <- M_v
   M_fit <- .dpprior_validate_count(
     M_fit, "M_fit", minimum = 10L,
     maximum = as.integer(floor(.QUADRATURE_MAX_NODES / 2)),
@@ -2125,7 +2214,7 @@ DPprior_dual_soft <- function(
     start_ab <- stats::setNames(as.numeric(start), c("a", "b"))
     warm_start <- as.list(start_ab)
   }
-  start_eta <- log(start_ab)
+  start_eta <- .dp_box_log(start_ab, log_bounds)
   if (any(start_eta < log_bounds[1L]) || any(start_eta > log_bounds[2L])) {
     .dpprior_soft_abort_invalid(
       "start parameters must lie inside log_bounds", "start", start,
@@ -2141,7 +2230,7 @@ DPprior_dual_soft <- function(
         "dual_soft_endpoint_irrelevant_start"
       )
     }
-    endpoint_eta <- log(c(fit_info$a, fit_info$b))
+    endpoint_eta <- .dp_box_log(c(fit_info$a, fit_info$b), log_bounds)
     if (any(endpoint_eta < log_bounds[1L]) ||
         any(endpoint_eta > log_bounds[2L])) {
       .dpprior_soft_abort_invalid(
@@ -2152,7 +2241,7 @@ DPprior_dual_soft <- function(
       )
     }
     candidate <- list(
-      eta = log(c(fit_info$a, fit_info$b)), a = fit_info$a, b = fit_info$b,
+      eta = .dp_box_log(c(fit_info$a, fit_info$b), log_bounds), a = fit_info$a, b = fit_info$b,
       objective = NA_real_, exit_code = 0L,
       method = "K-only exact short-circuit"
     )
@@ -2160,11 +2249,19 @@ DPprior_dual_soft <- function(
       candidate, fit_info, target, lambda, M_fit, M_verify, scales, controls,
       log_bounds, endpoint = TRUE
     )
+    if (!isTRUE(verification$passed)) {
+      failed <- .dpprior_soft_failed_result(
+        fit_info, target, lambda, list(), scales, log_bounds, controls, M_fit,
+        M_verify, "The K-only endpoint failed independent verification."
+      )
+      .dpprior_soft_signal_unusable(.dp_attach_origin(failed, fit))
+    }
     result <- .dpprior_soft_build_result(
       fit, fit_info, target, lambda, candidate, verification, list(), scales,
       log_bounds, controls, endpoint = TRUE,
       allow_approximate = allow_approximate, warm_start = NULL
     )
+    result <- .dp_attach_origin(result, fit)
     result_raw <- unclass(result)
     if (!isTRUE(result_raw[["usable", exact = TRUE]]) &&
         !isTRUE(allow_approximate)) {
@@ -2253,11 +2350,12 @@ DPprior_dual_soft <- function(
       controls = controls, M_fit = M_fit, M_verify = M_verify,
       message = "all declared soft trade-off optimizer attempts failed"
     )
-    .dpprior_soft_signal_unusable(failed)
+    .dpprior_soft_signal_unusable(.dp_attach_origin(failed, fit))
   }
-  candidate <- candidates[[which.min(vapply(
-    candidates, `[[`, numeric(1), "fresh_objective"
-  ))]]
+  candidate <- candidates[[.dpprior_soft_minimum_index(
+    vapply(candidates, `[[`, numeric(1), "fresh_objective"),
+    vapply(candidates, .dpprior_attempt_exit_zero, logical(1))
+  )]]
   verification <- .dpprior_soft_verify(
     candidate, fit_info, target, lambda, M_fit, M_verify, scales, controls,
     log_bounds, endpoint = FALSE
@@ -2267,9 +2365,10 @@ DPprior_dual_soft <- function(
     log_bounds, controls, endpoint = FALSE,
     allow_approximate = allow_approximate, warm_start = warm_start
   )
+  result <- .dp_attach_origin(result, fit)
   result_raw <- unclass(result)
   if (!isTRUE(result_raw[["usable", exact = TRUE]]) &&
-      !isTRUE(allow_approximate)) {
+      !identical(result_raw$status, "boundary") && !isTRUE(allow_approximate)) {
     .dpprior_soft_signal_unusable(result)
   }
   result
@@ -2610,25 +2709,70 @@ DPprior_dual_soft <- function(
     check.names = FALSE
   )
 }
-#' Compute a status-aware soft trade-off path
+#' Compare priors fitted with different weights on the cluster count
 #'
-#' @param J Design size.
-#' @param K_target List with \code{mu_K} and \code{var_K}.
-#' @param w1_target Optional legacy W_SB target, translated to an explicit
-#'   equality target.
-#' @param lambda_seq Unique values satisfying \code{0 < lambda <= 1}.
-#' @param max_iter,M,M_verify,log_bounds,control Soft solver controls.
-#' @param verbose Show path progress.
-#' @param loss_type Deprecated curve argument. Only \code{NULL} is accepted;
-#'   the v2 curve always uses fixed input-derived scales.
-#' @param target Preferred explicit named weight target.
-#' @param allow_approximate Retain approximate points without making them
-#'   usable warm starts.
+#' Fit the same count and population weight targets at several values
+#' of `lambda`. Compare how much the count moments change as the fitted
+#' weight statistic moves toward its target. The choice of `lambda`
+#' depends on which departures matter in the study.
 #'
-#' @return A deterministic \code{dpprior_tradeoff_curve} data frame with
-#'   retained fit and condition lists as attributes. No lambda is selected as
-#'   best.
+#' @param J Number of units to cluster, an integer from 2 to 500.
+#'   The target moments must identify a feasible Gamma prior. Two units
+#'   provide only one independent count probability.
+#' @param K_target Named list with `mu_K` and `var_K`, the target mean
+#'   and variance of the number of occupied clusters among the `J` units.
+#' @param w1_target Older spelling of a size-biased weight target, with
+#'   one of `prob`, `mean` or `quantile` as in [DPprior_dual()]. The curve
+#'   translates this to a two-sided target with fixed count scales.
+#' @param lambda_seq Distinct positive numbers up to one. The default
+#'   uses ten values from 0.1 to 1 in increments of 0.1. At each point
+#'   `1 - lambda` must differ numerically from one.
+#' @param max_iter Iteration limit for the first optimizer at each point,
+#'   from 1 to 100000. See [DPprior_dual_soft()] for the second optimizer.
+#' @param M Number of Gauss-Laguerre nodes for fitting, from 10 to 256.
+#'   The default is 80.
+#' @param verbose If `TRUE`, report each value of `lambda` as it is fitted.
+#' @param loss_type Deprecated. Only `NULL` is accepted.
+#' @param target A named list specifying the weight statistic, relation
+#'   and value as in [DPprior_dual_soft()]. Supply exactly one of
+#'   `target` and `w1_target`.
+#' @param M_verify Number of nodes for verification, from
+#'   `max(2 * M, M + 40)` to 512. The default is this lower limit.
+#' @param log_bounds,control Log scale limits for the two Gamma parameters
+#'   and optional settings passed to [DPprior_dual_soft()].
+#' @param allow_approximate If `TRUE` (the default), allow an approximate
+#'   fit to be returned for inspection. An approximate fit cannot supply
+#'   starting values for a subsequent fit.
 #'
+#' @details
+#' The function first fits the count moments with [DPprior_a2_newton()].
+#' It evaluates the requested values from largest to smallest, using
+#' the most recent verified and usable parameters as starting values.
+#' The count target stays fixed. Changing the grid can change the
+#' starting values, so a single fit at the same `lambda` can differ
+#' slightly. No value is automatically selected.
+#'
+#' @return A `dpprior_tradeoff_curve` data frame with one row per
+#'   requested `lambda` in increasing order. The columns `mu_K`, `var_K`
+#'   and `achieved_weight` report fitted values. Inspect `status`,
+#'   `verified` and `usable` before comparing them. Failed points stay in
+#'   the table with `NA` for unavailable quantities. The `fits` and
+#'   `conditions` attributes are lists indexed by `point_id`. Check
+#'   `as.data.frame()` on an individual fit for its scope. The
+#'   `metadata` attribute includes the targets and evaluation order.
+#'
+#' @examples
+#' goal <- list(metric = "wsb_tail", threshold = 0.5,
+#'              relation = "target", value = 0.25)
+#' path <- compute_tradeoff_curve(
+#'   J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
+#'   lambda_seq = c(0.3, 0.5, 1), M = 160, M_verify = 320
+#' )
+#' path[c("lambda", "status", "verified", "usable")]
+#' path[path$verified & path$usable,
+#'      c("lambda", "mu_K", "var_K", "achieved_weight")]
+#'
+#' @seealso [plot_tradeoff_curve()], [DPprior_dual_soft()]
 #' @export
 compute_tradeoff_curve <- function(
     J, K_target, w1_target = NULL,
@@ -2663,17 +2807,9 @@ compute_tradeoff_curve <- function(
     target <- .dpprior_soft_legacy_target(w1_target, relation = "target")
   }
   target <- .dpprior_soft_normalize_target(target)
-  target_for_fit <- list(
-    metric = target[["metric", exact = TRUE]],
-    relation = target[["relation", exact = TRUE]],
-    value = target[["value", exact = TRUE]]
-  )
-  if (!is.null(target[["threshold", exact = TRUE]])) {
-    target_for_fit[["threshold"]] <- target[["threshold", exact = TRUE]]
-  }
-  if (!is.null(target[["probability", exact = TRUE]])) {
-    target_for_fit[["probability"]] <- target[["probability", exact = TRUE]]
-  }
+  # Each point must retain the same relation spelling and probability
+  # alias as the path so its request and transformation evidence agree.
+  target_for_fit <- target[["raw_input", exact = TRUE]]
   assert_valid_J(J)
   if (J < 2) {
     .dpprior_soft_abort_invalid(
@@ -2847,6 +2983,7 @@ compute_tradeoff_curve <- function(
         base_info, target, lambda, failure_message,
         M, M_verify, log_bounds, curve_controls
       )
+      point <- .dp_attach_origin(point, base_fit)
       condition <- .dpprior_new_condition(
         paste("soft path backend failed:", failure_message),
         c(
@@ -2874,6 +3011,10 @@ compute_tradeoff_curve <- function(
           )
         }
       )
+      if (!length(violations) &&
+          !identical(unclass(point)[["origin"]][["parent"]], base_fit)) {
+        violations <- "the stored parent differs from this curve's original K fit"
+      }
       if (length(violations)) {
         upstream_condition <- condition %||% validator_condition
         failure_message <- paste(
@@ -2884,6 +3025,7 @@ compute_tradeoff_curve <- function(
           base_info, target, lambda, failure_message,
           M, M_verify, log_bounds, curve_controls
         )
+        point <- .dp_attach_origin(point, base_fit)
         condition <- .dpprior_new_condition(
           failure_message,
           c(

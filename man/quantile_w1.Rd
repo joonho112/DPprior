@@ -1,53 +1,47 @@
 % Please edit documentation in R/08_weights_w1.R
 \name{quantile_w1}
 \alias{quantile_w1}
-\title{Quantile Function of the First Size-Biased DP Weight}
+\title{Quantiles of the first size-biased weight}
 \usage{
 quantile_w1(u, a, b)
 }
 \arguments{
-\item{u}{Numeric vector of probability levels in the unit interval.
-Values \eqn{u \le 0} return 0 and \eqn{u \ge 1} return 1.}
+\item{u}{One or more finite probabilities from zero to one, inclusive.}
 
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha}
-(a > 0).}
-
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha}
-(b > 0).}
+\item{a, b}{Positive, finite Gamma shape and rate, respectively.}
 }
 \value{
-Numeric vector of quantile values Q(u | a, b).
+A numeric vector of the same length as \code{u}. The endpoints
+zero and one give zero and one, respectively. Probabilities outside
+this range raise an error.
 }
 \description{
-Computes the inverse CDF: \eqn{Q(u \mid a, b) = F^{-1}(u)}.
+Find the population weight below which the component of a randomly
+drawn unit falls with probability \code{u}. The calculation averages over
+the Gamma prior for the concentration parameter.
 }
 \details{
-The quantile function has the closed form:
-\deqn{Q_{w_1}(u | a, b) = 1 - \exp\left(b \left[1 - (1-u)^{-1/a}\right]\right)}
-
-The implementation computes (1-u)^(-1/a) in log space for stability
-when u is close to 1.
-
-\strong{Numerical Note:} For small values of a (a < 1) and u close to 1,
-the quantile approaches 1 very rapidly and may round to 1.0 in double
-precision.
+Inverting \code{\link[=cdf_w1]{cdf_w1()}} for \eqn{0 < u < 1} gives
+\deqn{Q(u) = 1 - \exp\left(b\left[1-(1-u)^{-1/a}\right]\right).}{Q(u) = 1 - exp(b * [1-(1-u)^(-1/a)]).}
+The calculation uses logarithms to avoid overflow. At high
+probabilities, especially for \code{a < 1}, a quantile can round to one
+even when \code{u} is below one.
 }
 \examples{
-# Median of w1
-quantile_w1(0.5, a = 2, b = 1)  # ~0.339
-
-# 90th percentile
-quantile_w1(0.9, a = 2, b = 1)  # ~0.732
+p <- c(0.5, 0.9)
+q <- quantile_w1(p, a = 2, b = 1)
+round(q, 3)                   # 0.339 and 0.885
+cdf_w1(q, a = 2, b = 1)      # Recover the two probabilities
 
 }
 \references{
-Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-\emph{arXiv preprint} arXiv:2602.06301.
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+\emph{Journal of Educational and Behavioral Statistics}.
+\href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
 }
 \seealso{
-\code{\link{cdf_w1}}, \code{\link{summary_w1}}
-
-Other weights_w1:
+Other functions for component weights:
 \code{\link[=cdf_w1]{cdf_w1()}},
 \code{\link[=density_w1]{density_w1()}},
 \code{\link[=mean_w1]{mean_w1()}},
@@ -58,4 +52,5 @@ Other weights_w1:
 \code{\link[=var_w1]{var_w1()}},
 \code{\link[=wmax_tail_bounds]{wmax_tail_bounds()}}
 }
+\concept{functions for component weights}
 \concept{weights_w1}

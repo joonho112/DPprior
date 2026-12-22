@@ -1,42 +1,38 @@
 % Please edit documentation in R/10_a1_mapping.R
 \name{vif_to_variance}
 \alias{vif_to_variance}
-\title{Convert Variance Inflation Factor to Variance}
+\title{Set the count variance as a multiple of the shifted mean}
 \usage{
 vif_to_variance(mu_K, vif)
 }
 \arguments{
-\item{mu_K}{Numeric; target prior mean of \eqn{K_J}.}
+\item{mu_K}{One or more finite target means, each greater than one.}
 
-\item{vif}{Numeric; Variance Inflation Factor (must be >= 1 for A1 feasibility).}
+\item{vif}{One or more finite variance inflation factors, each at
+least one. Smaller factors are rejected.}
 }
 \value{
-Numeric; variance of \eqn{K_J} computed as \eqn{(\mu_K - 1) \times \text{VIF}}.
+A numeric vector of target variances, \code{(mu_K - 1) * vif}.
+R recycles the shorter vector in the usual way.
 }
 \description{
-Converts a Variance Inflation Factor (VIF) specification to the actual
-variance of \eqn{K_J}.
+The variance inflation factor (VIF) expresses the target variance
+of the number of occupied clusters relative to the expected number
+of clusters beyond the first.
 }
 \details{
-The VIF is defined as:
-\deqn{\text{VIF} = \frac{\sigma^2_K}{\mu_K - 1}}
-
-Interpretation:
-\describe{
-\item{VIF = 1}{Poisson variance (exact boundary for A1)}
-\item{VIF > 1}{Overdispersion (required for A1 feasibility)}
-\item{VIF < 1}{Underdispersion (infeasible for A1, not allowed)}
-}
+A factor of one gives the Poisson variance for the shifted count
+\eqn{K_J-1}. This function accepts one, but \code{\link[=DPprior_a1]{DPprior_a1()}} requires
+a factor strictly greater than one to use the target unchanged.
+Because the conversion takes no design size, it cannot check the
+upper bound on the variance for a given number of units.
 }
 \examples{
-# VIF = 2 means variance is twice the Poisson variance
-vif_to_variance(mu_K = 5, vif = 2)  # Returns 8
-
-# Use with DPprior_a1
-fit <- DPprior_a1(J = 50, mu_K = 5, var_K = vif_to_variance(5, 2))
+# For an expected five clusters, the shifted mean is four.
+vif_to_variance(5, c(1, 2))
+DPprior_a1(50, 5, var_K = vif_to_variance(5, 2))$parameters
 
 }
 \seealso{
-\code{\link{confidence_to_vif}} for mapping confidence levels to VIF,
-\code{\link{cv_alpha_to_variance}} for CV-based specification
+\code{\link[=confidence_to_vif]{confidence_to_vif()}}, \code{\link[=cv_alpha_to_variance]{cv_alpha_to_variance()}}
 }

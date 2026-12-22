@@ -1,993 +1,389 @@
 ---
-title: "Case Studies: Multisite Trials and Meta-Analysis"
+title: "Choosing the units and the prior in three studies"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  Real-world applications of DPprior in educational multisite trials, 
-  medical meta-analysis, and large-scale policy evaluation.
+  Compare a weight constraint for 38 schools, three priors for 117 studies,
+  and count targets for a hypothetical trial with 500 sites.
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Case Studies: Multisite Trials and Meta-Analysis}
+  %\VignetteIndexEntry{Choosing the units and the prior in three studies}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7.2, fig.height = 4.3, out.width = "100%")
+```
+
+## Which units could share a component? {#overview}
+
+A trial enrolls thousands of students, but the investigators want to
+group schools. A meta-analysis reports over a thousand estimates, but
+we want to group studies. In each case the first decision is what to
+count. The third example asks what happens when the intended number
+of sites exceeds the range of the software.
+
+The first two examples take their designs from published research.
+We choose the prior targets here for illustration. We use no individual
+outcomes or effect estimates in fitting these priors.
+
+### How we compare the priors {#reading-a-fit}
+
+We use $J$ for the number of units and $K_J$ for the number of mixture
+components they occupy. Suppose we can specify a mean $\mu_K$ but
+have considerable uncertainty about the count. We use
+`confidence = "low"` throughout, so the target variance is
+$5(\mu_K-1)$. The package default is `"medium"`. A change in the
+mean under either rule also changes the target variance.
+
+```{r common-fits}
 library(DPprior)
-library(ggplot2)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
-
-# Define a consistent color palette
-palette_2 <- c("#E41A1C", "#377EB8")
-palette_3 <- c("#E41A1C", "#377EB8", "#4DAF4A")
-palette_4 <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3")
-```
-
-## Overview
-
-This vignette presents three case studies demonstrating how to apply 
-the DPprior package in real-world research contexts. Each case study 
-walks through the complete workflow---from substantive considerations 
-to final prior specification---using published research as a foundation.
-
-The three case studies span different domains and data structures:
-
-| Case Study | Domain | J (Sites/Studies) | Key Characteristic |
-|------------|--------|-------------------|--------------------|
-| **1. Conditional Cash Transfer Trial** | Education/Policy | 38 | Moderate sites, dual-anchor refinement |
-| **2. Brief Alcohol Interventions** | Public Health | 117 | Large meta-analysis, multiple heterogeneity sources |
-| **3. Alabama Pre-K Value-Added** | Education Policy | 500 (of 847) | Large-scale policy evaluation |
-
-By working through these examples, you will learn how to:
-
-1. Translate substantive domain knowledge into cluster count expectations
-2. Choose appropriate calibration methods for different settings
-3. Apply diagnostics to verify prior behavior
-4. Conduct sensitivity analysis across specifications
-5. Report prior elicitation transparently in publications
-
-
-## 1. Case Study: Conditional Cash Transfer Multisite Trial
-
-### 1.1 Research Context
-
-Our first case study draws from the multisite conditional cash transfer (CCT) 
-experiment analyzed in [Lee et al. (2025)](https://doi.org/10.3102/10769986241254286). 
-The Conditional Subsidies for School Attendance program, implemented in 
-Bogotá, Colombia ([Barrera-Osorio et al., 2019](https://doi.org/10.1257/app.20170008)), 
-conducted randomized experiments across 38 sites in the San Cristobal district.
-
-**Study characteristics:**
-
-- **Sample size**: 6,506 participants nested within 38 sites
-- **Average site size**: 171.2 participants
-- **Coefficient of variation in site sizes**: 0.67 (range: 23 to 484)
-- **Outcomes**: Secondary school enrollment and on-time graduation
-- **Key feature**: Large within-site information, limited between-site variation
-
-### 1.2 The Inferential Goals
-
-The researchers sought to understand the distribution of site-specific 
-treatment effects $\tau_j$, with particular interest in:
-
-1. **Estimating the variance** of the prior distribution $G$
-2. **Identifying extreme sites** (10th and 90th percentiles)
-3. **Understanding heterogeneity** patterns across sites
-
-Given the estimated cross-site effect standard deviation of $\sigma = 0.04$ 
-to $0.06$ (in effect size units) and relatively high within-site precision, 
-this setting exhibits **small between-site information and large within-site 
-information**---a configuration where prior choice substantially influences 
-posterior inference.
-
-### 1.3 Initial Prior Elicitation
-
-**Step 1: Determining the expected number of clusters**
-
-When eliciting prior beliefs about cluster structure, researchers might 
-consider several substantive factors:
-
-- The intervention was implemented uniformly across sites, suggesting limited 
-  structural heterogeneity
-- However, local context (school culture, neighborhood characteristics) might 
-  create differential responses
-- Previous multisite education trials typically exhibit 3--8 distinct response 
-  patterns
-
-Based on these considerations, a reasonable expectation is approximately 
-$\mu_K = 5$ clusters among the 38 sites.
-
-```{r cct-step1}
-# Define the study context
-J_cct <- 38
-mu_K_cct <- 5
-
-cat("Study context:\n")
-cat("  Number of sites (J):", J_cct, "\n")
-cat("  Expected clusters (μ_K):", mu_K_cct, "\n")
-cat("  Ratio (μ_K/J):", round(mu_K_cct / J_cct, 3), "\n")
-```
-
-**Step 2: Expressing uncertainty**
-
-Given the novelty of this specific intervention context and the moderate 
-sample of sites, we should express substantial uncertainty. A "low" 
-confidence level is appropriate:
-
-```{r cct-step2}
-# Initial fit with a reviewable low-confidence target
-target_cct <- DPprior_target_K(
-  J = J_cct, mu_K = mu_K_cct, confidence = "low"
-)
-fit_cct <- DPprior_fit(
-  J = J_cct,
-  target_K = target_cct,
-  method = "A2-MN",
-  M = 160L,
-  check_diagnostics = FALSE
-)
-
-print(fit_cct)
-```
-
-### 1.4 Comprehensive Diagnostics
-
-Before accepting this prior, we need to verify its behavior across multiple 
-dimensions. The `DPprior_diagnostics()` function provides a comprehensive 
-assessment:
-
-```{r cct-diagnostics}
-# This low-confidence case can require an explicitly reviewable approximate
-# diagnostic bundle; its status quartet is reported below rather than upgraded.
-diag_cct <- DPprior_diagnostics(fit_cct, allow_approximate = TRUE)
-alpha_cct <- diag_cct$diagnostics$alpha
-K_cct <- diag_cct$diagnostics$K
-wsb_cct <- diag_cct$diagnostics$weights
-rho_cct <- diag_cct$diagnostics$coclustering
-alpha_sd_cct <- sqrt(fit_cct$parameters$a) / fit_cct$parameters$b
-alpha_q_cct <- qgamma(
-  c(q5 = 0.05, q50 = 0.50, q95 = 0.95),
-  shape = fit_cct$parameters$a, rate = fit_cct$parameters$b
-)
-K_mode_cct <- which.max(K_cct$pmf)
-wsb_median_cct <- quantile_w1(
-  0.5, fit_cct$parameters$a, fit_cct$parameters$b
-)
-wsb_tail_cct <- c(
-  threshold_0.5 = prob_wsb_exceeds(
-    0.5, fit_cct$parameters$a, fit_cct$parameters$b
-  ),
-  threshold_0.9 = prob_wsb_exceeds(
-    0.9, fit_cct$parameters$a, fit_cct$parameters$b
-  )
-)
-
-cat("=== Comprehensive Diagnostic Report ===\n\n")
-
-cat("1. ALPHA DISTRIBUTION\n")
-cat("   Mean:     ", round(alpha_cct$mean, 3), "\n")
-cat("   SD:       ", round(alpha_sd_cct, 3), "\n")
-cat("   CV:       ", round(alpha_cct$CV, 3), "\n")
-cat("   5th %ile: ", round(alpha_q_cct["q5"], 3), "\n")
-cat("   50th %ile:", round(alpha_q_cct["q50"], 3), "\n")
-cat("   95th %ile:", round(alpha_q_cct["q95"], 3), "\n")
-
-cat("\n2. CLUSTER COUNT (K)\n")
-cat("   E[K]:     ", round(K_cct$mean, 3), "\n")
-cat("   Var(K):   ", round(K_cct$variance, 3), "\n")
-cat("   SD(K):    ", round(sqrt(K_cct$variance), 3), "\n")
-cat("   Mode(K):  ", K_mode_cct, "\n")
-
-cat("\n3. WEIGHT BEHAVIOR\n")
-cat("   E[W_SB]:        ", round(wsb_cct$mean, 3), "\n")
-cat("   Median(W_SB):   ", round(wsb_median_cct, 3), "\n")
-cat("   P(W_SB > 0.5):  ",
-    round(wsb_tail_cct["threshold_0.5"], 3), "\n")
-cat("   P(W_SB > 0.9):  ",
-    round(wsb_tail_cct["threshold_0.9"], 3), "\n")
-cat("   W_SB status:    ", wsb_cct$status, "\n")
-
-cat("\n4. CO-CLUSTERING PROBABILITY (ρ)\n")
-cat("   E[ρ]:         ", round(rho_cct$mean, 3), "\n")
-cat("   Interpretation: Two random sites have a", 
-    round(100 * rho_cct$mean), "% chance of sharing a cluster\n")
-cat("\nBundle status:\n")
-print(diag_cct[c("status", "usable", "verified", "message")])
-```
-
-### 1.5 Visualizing the Initial Prior
-
-The DPprior package provides several visualization functions to help 
-understand prior behavior. Let's examine each component:
-
-**Alpha distribution:**
-
-```{r cct-viz-alpha, fig.height=4, fig.cap="Prior distribution on the concentration parameter α for the CCT study."}
-plot_alpha_prior(fit_cct)
-```
-
-**Cluster count distribution:**
-
-```{r cct-viz-K, fig.height=4, fig.cap="Prior PMF of the number of clusters K for the CCT study (J = 38)."}
-plot_K_prior(fit_cct)
-```
-
-**First size-biased weight distribution:**
-
-```{r cct-viz-w1, fig.height=4, fig.cap="Prior distribution of the first size-biased weight W_SB. The dashed line marks the reviewed mass threshold 0.5."}
-plot_w1_prior(fit_cct)
-```
-
-**Complete dashboard:**
-
-```{r cct-viz-dashboard, fig.height=8, fig.cap="Complete prior elicitation dashboard for the CCT multisite trial (J = 38, μ_K = 5)."}
-plot(fit_cct)
-```
-
-### 1.6 Addressing a Large $W_{SB}$ Tail Probability
-
-The diagnostics reveal an important concern: the named tail probability
-$P(W_{SB}>0.5)=`r round(wsb_tail_cct["threshold_0.5"], 2)`$.
-This means there is a `r round(100 * wsb_tail_cct["threshold_0.5"])`%
-prior probability that the size-biased first stick-breaking cluster mass
-exceeds one half.
-
-In a setting with limited between-site information, this large
-$P(W_{SB}>0.5)$ can lead to overshrinkage in posterior inference. The
-dual-anchor framework allows us to constrain that named tail probability while
-maintaining our beliefs about the expected number of clusters.
-
-**Applying dual-anchor refinement:**
-
-We require $P(W_{SB} > 0.5) \leq 0.25$ while keeping
-$K$ as the optimization objective while independently certifying the weight
-inequality:
-
-```{r cct-dual-anchor}
-# Apply a verified hard bound to the named W_SB tail probability
-fit_cct_dual <- DPprior_dual_hard(
-  fit = fit_cct,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.25
-  )
-)
-
-cat("Original prior:    Gamma(a =", round(fit_cct$parameters$a, 4),
-    ", b =", round(fit_cct$parameters$b, 4), ")\n")
-cat("Dual-anchor prior: Gamma(a =", round(fit_cct_dual$parameters$a, 4),
-    ", b =", round(fit_cct_dual$parameters$b, 4), ")\n")
-cat("Constraint verified:", fit_cct_dual$constraint$satisfied, "\n")
-fit_cct_dual[c("status", "usable", "verified", "message")]
-```
-
-**Verifying the improvement:**
-
-```{r cct-dual-diagnostics}
-# The hard-fit object already carries its verified K and named weight evidence.
-K_cct_dual <- fit_cct_dual$achieved$K
-alpha_mean_cct_dual <- with(
-  fit_cct_dual$parameters, a / b
-)
-wsb_mean_cct_dual <- mean_w1(
-  fit_cct_dual$parameters$a, fit_cct_dual$parameters$b
-)
-wsb_tail_cct_dual <- fit_cct_dual$achieved$weight$value
-
-# Create comparison table
-comparison_df <- data.frame(
-  Metric = c(
-    "E[α]", "E[K]", "Var(K)", "E[W_SB]", "P(W_SB > 0.5)",
-    "Diagnostic status"
-  ),
-  Original = c(
-    round(alpha_cct$mean, 3),
-    round(K_cct$mean, 2),
-    round(K_cct$variance, 2),
-    round(wsb_cct$mean, 3),
-    round(wsb_tail_cct["threshold_0.5"], 3),
-    diag_cct$status
-  ),
-  Dual_Anchor = c(
-    round(alpha_mean_cct_dual, 3),
-    round(K_cct_dual$mean, 2),
-    round(K_cct_dual$variance, 2),
-    round(wsb_mean_cct_dual, 3),
-    round(wsb_tail_cct_dual, 3),
-    fit_cct_dual$status
-  )
-)
-
-knitr::kable(
-  comparison_df,
-  col.names = c("Metric", "K-only Prior", "Dual-Anchor Prior"),
-  caption = "Comparison of K-only and dual-anchor priors for the CCT study"
-)
-```
-
-### 1.7 Comparing K-only vs Dual-Anchor Priors
-
-Let's visualize the difference between the two priors:
-
-```{r cct-comparison-viz, fig.height=6, fig.cap="Comparison of K-only and dual-anchor priors: the dual-anchor approach reduces P(W_SB > 0.5) while maintaining similar cluster count expectations."}
-# Prepare data for K PMF comparison
-logS_cct <- compute_log_stirling(J_cct)
-
-pmf_original <- pmf_K_marginal(
-  J_cct, fit_cct$parameters$a, fit_cct$parameters$b, logS = logS_cct
-)
-pmf_dual <- pmf_K_marginal(
-  J_cct, fit_cct_dual$parameters$a, fit_cct_dual$parameters$b,
-  logS = logS_cct
-)
-
-k_compare_df <- data.frame(
-  K = rep(seq_along(pmf_original), 2),
-  Probability = c(pmf_original, pmf_dual),
-  Prior = rep(c("K-only", "Dual-anchor"), each = length(pmf_original))
-)
-k_compare_df$Prior <- factor(k_compare_df$Prior, levels = c("K-only", "Dual-anchor"))
-
-# Prepare data for w1 comparison
-w1_grid <- seq(0, 1, length.out = 200)
-w1_dens_original <- sapply(w1_grid, function(w) {
-  density_w1(w, fit_cct$parameters$a, fit_cct$parameters$b)
-})
-w1_dens_dual <- sapply(w1_grid, function(w) {
-  density_w1(w, fit_cct_dual$parameters$a, fit_cct_dual$parameters$b)
-})
-
-w1_compare_df <- data.frame(
-  w1 = rep(w1_grid, 2),
-  Density = c(w1_dens_original, w1_dens_dual),
-  Prior = rep(c("K-only", "Dual-anchor"), each = length(w1_grid))
-)
-w1_compare_df$Prior <- factor(w1_compare_df$Prior, levels = c("K-only", "Dual-anchor"))
-
-# Create plots
-p1 <- ggplot(k_compare_df[k_compare_df$K <= 15, ], 
-             aes(x = K, y = Probability, fill = Prior)) +
-  geom_col(position = "dodge", alpha = 0.8) +
-  scale_fill_manual(values = palette_2) +
-  labs(
-    x = expression(K[J]),
-    y = "Probability",
-    title = "Cluster Count Distribution"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom", legend.title = element_blank())
-
-p2 <- ggplot(w1_compare_df, aes(x = w1, y = Density, color = Prior)) +
-  geom_line(linewidth = 1) +
-  geom_vline(xintercept = 0.5, linetype = "dashed", color = "gray50") +
-  scale_color_manual(values = palette_2) +
-  labs(
-    x = expression(w[1]),
-    y = "Density",
-    title = "First Size-Biased Weight Distribution"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom", legend.title = element_blank())
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
-```
-
-The dual-anchor prior shifts mass in the $W_{SB}$ distribution away from
-extreme values (right panel) while maintaining a similar expected number
-of clusters (left panel). This reduces the named tail probability without
-substantially changing our beliefs about cluster count.
-
-### 1.8 Sensitivity Analysis
-
-Given the uncertainty in our prior specification, we conduct a sensitivity 
-analysis across a range of plausible values for both the K-only and 
-dual-anchor approaches:
-
-```{r cct-sensitivity}
-# Sensitivity to μ_K
-mu_K_grid <- c(3, 5, 7, 9)
-
-sensitivity_results <- lapply(mu_K_grid, function(mu) {
-  # K-only fit
-  target_k <- DPprior_target_K(J = J_cct, mu_K = mu, confidence = "low")
-  fit_k <- DPprior_fit(
-    J = J_cct, target_K = target_k, method = "A2-MN", M = 160L,
-    check_diagnostics = FALSE
-  )
-  diag_k <- DPprior_diagnostics(fit_k, allow_approximate = TRUE)
-  
-  # Verified hard dual-anchor fit
-  fit_d <- DPprior_dual_hard(
-    fit = fit_k,
-    constraint = list(
-      metric = "wsb_tail", threshold = 0.5,
-      relation = "<=", bound = 0.25
-    )
-  )
-  K_k <- diag_k$diagnostics$K
-  K_d <- fit_d$achieved$K
-  
-  data.frame(
-    mu_K = mu,
-    # K-only results
-    a_k = round(fit_k$parameters$a, 3),
-    b_k = round(fit_k$parameters$b, 3),
-    E_K_k = round(K_k$mean, 2),
-    P_WSB_k = round(prob_wsb_exceeds(
-      0.5, fit_k$parameters$a, fit_k$parameters$b
-    ), 3),
-    # Dual-anchor results
-    a_d = round(fit_d$parameters$a, 3),
-    b_d = round(fit_d$parameters$b, 3),
-    E_K_d = round(K_d$mean, 2),
-    P_WSB_d = round(fit_d$achieved$weight$value, 3)
-  )
-})
-
-sensitivity_df <- do.call(rbind, sensitivity_results)
-
-knitr::kable(
-  sensitivity_df,
-  col.names = c("Target μ_K", 
-                "a (K)", "b (K)", "E[K]", "P(W_SB>0.5)",
-                "a (DA)", "b (DA)", "E[K]", "P(W_SB>0.5)"),
-  row.names = FALSE,
-  caption = "Sensitivity analysis: K-only (K) vs Dual-anchor (DA) priors (J = 38, low confidence)"
-)
-```
-
-### 1.9 Final Prior Selection and Reporting
-
-Based on our analysis, we recommend the **dual-anchor prior** for the
-CCT study, as it provides appropriate control over the predeclared
-$W_{SB}$ tail probability in this low between-site information setting.
-
-```{r cct-final}
-cat("RECOMMENDED PRIOR FOR CCT STUDY\n")
-cat("================================\n")
-cat("α ~ Gamma(", round(fit_cct_dual$parameters$a, 4), ", ",
-    round(fit_cct_dual$parameters$b, 4), ")\n\n", sep = "")
-cat("Key properties:\n")
-cat("  E[K] =", round(K_cct_dual$mean, 2), "clusters\n")
-cat("  P(W_SB > 0.5) =",
-    round(wsb_tail_cct_dual, 2), "\n")
-cat("  Hard constraint verified:", fit_cct_dual$constraint$satisfied, "\n")
-```
-
-**Reporting language for publication:**
-
-> We elicited beliefs about the number of latent clusters among the 
-> $J = 38$ sites in the CCT multisite trial. Based on substantive knowledge 
-> of similar education interventions and the uniformity of implementation, 
-> we specified $\mathbb{E}[K_J] = 5$ (approximately five distinct response 
-> patterns) with low confidence. Initial diagnostics using the K-only 
-> calibration yielded $P(W_{SB} > 0.5) = `r round(wsb_tail_cct["threshold_0.5"], 2)`$,
-> which is problematic in settings with limited between-site information. 
-> We therefore applied verified hard dual-anchor refinement with
-> $P(W_{SB} > 0.5) \leq 0.25$, yielding a
-> Gamma(`r round(fit_cct_dual$parameters$a, 3)`,
-> `r round(fit_cct_dual$parameters$b, 3)`) hyperprior. The refined prior maintains
-> $\mathbb{E}[K_J] \approx `r round(K_cct_dual$mean, 1)`$ while
-> independently verifying the declared weight inequality. Sensitivity
-> analyses across $\mu_K \in \{3, 5, 7, 10\}$ confirmed that substantive 
-> conclusions were robust to prior specification.
-
-
-## 2. Case Study: Brief Alcohol Interventions Meta-Analysis
-
-### 2.1 Research Context
-
-Our second case study is based on the meta-analysis of brief alcohol 
-interventions (BAI) for adolescents and young adults conducted by 
-[Pustejovsky & Tipton (2022)](https://doi.org/10.1007/s11121-021-01246-3), 
-who re-analyzed data from [Tanner-Smith & Lipsey (2015)](https://doi.org/10.1016/j.jsat.2014.09.001).
-
-**Study characteristics:**
-
-- **Number of studies**: 117 randomized trials
-- **Total effect sizes**: 1,198 estimates
-- **Effect sizes per study**: Median = 6, range = 1 to 108
-- **Outcome**: Alcohol consumption (standardized mean differences)
-- **Key feature**: Complex dependence structure (correlated and hierarchical)
-
-### 2.2 The Meta-Analytic Challenge
-
-In meta-analysis, the Dirichlet Process mixture model can be used to 
-flexibly model the distribution of true study effects. This is particularly 
-valuable when:
-
-- The true effect distribution may be non-Gaussian
-- There may be discrete subpopulations of studies with similar effects
-- Robust inference is needed without strong distributional assumptions
-
-The BAI meta-analysis presents a setting with substantial between-study 
-heterogeneity ($\hat{\tau} = 0.182$ under the correlated effects model), 
-suggesting the potential for distinct effect subgroups.
-
-### 2.3 Eliciting the Prior
-
-**Step 1: Substantive reasoning about clusters**
-
-In the BAI context, we consider potential sources of effect heterogeneity:
-
-- **Intervention type**: Brief motivational interviewing vs. feedback-only 
-  vs. multi-session programs vs. computerized interventions
-- **Population**: College students vs. high school vs. clinical samples 
-  vs. community populations
-- **Outcome timing**: Immediate vs. short-term (3 months) vs. medium-term 
-  (6 months) vs. long-term (12+ months) effects
-- **Control condition**: No treatment vs. attention control vs. 
-  treatment-as-usual vs. alternative intervention
-- **Delivery format**: Individual vs. group vs. self-administered
-- **Setting**: Healthcare vs. educational vs. community
-
-Given the many potential mechanisms for heterogeneity and the large number 
-of studies, a reasonable expectation might be 15--25 distinct effect 
-clusters among 117 studies. We start with $\mu_K = 18$:
-
-```{r bai-step1}
-# Define the meta-analysis context
-J_bai <- 117
-mu_K_bai <- 18
-
-cat("Meta-analysis context:\n")
-cat("  Number of studies (J):", J_bai, "\n")
-cat("  Expected clusters (μ_K):", mu_K_bai, "\n")
-cat("  Ratio (μ_K/J):", round(mu_K_bai / J_bai, 3), "\n")
-```
-
-**Step 2: Expressing uncertainty**
-
-Meta-analyses often have more uncertainty about the number of distinct 
-effect clusters than multisite trials, as studies are conducted 
-independently with varying methodologies. We use low confidence:
-
-```{r bai-step2}
-target_bai <- DPprior_target_K(
-  J = J_bai, mu_K = mu_K_bai, confidence = "low"
-)
-fit_bai <- DPprior_fit(
-  J = J_bai,
-  target_K = target_bai,
-  method = "A2-MN",
-  M = 160L,
-  check_diagnostics = FALSE
-)
-
-print(fit_bai)
-```
-
-**Step 3: Diagnostic verification**
-
-```{r bai-step3}
-diag_bai <- DPprior_diagnostics(fit_bai, allow_approximate = TRUE)
-alpha_bai <- diag_bai$diagnostics$alpha
-K_bai <- diag_bai$diagnostics$K
-wsb_bai <- diag_bai$diagnostics$weights
-alpha_sd_bai <- sqrt(fit_bai$parameters$a) / fit_bai$parameters$b
-alpha_q_bai <- qgamma(
-  c(q5 = 0.05, q95 = 0.95),
-  shape = fit_bai$parameters$a, rate = fit_bai$parameters$b
-)
-K_mode_bai <- which.max(K_bai$pmf)
-wsb_tail_bai <- prob_wsb_exceeds(
-  0.5, fit_bai$parameters$a, fit_bai$parameters$b
-)
-
-cat("Diagnostic Summary:\n")
-cat("----------------\n")
-cat("Alpha distribution:\n")
-cat("  E[α] =", round(alpha_bai$mean, 3), "\n")
-cat("  SD(α) =", round(alpha_sd_bai, 3), "\n")
-cat("  90% central interval: [", round(alpha_q_bai["q5"], 3), ", ",
-    round(alpha_q_bai["q95"], 3), "]\n", sep = "")
-cat("\nCluster count:\n")
-cat("  E[K] =", round(K_bai$mean, 3), "\n")
-cat("  Var(K) =", round(K_bai$variance, 3), "\n")
-cat("  Mode(K) =", K_mode_bai, "\n")
-cat("\nWeight behavior:\n")
-cat("  E[W_SB] =", round(wsb_bai$mean, 3), "\n")
-cat("  P(W_SB > 0.5) =",
-    round(wsb_tail_bai, 3), "\n")
-print(diag_bai[c("status", "usable", "verified", "message")])
-```
-
-### 2.4 Comparing Alternative Specifications
-
-For meta-analysis, it is valuable to compare different prior specifications 
-to assess robustness. We compare three approaches: expecting fewer clusters, 
-the baseline, and expecting more clusters.
-
-```{r bai-comparison}
-# Define three candidate priors
-fit_bai_candidate <- function(mu_K) {
-  target_K <- DPprior_target_K(
-    J = J_bai, mu_K = mu_K, confidence = "low"
-  )
-  DPprior_fit(
-    J = J_bai, target_K = target_K, method = "A2-MN", M = 160L,
-    check_diagnostics = FALSE
-  )
+check_fit <- function(x, scope) {
+  z <- as.data.frame(x)
+  stopifnot(identical(z$scope, scope), isTRUE(z$complete),
+            isTRUE(z$verified), isTRUE(z$usable))
+  x
 }
-bai_candidates <- list(
-  "Conservative (μ_K = 10)" = fit_bai_candidate(10),
-  "Baseline (μ_K = 18)" = fit_bai_candidate(18),
-  "Liberal (μ_K = 30)" = fit_bai_candidate(30)
-)
-
-# Create comparison table
-bai_comp_results <- lapply(names(bai_candidates), function(nm) {
-  fit <- bai_candidates[[nm]]
-  diag <- DPprior_diagnostics(fit, allow_approximate = TRUE)
-  K_diag <- diag$diagnostics$K
-  wsb_diag <- diag$diagnostics$weights
-  rho_diag <- diag$diagnostics$coclustering
-  data.frame(
-    Prior = nm,
-    a = round(fit$parameters$a, 3),
-    b = round(fit$parameters$b, 3),
-    E_K = round(K_diag$mean, 2),
-    E_w1 = round(wsb_diag$mean, 3),
-    E_rho = round(rho_diag$mean, 3),
-    Status = diag$status,
-    Verified = diag$verified
-  )
-})
-
-bai_comp_df <- do.call(rbind, bai_comp_results)
-
-knitr::kable(
-  bai_comp_df,
-  col.names = c(
-    "Prior", "a", "b", "E[K]", "E[W_SB]", "E[ρ]",
-    "Status", "Verified"
-  ),
-  caption = "Comparison of candidate priors for the BAI meta-analysis (J = 117)"
-)
+count_fit <- function(J, mu) {
+  x <- DPprior_fit(J = J, mu_K = mu, confidence = "low", M = 160)
+  check_fit(x, "verified")
+}
 ```
 
-### 2.5 Visualizing the Comparison
+We use 160 quadrature nodes and an independent check at 320 in
+these comparisons. Some of the constrained fits below fail the
+numerical check with 80 and 160 nodes. Specifying `M` fixes the
+order. If we omit it, a low-confidence A2-MN fit that passes the
+moment checks can be retried at 160 and 320 after a numerical
+approximation failure in the diagnostics.
 
-```{r bai-viz-comparison, fig.height=6, fig.cap="Comparison of three candidate priors for the BAI meta-analysis."}
-# Create data for K PMF comparison
-logS_bai <- compute_log_stirling(J_bai)
+## A cash transfer experiment in Bogotá {#conditional-cash-transfers-across-38-sites}
 
-k_bai_df <- do.call(rbind, lapply(names(bai_candidates), function(nm) {
-  fit <- bai_candidates[[nm]]
-  pmf <- pmf_K_marginal(
-    J_bai, fit$parameters$a, fit$parameters$b, logS = logS_bai
-  )
-  data.frame(
-    K = seq_along(pmf),
-    probability = pmf,
-    Prior = nm
-  )
-}))
-k_bai_df$Prior <- factor(k_bai_df$Prior, levels = names(bai_candidates))
+### The 38 schools in San Cristóbal {#research-context}
 
-# Plot PMF comparison
-ggplot(k_bai_df[k_bai_df$K <= 50, ], 
-       aes(x = K, y = probability, color = Prior)) +
-  geom_line(linewidth = 0.8) +
-  geom_point(size = 1.5) +
-  scale_color_manual(values = palette_3) +
-  labs(
-    x = expression(K[J]),
-    y = "Probability",
-    title = "Prior PMF of Number of Clusters (BAI Meta-Analysis)",
-    subtitle = "J = 117 studies"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom", legend.title = element_blank())
+Barrera-Osorio, Linden, and Saavedra (2019) studied alternative
+designs for conditional cash transfers in Colombia. For the San
+Cristóbal comparison, Lee et al. (2025) report 6,506 participants
+in 38 sites, with 23 to 484 participants per site. The sites here
+are schools. We use $J=38$. A school with 484 participants counts
+once, just as a school with 23 does.
+
+[]{#the-inferential-goals}
+The investigators might eventually want to estimate the distribution
+of school-specific effects on enrollment. Enrollment data and school
+sizes will matter for estimating those effects. Here we ask which
+distributions of effects we would have regarded as plausible before
+seeing the outcomes.
+
+### A first choice for the count {#initial-prior-elicitation}
+
+Suppose we expect most schools to respond similarly but can imagine
+several groups with different responses. We begin with a mean of five
+occupied clusters. Our uncertainty rule gives a variance of 20.
+
+```{r schools}
+schools <- count_fit(38, 5)
 ```
 
-## 3. Case Study: Alabama Pre-K Value-Added Analysis
+[]{#comprehensive-diagnostics}
+Let $S(t)$ be the prior probability that a randomly drawn school's
+component accounts for more than a fraction $t$ of the population
+of schools. We also compute the prior probability that two independently
+drawn schools belong to the same component.
 
-### 3.1 Research Context
-
-Our third case study illustrates prior elicitation for a large-scale 
-value-added analysis in Alabama's pre-kindergarten program.
-
-**Study characteristics:**
-
-- **Sites**: 847 pre-K sites across the state
-- **Providers**: 74.4% public schools, 10.4% private centers, 6.2% Head Start, 
-  and others
-- **Class sizes**: 13--18 students per classroom
-- **Outcomes**: Six developmental domains (Literacy, Mathematics, Cognitive, 
-  Language, Social-Emotional, Physical)
-- **Assessment**: Teaching Strategies GOLD®
-
-**A note on package limitations**: The current version of DPprior supports 
-$J \leq 500$ due to pre-computed unsigned Stirling numbers of the first kind, 
-which are required for exact moment calculations. Support for larger $J$ 
-is planned for future releases. For the 847 sites in the Alabama study, 
-we demonstrate the workflow using $J = 500$ as a practical upper bound. 
-This limitation has minimal impact on substantive conclusions for several 
-reasons: (1) the relationship between $\alpha$ and $\mathbb{E}[K_J]$ is 
-approximately logarithmic in $J$, so results are relatively stable across 
-nearby sample sizes; (2) using a conservative (smaller) $J$ tends to 
-produce slightly more concentrated priors, which is a defensible choice 
-in uncertain settings; and (3) the $\mu_K / J$ ratio---rather than $J$ 
-alone---is the primary driver of the elicited prior.
-
-### 3.2 The Value-Added Challenge
-
-Value-added models (VAMs) estimate site-specific contributions to 
-student learning ($\theta_j$). Key challenges in this context include:
-
-1. **Distribution estimation**: Is the distribution of site effects 
-   normal, or are there distinct subpopulations?
-2. **Tail identification**: Which sites fall in the lowest and 
-   highest 10% of the distribution?
-3. **Ranking**: Can we produce meaningful "report cards" for sites?
-
-The semiparametric Dirichlet Process approach allows flexible modeling 
-of the site effect distribution without imposing normality.
-
-### 3.3 Eliciting the Prior
-
-**Step 1: Substantive considerations**
-
-With 847 sites, we expect considerable heterogeneity. Potential sources 
-of clustering include:
-
-- **Provider type**: Public schools vs. private centers vs. Head Start 
-  may exhibit systematically different effects
-- **Geographic region**: Urban vs. rural patterns
-- **Resource levels**: Varying levels of site resources and teacher 
-  qualifications
-- **Implementation fidelity**: Variation in how the curriculum is delivered
-
-A reasonable expectation might be 40--60 distinct "types" of sites, 
-representing approximately 5--7% of the total. We specify $\mu_K = 50$:
-
-```{r alabama-step1}
-# Define the context
-# Note: Using J = 500 (package maximum) for the 847-site study
-J_alabama <- 500
-mu_K_alabama <- 50
-
-cat("Alabama Pre-K context:\n")
-cat("  Actual number of sites: 847\n")
-cat("  J used for elicitation:", J_alabama, "(package maximum)\n")
-cat("  Expected clusters (μ_K):", mu_K_alabama, "\n")
-cat("  Ratio (μ_K/J):", round(mu_K_alabama / J_alabama, 3), "\n")
+```{r compare-quantities}
+describe <- function(x) {
+  p <- x$parameters
+  k <- x$achieved$K
+  c(mean = k$mean, variance = k$variance,
+    S50 = prob_wsb_exceeds(0.5, p$a, p$b),
+    S90 = prob_wsb_exceeds(0.9, p$a, p$b),
+    same = mean_rho(p$a, p$b))
+}
+round(describe(schools), 3)
 ```
 
-**Step 2: Prior elicitation**
+The probability of sharing a component is about 0.572. For a randomly
+drawn school there is about a 0.545 chance that its component accounts
+for over half the population and a 0.344 chance that it accounts for
+over 90%. A mean count of five is quite compatible with having one
+very large component.
 
-```{r alabama-step2}
-# Construct the target and fit it using A2-MN
-target_alabama <- DPprior_target_K(
-  J = J_alabama, mu_K = mu_K_alabama, confidence = "low"
-)
-fit_alabama <- DPprior_fit(
-  J = J_alabama,
-  target_K = target_alabama,
-  method = "A2-MN",
-  M = 160L,
-  check_diagnostics = FALSE
-)
+### How often would the count be small? {#visualizing-the-initial-prior}
 
-print(fit_alabama)
+```{r schools-count, fig.cap="Prior probabilities for the number of occupied clusters among 38 schools. The dashed line marks the mean of five.", fig.alt="The largest probability is at one cluster. A long right tail brings the mean to five."}
+pk <- schools$diagnostics$K$pmf
+par(mar = c(4.3, 4.3, 0.6, 0.7), las = 1)
+plot(seq_along(pk), pk, type = "h", lwd = 5, col = "#196075", bty = "l",
+     xlab = "Occupied clusters among 38 schools", ylab = "Prior probability")
+abline(v = 5, lty = 2, lwd = 1.5, col = "#AF4E26")
 ```
 
-**Step 3: Diagnostics**
+The first bar is the probability that all 38 schools occupy the same
+component. A population share and the number of schools assigned to a
+component in one experiment are distinct quantities.
 
-```{r alabama-diagnostics}
-diag_alabama <- DPprior_diagnostics(
-  fit_alabama, allow_approximate = TRUE
-)
-alpha_alabama <- diag_alabama$diagnostics$alpha
-K_alabama <- diag_alabama$diagnostics$K
-wsb_alabama <- diag_alabama$diagnostics$weights
-alpha_sd_alabama <- sqrt(fit_alabama$parameters$a) /
-  fit_alabama$parameters$b
-alpha_q_alabama <- qgamma(
-  c(q5 = 0.05, q95 = 0.95),
-  shape = fit_alabama$parameters$a, rate = fit_alabama$parameters$b
-)
-wsb_tail_alabama <- prob_wsb_exceeds(
-  0.5, fit_alabama$parameters$a, fit_alabama$parameters$b
-)
+### Impose a bound on the weight probability {#addressing-a-large-w_sb-tail-probability}
 
-cat("Diagnostic Summary:\n")
-cat("----------------\n")
-cat("Alpha distribution:\n")
-cat("  E[α] =", round(alpha_alabama$mean, 3), "\n")
-cat("  SD(α) =", round(alpha_sd_alabama, 3), "\n")
-cat("  90% central interval: [", round(alpha_q_alabama["q5"], 3), ", ",
-    round(alpha_q_alabama["q95"], 3), "]\n", sep = "")
-cat("\nCluster count:\n")
-cat("  E[K] =", round(K_alabama$mean, 2), "\n")
-cat("  SD(K) =", round(sqrt(K_alabama$variance), 2), "\n")
-cat("\nWeight behavior:\n")
-cat("  E[W_SB] =", round(wsb_alabama$mean, 4), "\n")
-cat("  P(W_SB > 0.5) =",
-    round(wsb_tail_alabama, 4), "\n")
-print(diag_alabama[c("status", "usable", "verified", "message")])
+Suppose we want to know what it would cost to require $S(0.5)\leq0.25$.
+The number 0.25 is a proposed limit for a sensitivity analysis. It
+comes from neither the trial nor the software. The hard fit minimizes
+a scaled discrepancy in the count moments subject to the limit.
+
+```{r school-limit}
+limit <- function(x) {
+  goal <- list(metric = "wsb_tail", threshold = 0.5,
+               relation = "<=", bound = 0.25)
+  h <- DPprior_dual_hard(x, constraint = goal, M = 160, M_verify = 320)
+  stopifnot(isTRUE(h$constraint$satisfied))
+  check_fit(h, "sensitivity_only")
+}
+restricted <- limit(schools)
+round(rbind(original = describe(schools),
+            restricted = describe(restricted)), 3)
 ```
 
-### 3.4 Sensitivity Analysis
+[]{#comparing-k-only-vs-dual-anchor-priors}
+The mean rises by about 2.72 clusters and the variance falls by about
+four. The event we restricted concerns a random school's component.
+Even at the limit, the probability that *some* component holds a
+majority can exceed 0.25.
 
-We examine how the elicited prior changes across different specifications:
-
-```{r alabama-sensitivity}
-# Sensitivity to μ_K
-mu_K_grid <- c(30, 40, 50, 60, 75)
-
-sensitivity_alabama <- lapply(mu_K_grid, function(mu) {
-  target_K <- DPprior_target_K(
-    J = J_alabama, mu_K = mu, confidence = "low"
-  )
-  fit <- DPprior_fit(
-    J = J_alabama, target_K = target_K, method = "A2-MN", M = 160L,
-    check_diagnostics = FALSE
-  )
-  diag <- DPprior_diagnostics(fit, allow_approximate = TRUE)
-  K_diag <- diag$diagnostics$K
-  data.frame(
-    mu_K = mu,
-    ratio = round(mu / J_alabama, 3),
-    a = round(fit$parameters$a, 3),
-    b = round(fit$parameters$b, 3),
-    E_K = round(K_diag$mean, 1),
-    P_WSB = round(prob_wsb_exceeds(
-      0.5, fit$parameters$a, fit$parameters$b
-    ), 4)
-  )
-})
-
-sensitivity_alabama_df <- do.call(rbind, sensitivity_alabama)
-
-knitr::kable(
-  sensitivity_alabama_df,
-  col.names = c("Target μ_K", "μ_K/J", "a", "b", "E[K]", "P(W_SB > 0.5)"),
-  caption = "Sensitivity analysis for the Alabama Pre-K study (J = 500)"
-)
+```{r school-majority}
+pars <- restricted$parameters
+majority <- prob_wmax_exceeds(0.5, a = pars$a, b = pars$b)
+stopifnot(majority$verified, majority$estimate_usable)
+majority$estimate
 ```
 
-### 3.5 Visualizing Prior Behavior
+For the restricted prior this second probability is about 0.352.
+It would be misleading to report that we had limited it to one quarter.
 
-```{r alabama-viz, fig.height=5, fig.cap="Prior distributions for the Alabama Pre-K study (J = 500, μ_K = 50)."}
-# Plot alpha and K distributions side by side
-# Alpha distribution
-alpha_grid <- seq(0.01, 25, length.out = 300)
-alpha_df <- data.frame(
-  alpha = alpha_grid,
-  density = dgamma(
-    alpha_grid,
-    shape = fit_alabama$parameters$a,
-    rate = fit_alabama$parameters$b
-  )
-)
+### Does the initial mean matter? {#sensitivity-analysis}
 
-p1 <- ggplot(alpha_df, aes(x = alpha, y = density)) +
-  geom_line(linewidth = 1, color = "#377EB8") +
-  geom_vline(xintercept = alpha_alabama$mean,
-             linetype = "dashed", color = "gray40") +
-  annotate("text", x = alpha_alabama$mean + 1.5,
-           y = max(alpha_df$density) * 0.9,
-           label = sprintf("E[α] = %.1f", alpha_alabama$mean),
-           hjust = 0, color = "gray40") +
-  labs(
-    x = expression(alpha),
-    y = "Density",
-    title = expression("Prior on " * alpha)
-  ) +
-  theme_minimal()
-
-# K distribution
-logS_al <- compute_log_stirling(J_alabama)
-pmf_K <- pmf_K_marginal(
-  J_alabama, fit_alabama$parameters$a, fit_alabama$parameters$b,
-  logS = logS_al
-)
-k_df <- data.frame(
-  K = seq_along(pmf_K),
-  probability = pmf_K
-)
-
-p2 <- ggplot(k_df[k_df$K <= 100 & k_df$probability > 1e-4, ], 
-             aes(x = K, y = probability)) +
-  geom_col(fill = "#377EB8", alpha = 0.7) +
-  geom_vline(xintercept = K_alabama$mean,
-             linetype = "dashed", color = "gray40") +
-  annotate("text", x = K_alabama$mean + 5,
-           y = max(k_df$probability) * 0.9,
-           label = sprintf("E[K] = %.0f", K_alabama$mean),
-           hjust = 0, color = "gray40") +
-  labs(
-    x = expression(K[J]),
-    y = "Probability",
-    title = expression("Prior PMF of " * K[J])
-  ) +
-  theme_minimal()
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
+```{r school-grid}
+compare_limit <- function(mu) {
+  x <- if (mu == 5) schools else count_fit(38, mu)
+  h <- if (mu == 5) restricted else limit(x)
+  orig <- describe(x)
+  adj <- describe(h)
+  data.frame(target = mu, original_S50 = orig["S50"],
+             new_S50 = adj["S50"], new_mean = adj["mean"],
+             new_variance = adj["variance"], row.names = NULL)
+}
+comparison <- do.call(rbind, lapply(c(3, 5, 7, 9), compare_limit))
+knitr::kable(comparison, digits = 3,
+             col.names = c("Mean", "S(0.5)", "Bounded S(0.5)",
+                           "Fitted mean", "Fitted variance"))
 ```
 
+The restriction moves the mean from three to 6.67 at one end of the
+comparison and from nine to 9.62 at the other. The initial probability
+for a mean of nine was already close to the proposed limit.
 
-## 4. Reporting Prior Elicitation in Publications
+### How we would report the comparison {#reporting-the-comparison}
 
-### 4.1 Key Elements to Report
+```{r restricted-parameters}
+c(shape = pars$a, rate = pars$b)
+```
 
-When reporting prior elicitation in a publication, include:
+> We specified a prior mean of five occupied clusters and a variance
+> of 20 for the 38 schools. This implied a probability of 0.545 that
+> a random school belongs to a component containing more than half
+> the population of schools. Restricting that probability to 0.25
+> gave a Gamma prior with shape 1.815 and rate 0.605. Its implied
+> count mean was 7.72 and its variance was 15.98.
 
-1. **Study context**: Number of units ($J$) and their nature
-2. **Substantive rationale**: Why you expect a certain number of clusters
-3. **Uncertainty characterization**: Confidence level or variance specification
-4. **Algorithm used**: A1, A2-MN, or A2-KL
-5. **Resulting hyperparameters**: The $\text{Gamma}(a, b)$ specification
-6. **Diagnostic summary**: Named quantities such as $P(W_{SB} > 0.5)$,
-   separately named certified $W_{max}$ upper-bound evidence only when its
-   typed method contract authorizes it, and the
-   `status`/`usable`/`verified`/`message` quartet
-7. **Sensitivity analysis**: Results for alternative specifications
+This comparison describes priors. To assess the sensitivity of
+estimated effects, we would have to fit the outcome model under each
+prior. The restricted fit has scope `"sensitivity_only"`.
 
+## A meta-analysis with several estimates per study {#case-study-brief-alcohol-interventions-meta-analysis}
 
+### Why 117 rather than 1,198? {#research-context-1}
 
-## Summary
+Tanner-Smith and Lipsey (2015) synthesized evidence on brief alcohol
+interventions for adolescents and young adults. Pustejovsky and Tipton
+(2022) used a subset of individually randomized studies reporting
+continuous measures of alcohol consumption. After excluding estimates
+with missing covariate information, their analysis included 1,198
+effect size estimates from 117 studies. The number per study ranged
+from one to 108, with a median of six.
 
-This vignette demonstrated how to apply the DPprior package across three 
-diverse research contexts:
+[]{#the-meta-analytic-challenge}
+Suppose we want a mixture for the distribution of underlying
+study effects. A study that reports 108 estimates contributes one
+study effect to this distribution, just as a study that reports
+one estimate does. We therefore set $J=117$. The dependence among
+estimates within a study still matters when specifying the likelihood.
 
-| Case Study | J | μ_K | Key Insight |
-|------------|---|-----|-------------|
-| CCT Multisite Trial | 38 | 5 | Dual-anchor refinement essential for low-information settings |
-| BAI Meta-Analysis | 117 | 18 | Multiple heterogeneity sources suggest more clusters |
-| Alabama Pre-K VAM | 500 | 50 | Large-scale applications work within package limits |
+### Compare three expectations for the same 117 studies {#eliciting-the-prior}
 
-**Key Takeaways:**
+A brief intervention can differ in duration, mode of delivery and
+audience. We use 18 clusters as a starting judgment and consider means
+of 10 and 30 as alternatives. These numbers express our uncertainty
+about variation among studies. They are not estimates from the review.
 
-1. **Context matters**: The appropriate $\mu_K$ depends on substantive 
-   domain knowledge about heterogeneity sources
-   
-2. **Diagnostics are essential**: Always verify weight behavior, not just 
-   cluster counts
-   
-3. **Dual-anchor refinement**: When a named weight tail is unacceptable, use
-   `DPprior_dual_hard()` for a genuine inequality or `DPprior_dual_soft()`
-   for an explicit fixed-scale trade-off
+```{r study-priors}
+study_fits <- lapply(c(10, 18, 30), function(mu) count_fit(117, mu))
+study_table <- t(vapply(study_fits, describe, numeric(5)))
+knitr::kable(study_table, digits = 3,
+             col.names = c("Mean", "Variance", "S(0.5)", "S(0.9)",
+                           "Share a component"))
+```
 
-4. **Sensitivity analysis is mandatory**: Report results across plausible 
-   alternative specifications
-   
-5. **Transparent reporting**: Document the complete elicitation process 
-   in publications
+[]{#comparing-alternative-specifications}
+With a mean of 18, the probability that two studies share a component
+is about 0.20. With means of 10 and 30 it is 0.38 and 0.10,
+respectively. This comparison can be easier to assess than whether
+we expect 18 distinct groups.
 
+### Where do the count distributions overlap? {#visualizing-the-comparison}
 
-## References
+```{r study-plot, fig.cap="Priors for the number of occupied clusters among 117 studies. Raising the target mean also raises the target variance under the low confidence rule.", fig.alt="Three count distributions overlap. The prior with mean ten is concentrated farther to the left, while the prior with mean thirty spreads over more counts."}
+study_mass <- vapply(study_fits, function(x) x$diagnostics$K$pmf,
+                     numeric(117))
+cols <- c("#9B4722", "#125970", "#357749")
+par(mar = c(4.1, 4.3, 0.6, 0.6), las = 1)
+matplot(1:117, study_mass, type = "l", lty = 1:3, lwd = 2.2, col = cols,
+        xlab = "Occupied clusters among 117 studies",
+        ylab = "Prior probability", bty = "l")
+legend("topright", paste("Mean", c(10, 18, 30)), col = cols, lty = 1:3,
+       lwd = 2.2, bty = "n")
+```
 
-Barrera-Osorio, F., Linden, L. L., & Saavedra, J. E. (2019). Medium- and 
-long-term educational consequences of alternative conditional cash transfer 
-designs: Experimental evidence from Colombia. *American Economic Journal: 
-Applied Economics*, 11(3), 54–91. https://doi.org/10.1257/app.20170008
+If a count below 18 would be surprising, we should examine that
+probability directly.
 
-Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025). 
-Improving the estimation of site-specific effects and their distribution 
-in multisite trials. *Journal of Educational and Behavioral Statistics*, 
-50(5), 731–764. https://doi.org/10.3102/10769986241254286
+```{r below-eighteen}
+colSums(study_mass[1:17, , drop = FALSE])
+```
 
-Pustejovsky, J. E., & Tipton, E. (2022). Meta-analysis with robust variance 
-estimation: Expanding the range of working models. *Prevention Science*, 
-23(3), 425–438. https://doi.org/10.1007/s11121-021-01246-3
+A mean of 30 still gives about a 16% chance of fewer than 18
+clusters. A lower bound on the count would be a different judgment.
 
-Tanner-Smith, E. E., & Lipsey, M. W. (2015). Brief alcohol interventions 
-for adolescents and young adults: A systematic review and meta-analysis. 
-*Journal of Substance Abuse Treatment*, 51, 1–18. 
-https://doi.org/10.1016/j.jsat.2014.09.001
+## A hypothetical study of 500 pre-K sites {#a-hypothetical-500-site-design-inspired-by-alabama-pre-k}
 
----
+### Why a separate design? {#research-context-2}
 
-*For questions or feedback, please visit the 
-[GitHub repository](https://github.com/joonho112/DPprior).*
+The 2023–24 Alabama pre-K administrative file that motivated this
+example covers 847 distinct sites. Suppose we want to group sites by their contributions to children's
+learning. Each site contributes one underlying effect. The 847-site
+design falls outside the range of the count fit in DPprior 3.0.0.
+
+```{r size-limit}
+tryCatch(DPprior_fit(J = 847, mu_K = 50),
+         dpprior_count_error = function(e) conditionMessage(e))
+```
+
+We will consider a **separate hypothetical study of 500 sites**.
+We drew no subsample of the 847 sites. The results apply only to the
+hypothetical design.
+
+[]{#the-value-added-challenge}
+If we later wanted to identify sites near the tails of the distribution
+of effects, the number and size of the groups could matter for the
+amount of pooling. We can examine the grouping implied by the prior
+without ranking a single site.
+
+### What does a mean of 50 imply? {#eliciting-the-prior-1}
+
+Fifty clusters correspond to a count equal to 10% of the number of
+sites in our hypothetical design. For 847 sites the corresponding
+percentage would be 5.9%. Keeping the percentage constant would
+still leave us with a different count distribution.
+
+For fixed $\alpha$, the expected number of clusters is
+$\sum_{i=0}^{J-1}\alpha/(\alpha+i)$. Adding a site adds a positive
+term to this sum. We can compute the conditional mean without first
+computing the probability of every count. The count fit nevertheless
+requires a supported value of $J$.
+
+```{r pre-k}
+preschool <- count_fit(500, 50)
+round(describe(preschool), 5)
+```
+
+The prior probability that two sites share a component is about
+0.077. The chance that a randomly drawn site's component holds more
+than half the population is about 0.0029. A randomly drawn site seldom belongs to a majority component under
+this prior, even though many sites may share a component.
+
+### Consider a range of mean counts {#sensitivity-analysis-1}
+
+```{r large-design}
+means <- c(30, 40, 50, 60, 75)
+at_mean <- function(m) {
+  if (m == 50) preschool else count_fit(500, m)
+}
+candidates <- lapply(means, at_mean)
+results <- t(vapply(candidates, describe, numeric(5)))
+knitr::kable(results[, c("mean", "variance", "S50", "same")],
+             digits = c(0, 0, 5, 3),
+             col.names = c("Mean", "Variance", "S(0.5)", "Share a component"))
+```
+
+[]{#visualizing-prior-behavior}
+```{r large-plot, fig.cap="Prior probability that two sites share a component in the hypothetical 500-site study. The target variance increases along with the target mean.", fig.alt="The probability declines from 0.149 for a target mean of thirty to 0.043 for a target mean of seventy-five."}
+par(mar = c(4.2, 4.3, 0.6, 0.8), las = 1)
+plot(means, results[, "same"], type = "b", pch = 19, col = "#125970",
+     xlab = "Target mean number of clusters", ylab = "Probability of sharing",
+     ylim = c(0, 0.16), bty = "l", xaxt = "n")
+axis(1, at = means)
+```
+
+At a mean of 30 the chance that two sites share a component is
+about 0.149. At 75 it is about 0.043. If grouping sites is the main
+substantive concern, this comparison may be more informative than
+the small probabilities of a majority share. The proposed analysis
+of 847 sites would require a separate calibration and numerical checks
+at that size.
+
+## Reporting an elicitation {#reporting-prior-elicitation-in-publications}
+
+[]{#key-elements-to-report}
+We would report the unit and the number of units before giving
+the count targets. We would then explain who chose the targets and
+why, give the shape and rate of the fitted Gamma prior, and compare
+the achieved count moments and weight probabilities with the original
+judgments. Include the method, the numerical checks and the software
+version. Keep the original inputs and unrounded fitted values for
+replication.
+
+[]{#summary}
+The distinction that matters most differs across the three examples.
+
+| Design | What the comparison establishes |
+|:---|:---|
+| 38 schools | Restricting the size-biased probability to 0.25 raises the expected count from five to 7.72. |
+| 117 studies | A study with multiple estimates still contributes one unit to the count. |
+| 500 hypothetical sites | The fitted prior applies to those 500 sites. Extrapolation to 847 would require a new calculation. |
+
+The [guide to weight constraints](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+compares hard and soft adjustments. For the worked example in Lee
+(in press), see the [replication materials for DPprior 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
+The choices above use version 3.0.0.
+
+## References {#references}
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet process
+mixtures: A unified framework for cluster counts and weight control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+
+Barrera-Osorio, F., Linden, L. L., & Saavedra, J. E. (2019).
+[Medium- and long-term educational consequences of alternative conditional cash transfer designs: Experimental evidence from Colombia](https://doi.org/10.1257/app.20170008).
+*American Economic Journal: Applied Economics*, 11(3), 54–91.
+
+Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025).
+[Improving the estimation of site-specific effects and their distribution in multisite trials](https://doi.org/10.3102/10769986241254286).
+*Journal of Educational and Behavioral Statistics*, 50(5), 731–764.
+
+Pustejovsky, J. E., & Tipton, E. (2022).
+[Meta-analysis with robust variance estimation: Expanding the range of working models](https://doi.org/10.1007/s11121-021-01246-3).
+*Prevention Science*, 23(3), 425–438.
+
+Tanner-Smith, E. E., & Lipsey, M. W. (2015).
+[Brief alcohol interventions for adolescents and young adults: A systematic review and meta-analysis](https://doi.org/10.1016/j.jsat.2014.09.001).
+*Journal of Substance Abuse Treatment*, 51, 1–18.

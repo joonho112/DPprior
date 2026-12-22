@@ -1,17 +1,18 @@
 % Please edit documentation in R/16_DPprior_fit.R
 \name{confidence_to_vif_fit}
 \alias{confidence_to_vif_fit}
-\title{Convert a qualitative confidence level to a variance inflation factor}
+\title{Choose a variance multiplier from a confidence rating}
 \usage{
 confidence_to_vif_fit(confidence)
 }
 \arguments{
-\item{confidence}{One of low, medium, or high.}
+\item{confidence}{One of \code{"low"}, \code{"medium"}, or \code{"high"}.}
 }
 \value{
-The corresponding variance inflation factor.
+The multiplier 5, 2.5, or 1.5, respectively.
 }
 \description{
-Convert a qualitative confidence level to a variance inflation factor
+The rating describes how closely the investigator expects the count of
+occupied clusters to concentrate around its target mean.
 }
 \keyword{internal}

@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{verify_pmf_marginal_convergence}
 \alias{verify_pmf_marginal_convergence}
-\title{Report Marginal PMF Quadrature Discrepancies}
+\title{Compare the marginal count distribution at successive orders}
 \usage{
 verify_pmf_marginal_convergence(
   J,
@@ -15,34 +15,34 @@ verify_pmf_marginal_convergence(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter of Gamma prior.}
+\item{logS}{Log Stirling table from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M_values}{Quadrature orders to compare, in the order given.}
 
-\item{M_values}{Integer vector; quadrature node counts to test.}
+\item{verbose}{If \code{TRUE}, print the comparisons.}
 
-\item{verbose}{Logical; if TRUE, print results.}
-
-\item{abs_tol, rel_tol}{Non-negative L1 error-budget components.}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances.}
 }
 \value{
-Data frame of successive-order discrepancies, L1 budgets, and
-pairwise budget classifications.
+Invisibly, a data frame with the order, moments and absolute
+changes in the moments. The column \code{within_budget} compares only
+\code{L1_change} with \code{abs_tol + rel_tol}. The first row has \code{NA} for
+the comparisons.
 }
 \description{
-Reports successive-order PMF discrepancies and classifies each selected/
-refined pair against an explicit L1 budget. Successive discrepancies are
-not assumed to decrease monotonically.
+Sum the absolute changes in probability over all counts. This
+discrepancy is twice the total variation distance between the two
+computed distributions. It need not decrease at every step.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-verify_pmf_marginal_convergence(50, 1.5, 0.5, logS)
-
+DPprior:::verify_pmf_marginal_convergence(50, 1.5, 0.5, logS)
 }
 }
 \keyword{internal}

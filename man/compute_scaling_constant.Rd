@@ -1,7 +1,7 @@
 % Please edit documentation in R/10_a1_mapping.R
 \name{compute_scaling_constant}
 \alias{compute_scaling_constant}
-\title{Compute Scaling Constant for A1 Mapping}
+\title{Scale for the Poisson approximation to the cluster count}
 \usage{
 compute_scaling_constant(
   J,
@@ -10,43 +10,40 @@ compute_scaling_constant(
 )
 }
 \arguments{
-\item{J}{Integer; number of items/sites (must be >= 2).}
+\item{J}{Number of units to cluster, an integer of at least 2.}
 
-\item{scaling}{Character; one of "log", "harmonic", or "digamma".}
+\item{scaling}{Use \code{"log"} (the default), \code{"harmonic"} or \code{"digamma"}.}
 
-\item{mu_K}{Numeric; target mean of K (required for "digamma" scaling).}
+\item{mu_K}{Target mean number of occupied clusters, strictly between
+1 and \code{J}. Required only for \code{"digamma"} and otherwise ignored.}
 }
 \value{
-Numeric scalar; the scaling constant \eqn{c_J}.
+A single number, \eqn{c_J}.
 }
 \description{
-Computes the scaling constant \eqn{c_J} used in the A1 closed-form mapping.
-Three variants are supported based on asymptotic approximations.
+The first unit occupies one cluster. In the A1 approximation, the
+number of additional clusters among \code{J} units is Poisson with mean
+\eqn{\alpha c_J}{alpha c_J} at concentration \eqn{\alpha}{alpha}. This function computes
+the multiplier \eqn{c_J} used by \code{\link[=DPprior_a1]{DPprior_a1()}}.
 }
 \details{
-The scaling constant appears in the Poisson proxy:
-\deqn{K_J - 1 \mid \alpha \approx \text{Poisson}(\alpha \cdot c_J)}
+The default uses \eqn{\log J}{log J}, the leading term for large \eqn{J}.
+The harmonic choice uses
+\eqn{H_{J-1}=\sum_{i=1}^{J-1}1/i=\psi(J)+\gamma}{H_(J-1) = sum(i=1,...,J-1) 1/i = psi(J) + gamma}, where \eqn{\psi}{psi}
+is the digamma function and \eqn{\gamma}{gamma} is Euler's constant.
 
-Available variants:
-\describe{
-\item{log}{\eqn{c_J = \log(J)}, the asymptotic leading term (default)}
-\item{harmonic}{\eqn{c_J = H_{J-1} = \psi(J) + \gamma}, improves
-accuracy for small/moderate J}
-\item{digamma}{\eqn{c_J = \psi(\tilde{\alpha} + J) - \psi(\tilde{\alpha})}
-where \eqn{\tilde{\alpha} = (\mu_K - 1)/\log(J)}, a local correction}
-}
+The digamma choice uses
+\eqn{\psi(\tilde{\alpha}+J)-\psi(\tilde{\alpha})}{psi(alpha_tilde+J) - psi(alpha_tilde)}, with
+\eqn{\tilde{\alpha}=(\mu_K-1)/\log J}{alpha_tilde = (mu_K-1)/log J}. Values of \eqn{\tilde{\alpha}}{alpha_tilde}
+below machine precision are set to \code{.Machine$double.eps}.
+
+For fixed count targets, changing the multiplier changes the initial
+Gamma rate and leaves the shape unchanged. Compare the resulting
+count moments at the intended \code{J} with \code{\link[=exact_K_moments]{exact_K_moments()}}.
 }
 \examples{
-# Default log scaling
-compute_scaling_constant(50, "log")
-
-# Harmonic scaling (better for moderate J)
+compute_scaling_constant(50)
 compute_scaling_constant(50, "harmonic")
-
-# Digamma scaling (requires mu_K)
 compute_scaling_constant(50, "digamma", mu_K = 5)
 
-}
-\seealso{
-\code{\link{DPprior_a1}} for the main elicitation function
 }

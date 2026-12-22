@@ -188,7 +188,11 @@
     ),
     parameterization = parameterization,
     backend = list(
-      package = "DPprior", package_version = "test",
+      # These handcrafted KL ledgers predate the native request record.
+      # Exercise the historical structural contract here. Current native
+      # evidence and approval are tested with real fits in test-kl-request.R.
+      package = "DPprior",
+      package_version = if (identical(method, "A2-KL")) "2.0.0" else "test",
       implementation = "schema_fixture", source_commit = NULL
     ),
     input_fit = input_fit,
@@ -990,7 +994,7 @@
         absolute = 1e-8, relative = 1e-8,
         scale_formula = "max(abs(target),1)"
       ),
-      K_stability = list(absolute = 1e-10, relative = 1e-8, scale_floor = 1),
+      K_stability = list(absolute = 1e-10, relative = 1e-8, scale_floor = 0),
       step = 1e-10, boundary = 1e-6
     ),
     `A2-KL` = list(
@@ -1074,7 +1078,9 @@
       K.variance = 1e-8 + 1e-6 * max(abs(2), abs(2), 1)
     )
   }
-  stability_floor <- if (method %in% c("A2-MN", "A2-KL", "dual-soft")) {
+  stability_floor <- if (identical(method, "A2-MN")) {
+    0
+  } else if (method %in% c("A2-KL", "dual-soft")) {
     1
   } else {
     1e-8
@@ -1171,9 +1177,7 @@
       note = "lambda = 1 returns the K-only solution"
     )
   ), class = "DPprior_fit")
-  suppressWarnings(upgrade_DPprior_object(
-    source, verify = verify, allow_legacy = allow_legacy
-  ))
+  .legacy_v11_old_dual_result(source, verify, allow_legacy)
 }
 
 
@@ -2766,6 +2770,18 @@
 }
 
 
+# A synthetic result/1 record predates component integration. Generate
+# its two original scalar-order calculations independently of the reader.
+.schema23_original_rho <- function(a, b, M) {
+  quad <- build_gamma_quadrature(a, b, M)
+  w <- quad$weights_normalized
+  u <- 1 / (1 + quad$alpha_nodes)
+  center <- .quadrature_weighted_sum(w, u)
+  c(mean = center,
+    variance = .quadrature_weighted_sum(w, var_rho_given_alpha(quad$alpha_nodes)) +
+      .quadrature_weighted_sum(w, (u - center)^2))
+}
+
 .schema23_diagnostics <- function() {
   parameters <- .dpprior_new_parameters(2, 3, "log_ab")
   absolute_tolerance <- 1e-10
@@ -2779,16 +2795,10 @@
   verifier_pmf <- unname(as.numeric(K_evidence$verification_pmf))
   selected_K <- .dpprior_target_pmf_moments(selected_pmf)
   verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(parameters$a, parameters$b, 80L))
-  verifier_weight <- as.numeric(mean_w1(parameters$a, parameters$b, 160L))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(parameters$a, parameters$b, 80L)),
-    variance = as.numeric(var_rho(parameters$a, parameters$b, 80L))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(parameters$a, parameters$b, 160L)),
-    variance = as.numeric(var_rho(parameters$a, parameters$b, 160L))
-  )
+  selected_rho <- .schema23_original_rho(parameters$a, parameters$b, 80L)
+  verifier_rho <- .schema23_original_rho(parameters$a, parameters$b, 160L)
+  selected_weight <- selected_rho[["mean"]]
+  verifier_weight <- verifier_rho[["mean"]]
   refinement_delta <- c(
     K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
     K.variance = abs(
@@ -2802,21 +2812,21 @@
     )
   )
   refinement_tolerance <- c(
-    K.mean = absolute_tolerance + relative_tolerance * max(
-      abs(selected_K[["mean"]]), abs(verifier_K[["mean"]]), 1
+    K.mean = absolute_tolerance + relative_tolerance * max(1,
+      abs(selected_K[["mean"]]), abs(verifier_K[["mean"]])
     ),
-    K.variance = absolute_tolerance + relative_tolerance * max(
-      abs(selected_K[["variance"]]), abs(verifier_K[["variance"]]), 1
+    K.variance = absolute_tolerance + relative_tolerance * max(1,
+      abs(selected_K[["variance"]]), abs(verifier_K[["variance"]])
     ),
     K.pmf_l1 = absolute_tolerance + relative_tolerance,
-    weights.mean = absolute_tolerance + relative_tolerance * max(
-      abs(selected_weight), abs(verifier_weight), 1
+    weights.mean = absolute_tolerance + relative_tolerance * max(1,
+      abs(selected_weight), abs(verifier_weight)
     ),
-    coclustering.mean = absolute_tolerance + relative_tolerance * max(
-      abs(selected_rho[["mean"]]), abs(verifier_rho[["mean"]]), 1
+    coclustering.mean = absolute_tolerance + relative_tolerance * max(1,
+      abs(selected_rho[["mean"]]), abs(verifier_rho[["mean"]])
     ),
-    coclustering.variance = absolute_tolerance + relative_tolerance * max(
-      abs(selected_rho[["variance"]]), abs(verifier_rho[["variance"]]), 1
+    coclustering.variance = absolute_tolerance + relative_tolerance * max(1,
+      abs(selected_rho[["variance"]]), abs(verifier_rho[["variance"]])
     )
   )
   diagnostics <- list(
@@ -2989,16 +2999,13 @@
   verifier_pmf <- unname(as.numeric(K_evidence$verification_pmf))
   selected_K <- .dpprior_target_pmf_moments(selected_pmf)
   verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  selected_weight <- as.numeric(mean_w1(a, b, M_selected))
-  verifier_weight <- as.numeric(mean_w1(a, b, M_verification))
-  selected_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_selected)),
-    variance = as.numeric(var_rho(a, b, M_selected))
-  )
-  verifier_rho <- c(
-    mean = as.numeric(mean_rho(a, b, M_verification)),
-    variance = as.numeric(var_rho(a, b, M_verification))
-  )
+  pair <- .rho_verified_pair(a, b, .diagnostic_controls(
+    M_selected, M_verification, authority$absolute_tolerance, authority$relative_tolerance
+  ))
+  selected_rho <- c(mean = pair$audit$mean$selected, variance = pair$audit$var_rho$selected)
+  verifier_rho <- c(mean = pair$audit$mean$verification, variance = pair$audit$var_rho$verification)
+  selected_weight <- selected_rho[["mean"]]
+  verifier_weight <- verifier_rho[["mean"]]
   delta <- c(
     K.mean = abs(selected_K[["mean"]] - verifier_K[["mean"]]),
     K.variance = abs(
@@ -3015,7 +3022,7 @@
   )
   scalar_tolerance <- function(selected, verifier) {
     authority$absolute_tolerance + authority$relative_tolerance *
-      max(abs(selected), abs(verifier), 1)
+      max(abs(selected), abs(verifier))
   }
   tolerance <- c(
     K.mean = scalar_tolerance(selected_K[["mean"]], verifier_K[["mean"]]),
@@ -3033,7 +3040,10 @@
   )
   passed <- c(
     alpha = TRUE,
-    K = all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
+    K = identical(K_evidence$status, "converged") &&
+      isTRUE(K_evidence$metadata$verification$performed) &&
+      isTRUE(K_evidence$metadata$verification$passed) &&
+      all(delta[c("K.mean", "K.variance", "K.pmf_l1")] <=
               tolerance[c("K.mean", "K.variance", "K.pmf_l1")]) &&
       abs(sum(selected_pmf) - 1) <= authority$pmf_mass_tolerance &&
       abs(sum(verifier_pmf) - 1) <= authority$pmf_mass_tolerance,
@@ -3071,6 +3081,12 @@
       outcome = "indeterminate", basis = "backend_unavailable"
     ))
   }
+  # Current producers carry integration evidence even when no wrapper
+  # is attached. Keep the independent values above for comparison.
+  authority$evidence <- .diagnostic_canonical_truth(
+    raw$parameters, raw$J, M_selected, M_verification,
+    authority$absolute_tolerance, authority$relative_tolerance
+  )$evidence
   list(
     authority = authority,
     policy_results = policy_results,
@@ -3540,7 +3556,7 @@
   ))
   key <- .dp_sensitivity_content_key(canonical_content)
   row_status <- evidence$status
-  row_usable <- evidence$usable
+  row_usable <- evidence$usable && !identical(evidence$method, "A1")
   row_verified <- evidence$verified
   top_usable <- row_status %in% c("converged", "boundary") && row_usable
   top_verified <- row_status %in%
@@ -3983,7 +3999,7 @@
         "iterations", "termination", "fit", "solver_diagnostics", "trace"
       )]
       if (include_diagnostics) {
-        raw$diagnostics <- list(retained_nested_bundle = TRUE)
+        raw$diagnostics <- .legacy_v11_diagnostics()
       }
     }
     return(structure(raw, class = "DPprior_fit"))
@@ -5006,9 +5022,10 @@ test_that("dual_legacy preserves only the exact finite v1.1 migration route", {
   expect_invisible(.dpprior_validate_result_v1(migrated_no_opt_in))
   expect_true(migrated$usable)
   expect_false(migrated_no_opt_in$usable)
-  expect_identical(migrated$provenance$backend$package_version, "2.0.0")
+  running_version <- as.character(utils::packageVersion("DPprior"))
+  expect_identical(migrated$provenance$backend$package_version, running_version)
   expect_identical(
-    migrated$target$K$provenance$backend$package_version, "2.0.0"
+    migrated$target$K$provenance$backend$package_version, running_version
   )
   expect_identical(
     migrated$compatibility$views$source$source_package_version, "1.1.0"
@@ -5111,23 +5128,24 @@ test_that("dual_legacy preserves only the exact finite v1.1 migration route", {
 })
 
 
-test_that("migration keeps v1.1 source truth and a retained v2.x destination", {
+test_that("migration keeps v1.1 source truth and a retained v2.x or v3.x destination", {
   migrated <- list(
     dual_legacy = .schema23_migrated_dual(),
     a2_moment = .schema23_migrated_A2("a2_moment"),
     a2_kl = .schema23_migrated_A2("a2_kl")
   )
   invalid_versions <- list(
-    "1.1.0", "0.9.0", "3.0.0", "2", "2.x.0", "2..0",
+    "1.1.0", "0.9.0", "4.0.0", "3", "3..0", "2", "2.x.0", "2..0",
     "development", "v2.0.0", " 2.0.0", "2.0.0 ", "2.0.0\n", "",
     NA_character_,
     structure("2.1.0", class = "retained_package_version")
   )
 
+  running_version <- as.character(utils::packageVersion("DPprior"))
   for (fit in migrated) {
-    expect_identical(fit$provenance$backend$package_version, "2.0.0")
+    expect_identical(fit$provenance$backend$package_version, running_version)
     expect_identical(
-      fit$target$K$provenance$backend$package_version, "2.0.0"
+      fit$target$K$provenance$backend$package_version, running_version
     )
     expect_identical(
       fit$provenance$migration$source_schema, "DPprior/1.1/fit"
@@ -5136,13 +5154,20 @@ test_that("migration keeps v1.1 source truth and a retained v2.x destination", {
       fit$compatibility$views$source$source_package_version, "1.1.0"
     )
 
-    retained_later_v2 <- .schema23_set_migration_destination_version(
-      fit, "2.12.3.9000"
-    )
-    expect_invisible(.dpprior_validate_result_v1(retained_later_v2))
-    expect_invisible(.dpprior_validate_result_v1(unserialize(serialize(
-      retained_later_v2, NULL, xdr = TRUE
-    ))))
+    # New migrations stamp the current backend. Historical destinations
+    # must keep their own version unchanged across validation and round trips.
+    for (version in c("2.0.0", "2.12.3.9000", "3.0.0")) {
+      retained <- .schema23_set_migration_destination_version(fit, version)
+      expect_invisible(.dpprior_validate_result_v1(retained))
+      restored <- unserialize(serialize(retained, NULL, xdr = TRUE))
+      expect_identical(restored, retained)
+      expect_invisible(.dpprior_validate_result_v1(restored))
+      expect_identical(restored$provenance$backend$package_version, version)
+      expect_identical(restored$target$K$provenance$backend$package_version, version)
+      expect_identical(
+        restored$compatibility$views$source$source_package_version, "1.1.0"
+      )
+    }
 
     for (version in invalid_versions) {
       forged <- .schema23_set_migration_destination_version(fit, version)
@@ -6758,6 +6783,11 @@ test_that("parameterless A2 migration quarantine has one closed route", {
                  class = "dpprior_schema_error")
 
     retained_failure <- erased_markers
+    # This positive control mimics a native failure, without migration
+    # provenance. Its stability controls must follow the live contract.
+    if (identical(mode, "a2_moment")) {
+      retained_failure$tolerances$K_stability$scale_floor <- 0
+    }
     retained_failure$message <- "retained optimizer error; no public candidate"
     retained_failure$computation$termination$code <- "failed"
     retained_failure$computation$termination$source <- "optimizer"
@@ -8957,6 +8987,43 @@ test_that("sensitivity route provenance and target authority are exact", {
 })
 
 
+test_that("unresolved fit-attached PMF verification preserves the opt-in boundary", {
+  a1 <- DPprior_a1(20L, 5, 8)
+  integrate <- .dp_integrate_gamma
+  testthat::local_mocked_bindings(
+    .dp_integrate_gamma = function(J, a, b, what = "moments", engine = "legendre") {
+      if (identical(what, "pmf")) {
+        return(list(ok = FALSE, engine = engine, reason = "integration budget exceeded"))
+      }
+      integrate(J, a, b, what, engine)
+    }, .package = "DPprior"
+  )
+  for (opt_in in c(FALSE, TRUE)) {
+    fit <- .schema23_attach_fit_diagnostics(
+      a1, M_selected = 10L, allow_approximate = opt_in
+    )
+    parts <- fit$diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS]
+    expect_identical(unname(vapply(parts, `[[`, character(1), "status")),
+                     c("converged", "approximate", "converged", "converged"))
+    expect_identical(unname(vapply(parts, `[[`, logical(1), "usable")),
+                     c(TRUE, opt_in, TRUE, TRUE))
+    expect_identical(unname(vapply(parts, `[[`, logical(1), "verified")),
+                     c(TRUE, FALSE, TRUE, TRUE))
+    expect_identical(fit$status, a1$status)
+    expect_identical(fit$usable, a1$usable)
+    expect_identical(fit$verified, a1$verified)
+    expect_invisible(.dpprior_validate_result_v1(fit))
+    wrong_opt_in <- fit
+    wrong_opt_in$diagnostics$authority$allow_approximate <- !opt_in
+    expect_error(.dpprior_validate_result_v1(wrong_opt_in), class = "dpprior_schema_error")
+    forged <- fit
+    forged$diagnostics$K$status <- "converged"
+    forged$diagnostics$K$verified <- forged$diagnostics$K$usable <- TRUE
+    expect_error(.dpprior_validate_result_v1(forged), class = "dpprior_schema_error")
+  }
+})
+
+
 test_that("fit-attached diagnostics are bound to fresh canonical authority", {
   source_fits <- list(
     a1 = DPprior_a1(20L, 5, 8),
@@ -9013,33 +9080,36 @@ test_that("fit-attached diagnostics are bound to fresh canonical authority", {
   expect_length(Wmax$diagnostics$warnings, 0L)
   expect_invisible(.dpprior_validate_result_v1(Wmax))
 
-  approximate_closed <- .schema23_attach_fit_diagnostics(
-    source_fits$a1, M_selected = 10L, allow_approximate = FALSE
+  # At low order the two original GL rules fail, but the replacement
+  # succeeds independently. The opt-in must not change numerical evidence.
+  a1 <- source_fits$a1
+  evidence <- .get_K_pmf_support(
+    a1$J, a1$parameters$a, a1$parameters$b, M = 10L, M_verify = 50L
   )
-  expect_false(all(vapply(
-    approximate_closed$diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS],
-    `[[`, logical(1), "usable"
-  )))
-  expect_invisible(.dpprior_validate_result_v1(approximate_closed))
-
-  approximate <- .schema23_attach_fit_diagnostics(
-    source_fits$a1, M_selected = 10L, allow_approximate = TRUE
-  )
-  expect_identical(
-    unname(vapply(
-      approximate$diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS],
-      `[[`, character(1), "status"
-    )),
-    c("converged", "approximate", "approximate", "approximate")
-  )
-  expect_true(all(vapply(
-    approximate$diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS],
-    `[[`, logical(1), "usable"
-  )))
-  expect_identical(approximate$status, source_fits$a1$status)
-  expect_identical(approximate$usable, source_fits$a1$usable)
-  expect_identical(approximate$verified, source_fits$a1$verified)
-  expect_invisible(.dpprior_validate_result_v1(approximate))
+  expect_identical(evidence$metadata$reason, "alternative_independently_verified")
+  attempts <- evidence$metadata$verification$attempts
+  expect_false(attempts$gauss_laguerre$comparison$passed)
+  expect_true(attempts$fallback$passed)
+  expect_identical(evidence$metadata$selected$engine, "legendre")
+  expect_identical(evidence$metadata$verification_rule$engine, "chebyshev")
+  for (opt_in in c(FALSE, TRUE)) {
+    recovered <- .schema23_attach_fit_diagnostics(
+      a1, M_selected = 10L, allow_approximate = opt_in
+    )
+    parts <- recovered$diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS]
+    expect_identical(unname(vapply(parts, `[[`, character(1), "status")),
+                     rep("converged", 4L))
+    expect_true(all(vapply(parts, `[[`, logical(1), "usable")))
+    expect_true(all(vapply(parts, `[[`, logical(1), "verified")))
+    expect_identical(parts$K$pmf, evidence$pmf)
+    expect_identical(parts$weights$mean, parts$coclustering$mean)
+    expect_identical(recovered$diagnostics$authority$M_selected, 10L)
+    expect_identical(recovered$diagnostics$authority$M_verification_used, 50L)
+    expect_identical(recovered$status, a1$status)
+    expect_identical(recovered$usable, a1$usable)
+    expect_identical(recovered$verified, a1$verified)
+    expect_invisible(.dpprior_validate_result_v1(recovered))
+  }
 
   standalone <- .schema23_diagnostics()
   expect_invisible(.dpprior_validate_result_v1(standalone))
@@ -9139,11 +9209,6 @@ test_that("fit-attached diagnostics are bound to fresh canonical authority", {
   wrong_A1_order$diagnostics$authority$M_verification_required <- 161L
   wrong_A1_order$diagnostics$authority$M_verification_used <- 161L
   expect_error(.dpprior_validate_result_v1(wrong_A1_order),
-               class = "dpprior_schema_error")
-
-  approximate_without_opt_in <- approximate
-  approximate_without_opt_in$diagnostics$authority$allow_approximate <- FALSE
-  expect_error(.dpprior_validate_result_v1(approximate_without_opt_in),
                class = "dpprior_schema_error")
 
   forged_WSB <- WSB
@@ -9637,6 +9702,18 @@ test_that("sensitivity content, intervals, metrics, and failure rows reconcile",
     check_diagnostics = FALSE
   )
   passing_interval_raw <- unclass(passing_interval)
+  # A full-support interval has probability one at both orders. Direct
+  # summation of the fitted PMF used to produce 1.0000000000000002 here.
+  interval_check <- passing_interval_raw$sensitivity$interval_checks[[1L]]
+  for (part in c("selected", "verification")) {
+    expect_identical(interval_check[[part]]$coverage, 1)
+    expect_identical(interval_check[[part]]$lower_tail, 0)
+    expect_identical(interval_check[[part]]$upper_tail, 0)
+    expect_identical(interval_check[[part]]$coverage_residual, 0)
+  }
+  expect_identical(
+    passing_interval_raw$sensitivity$scenario_results$interval_achieved[[1L]], 1
+  )
   expect_identical(
     passing_interval_raw$sensitivity$interval_checks[[1L]]$reason, ""
   )

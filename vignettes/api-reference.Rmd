@@ -1,1274 +1,678 @@
 ---
-title: "Complete API Reference with Examples"
+title: "A guide to DPprior functions"
 author: "JoonHo Lee (jlee296@ua.edu)"
-date: "`r Sys.Date()`"
 description: >
-  A comprehensive reference for all DPprior package functions, organized by 
-  category with detailed signatures, parameters, return values, and usage examples.
+  Choose a count target, compare two priors for the same study, and
+  identify the functions that check moments, probabilities and derivatives.
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Complete API Reference with Examples}
+  %\VignetteIndexEntry{A guide to DPprior functions}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
 ```{r setup, include=FALSE}
 library(DPprior)
-knitr::opts_chunk$set(
-  collapse = TRUE,
-  comment = "#>",
-  fig.width = 7,
-  fig.height = 5,
-  fig.align = "center",
-  out.width = "85%"
-)
-set.seed(42)
+options(width = 76)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 4, out.width = "100%")
 ```
 
-## Overview
-
-This vignette provides a complete API reference for the DPprior package. All 
-exported functions are documented with their full signatures, parameter 
-descriptions, return values, and usage examples.
-
-The package functions are organized into six categories:
-
-| Category | Description | Key Functions |
-|----------|-------------|---------------|
-| **Core Elicitation** | Canonical target, K fit, and dual contracts | `DPprior_target_K()`, `DPprior_fit()`, `DPprior_dual_hard()`, `DPprior_dual_soft()` |
-| **Exact Computation** | Stirling numbers and exact distributions | `compute_log_stirling()`, `pmf_K_given_alpha()` |
-| **Approximation** | Closed-form A1 and Newton-based A2 methods | `DPprior_a1()`, `DPprior_a2_newton()` |
-| **Weight Distribution** | First size-biased stick $W_{SB}$ and co-clustering $\rho$ | `mean_w1()`, `prob_wsb_exceeds()` |
-| **Diagnostics** | Prior validation and estimand-specific weight assessment | `DPprior_diagnostics()`, `summary()` |
-| **Utility** | Helper functions for conversions and integration | `vif_to_variance()`, `integrate_gamma()` |
-
-
----
-
-
-## 1. Core Elicitation Functions
-
-These are the primary user-facing functions for eliciting Gamma hyperpriors 
-on the DP concentration parameter $\alpha$.
-
-### 1.1 `DPprior_fit()`
-**Unified Interface for Prior Elicitation**
-
-The main entry point for eliciting a Gamma hyperprior. Automatically selects 
-the appropriate algorithm based on input specification.
-
-```r
-DPprior_fit(
-  J,                      # Sample size (required)
-  mu_K = NULL,            # Target E[K_J], unless target_pmf is supplied
-  var_K = NULL,           # Target Var(K_J) (optional)
-  confidence = c("medium", "low", "high"),
-  method = c("A2-MN", "A1", "A2-KL"),
-  target_pmf = NULL,      # Optional custom PMF target for A2-KL
-  check_diagnostics = TRUE,
-  warn_dominance = NULL,  # Deprecated warning adapter
-  M = 80L,                # Quadrature nodes
-  verbose = FALSE,
-  warning_policy = NULL,
-  a1_projection = c("error", "nearest"),
-  cv_K = NULL,
-  K_interval = NULL,
-  target_K = NULL,
-  ...                     # Must be empty
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `J` | Integer | Sample size (number of observations/sites). Must be $\geq 2$. |
-| `mu_K` | Numeric | Target prior mean $\mathbb{E}[K_J]$. Moment workflows require $1 < \mu_K < J$; may be omitted when `target_pmf` is supplied. |
-| `var_K` | Numeric | Target prior variance $\text{Var}(K_J)$. If `NULL`, computed from `confidence`. For fixed `mu_K`, must satisfy $\text{Var}(K_J) \leq (\mu_K - 1)(J - \mu_K)$. |
-| `confidence` | Character | Qualitative uncertainty: `"low"` (VIF=5.0), `"medium"` (VIF=2.5), `"high"` (VIF=1.5), where $\text{Var}(K_J)=\text{VIF}(\mu_K - 1)$. |
-| `method` | Character | Algorithm: `"A1"` (closed-form), `"A2-MN"` (Newton), `"A2-KL"` (KL minimization). |
-| `target_pmf` | Numeric | Optional custom PMF target for `K_J`. Length may be `J` for support `1:J`, or `J+1` for support `0:J` when the `K = 0` entry is zero. If supplied and `method` is omitted, dispatches to `"A2-KL"`; explicit `mu_K` or `var_K` values must match the PMF-implied moments. |
-| `check_diagnostics` | Logical | If `TRUE`, compute full diagnostics. |
-| `warn_dominance` | Logical | Deprecated adapter. If `TRUE`, translates to the explicit policy $P(W_{SB}>0.5)>0.4$; it does not evaluate $W_{\max}$. Prefer `warning_policy`. |
-| `M` | Integer | Number of Gauss-Laguerre quadrature nodes. |
-| `verbose` | Logical | Print iteration progress. |
-| `cv_K` | Numeric | Optional coefficient of variation route, `SD(K_J)/E(K_J)`. |
-| `K_interval` | List | Optional canonical interval-target specification. |
-| `target_K` | dpprior_K_target | Validated target from `DPprior_target_K()`; cannot be combined with scalar target arguments. |
-| `...` | Dots | Must be empty. |
-
-**Returns:** A canonical `dpprior.result/1` `DPprior_fit` object. Its
-scientific and audit fields are:
-
-| Component | Description |
-|-----------|-------------|
-| `parameters$a`, `parameters$b` | Gamma shape and rate |
-| `J` | Sample size |
-| `target$K$used`, `target$K$implied` | Authoritative requested/used target and implied target moments |
-| `achieved$K` | Fresh achieved K evidence |
-| `residuals` | Scientific residuals in their named units |
-| `method` | Algorithm used |
-| `status`, `usable`, `verified`, `message` | Decision/status quartet |
-| `computation`, `verification`, `provenance` | Attempts, termination, independent checks, and audit trail |
-
-**Examples:**
-
-```{r dpprior-fit-examples}
-# Primary workflow: construct, review, and fit one canonical target
-target_K <- DPprior_target_K(J = 50, mu_K = 5, confidence = "medium")
-fit1 <- DPprior_fit(
-  J = 50, target_K = target_K, method = "A2-MN",
-  check_diagnostics = FALSE
-)
-print(fit1)
-
-# Scalar convenience route (the canonical target route above is preferred)
-fit2 <- DPprior_fit(
-  J = 50, mu_K = 5, var_K = 10, check_diagnostics = FALSE
-)
-cat("Gamma(", round(fit2$parameters$a, 4), ", ",
-    round(fit2$parameters$b, 4), ")\n", sep = "")
-
-# Using A1 closed-form (faster for large J)
-target_A1 <- DPprior_target_K(J = 200, mu_K = 15, var_K = 30)
-fit3 <- DPprior_fit(
-  J = 200, target_K = target_A1, method = "A1",
-  check_diagnostics = FALSE
-)
-
-# With diagnostics
-target_diagnostics <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
-fit4 <- DPprior_fit(
-  J = 50, target_K = target_diagnostics, check_diagnostics = TRUE
-)
-
-# Custom PMF target; omitted method dispatches to A2-KL
-target_pmf <- dpois(1:30, lambda = 5)
-target_pmf <- target_pmf / sum(target_pmf)
-target_K_pmf <- DPprior_target_K(J = 30, target_pmf = target_pmf)
-fit5 <- DPprior_fit(
-  J = 30, target_K = target_K_pmf, check_diagnostics = FALSE
-)
-```
-
-
-### 1.2 `DPprior_target_K()`
-**Construct a Canonical Bounded-Discrete K Target**
-
-```r
-DPprior_target_K(
-  J, mu_K = NULL, var_K = NULL, confidence = NULL, cv_K = NULL,
-  K_interval = NULL, target_pmf = NULL, tolerance = 1e-9,
-  root_control = NULL
-)
-```
-
-Supply exactly one uncertainty source: `var_K`, `confidence`, `cv_K`,
-`K_interval`, or `target_pmf`. The returned `dpprior.target/1` object retains
-the exact support, original request, normalized and used values, implied
-moments, tolerances, verification, and provenance. Pass it unchanged as
-`target_K` to `DPprior_fit()`.
-
-```{r dpprior-target-example}
-target_K <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
-target_K$used[c("mu_K", "var_K")]
-fit_K <- DPprior_fit(J = 50, target_K = target_K, method = "A2-MN")
-```
-
-### 1.3 `DPprior_dual_hard()`
-**Verified Named Weight Inequality**
-
-```r
-DPprior_dual_hard(
-  fit,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.30
-  ),
-  constraint_tol = list(abs = 1e-6, rel = 1e-6),
-  M = 80L, M_verify = NULL,
-  log_bounds = c(-15, 15), control = list(),
-  allow_approximate = FALSE, ...
-)
-```
-
-Supported named metrics are `"wsb_tail"`, `"wsb_mean"`,
-`"wsb_quantile"`, and the certified `"wmax_tail_upper"`. Hard mode has no
-`lambda`. A decision-ready result requires its mode-specific contract,
-`constraint$satisfied`, and an approved
-`status`/`usable`/`verified`/`message` quartet.
-Infeasible, unknown-feasibility, or unapproved approximate outcomes signal a
-typed condition whose `result` retains the canonical evidence.
-
-```{r dpprior-dual-hard-example}
-fit_hard <- DPprior_dual_hard(
-  fit = fit_K,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.30
-  )
-)
-fit_hard$constraint[c("satisfied", "residual", "tolerance")]
-fit_hard[c("status", "usable", "verified", "message")]
-```
-
-### 1.4 `DPprior_dual_soft()`
-**Fixed-Scale Soft Trade-off**
-
-```r
-DPprior_dual_soft(
-  fit, target, lambda, max_iter = 100L,
-  M_fit = 80L, M_verify = NULL,
-  log_bounds = c(-15, 15), control = list(),
-  allow_approximate = FALSE, start = NULL, ...
-)
-```
-
-`target` names a weight metric, relation, and value. `lambda` is mandatory
-and satisfies `0 < lambda <= 1`; it is a trade-off weight, not a constraint
-probability or certificate. The `tradeoff` extension records the fixed
-input-derived scales, component losses, and total objective. Soft objects do
-not contain `constraint_satisfied`.
-
-```{r dpprior-dual-soft-example}
-fit_soft <- DPprior_dual_soft(
-  fit = fit_K,
-  target = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "target", value = 0.30
-  ),
-  lambda = 0.7
-)
-fit_soft$tradeoff[c("lambda", "K_loss", "weight_loss", "total_loss")]
-fit_soft[c("status", "usable", "verified", "message")]
-```
-
-### 1.5 Legacy v2.x Compatibility: `DPprior_dual()`
-
-`DPprior_dual()` remains available throughout v2.x for legacy equality-loss
-workflows. It returns an explicitly approximate, unverified canonical result
-and is not a hard-constraint certificate. It will not be removed before v3.0
-and a migration review. New analyses should use the hard or soft API above.
-
-```{r dpprior-dual-legacy-example, eval=FALSE}
-legacy_fit <- DPprior_dual(
-  fit = fit_K,
-  w1_target = list(prob = list(threshold = 0.5, value = 0.30)),
-  lambda = 0.7,
-  loss_type = "adaptive"
-)
-legacy_fit[c("status", "usable", "verified", "message")]
-```
-
-
----
-
-
-## 2. Exact Computation Functions
-
-These functions provide exact computation of Stirling numbers, PMFs, and 
-moments using numerically stable log-space arithmetic.
-
-### 2.1 Stirling Number Functions
-
-#### `compute_log_stirling()`
-**Pre-compute Log Stirling Numbers**
-
-Computes the logarithm of unsigned Stirling numbers of the first kind 
-$|s(J,k)|$ for all $J$ from 0 to `J_max` and $k$ from 0 to $J$.
-
-```r
-compute_log_stirling(J_max)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `J_max` | Integer | Maximum sample size. Must be $\leq 500$. |
-
-**Returns:** A lower triangular matrix of dimension $(J_{max}+1) \times (J_{max}+1)$. 
-Entry `[J+1, k+1]` contains $\log|s(J,k)|$ (using R's 1-based indexing).
-
-**Examples:**
-
-```{r stirling-examples}
-# Pre-compute for J up to 100
-logS <- compute_log_stirling(100)
-
-# Access |s(10,3)| = 9450
-s_10_3 <- exp(logS[11, 4])
-cat("|s(10,3)| =", round(s_10_3), "\n")
-
-# Verify row sum identity: sum_k |s(J,k)| = J!
-J <- 6
-row_sum <- sum(exp(logS[J+1, 2:(J+1)]))
-cat("sum |s(6,k)| =", round(row_sum), ", 6! =", factorial(6), "\n")
-```
-
-
-### 2.2 Conditional PMF Functions
-
-#### `pmf_K_given_alpha()`
-**Antoniak Distribution PMF**
-
-Computes the exact conditional PMF $P(K_J = k | \alpha)$ using the Antoniak 
-distribution formula:
-$$
-P(K_J = k | \alpha) = \frac{|s(J,k)| \cdot \alpha^k}{(\alpha)_J}
-$$
-
-```r
-pmf_K_given_alpha(J, alpha, logS, normalize = TRUE)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `J` | Integer | Sample size. |
-| `alpha` | Numeric | Concentration parameter (scalar, $> 0$). |
-| `logS` | Matrix | Pre-computed log-Stirling matrix. |
-| `normalize` | Logical | If `TRUE`, ensure PMF sums to 1. |
-
-**Returns:** Numeric vector of length $J+1$ containing $P(K_J = k | \alpha)$ 
-for $k = 0, 1, \ldots, J$. Note: $P(K_J = 0 | \alpha) = 0$ always.
-
-**Examples:**
-
-```{r pmf-conditional-examples}
-J <- 50
-alpha <- 2.0
-logS <- compute_log_stirling(J)
-
-# Compute conditional PMF
-pmf <- pmf_K_given_alpha(J, alpha, logS)
-
-# Find mode
-mode_k <- which.max(pmf) - 1
-cat("Mode of K|α=2:", mode_k, "\n")
-
-# Verify normalization
-cat("PMF sum:", sum(pmf), "\n")
-```
-
-
-#### `cdf_K_given_alpha()`
-**Conditional CDF**
-
-```r
-cdf_K_given_alpha(J, alpha, logS)
-```
-
-Returns the cumulative distribution function $F(k) = P(K_J \leq k | \alpha)$.
-
-
-#### `quantile_K_given_alpha()`
-**Conditional Quantile Function**
-
-```r
-quantile_K_given_alpha(p, J, alpha, logS)
-```
-
-Returns the smallest $k$ such that $P(K_J \leq k | \alpha) \geq p$.
-
-
-### 2.3 Conditional Moment Functions
-
-#### `mean_K_given_alpha()`
-**Conditional Mean via Digamma**
-
-Computes $\mathbb{E}[K_J | \alpha] = \alpha \{\psi(\alpha + J) - \psi(\alpha)\}$ 
-using the digamma function.
-
-```r
-mean_K_given_alpha(J, alpha)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `J` | Integer | Sample size ($\geq 1$). |
-| `alpha` | Numeric | Concentration parameter (vectorized). |
-
-**Returns:** Numeric vector of conditional means.
-
-**Examples:**
-
-```{r mean-conditional-examples}
-J <- 50
-
-# Single alpha
-mean_K_given_alpha(J, 2.0)
-
-# Vectorized
-alpha_seq <- c(0.5, 1, 2, 5, 10)
-means <- mean_K_given_alpha(J, alpha_seq)
-data.frame(alpha = alpha_seq, E_K = round(means, 2))
-```
-
-
-#### `var_K_given_alpha()`
-**Conditional Variance via Trigamma**
-
-Computes $\text{Var}(K_J | \alpha) = \mu_J(\alpha) - \alpha^2 \{\psi_1(\alpha) - \psi_1(\alpha + J)\}$.
-
-```r
-var_K_given_alpha(J, alpha)
-```
-
-**Key Property:** Conditional underdispersion always holds:
-$$
-0 < \text{Var}(K_J | \alpha) < \mathbb{E}[K_J | \alpha]
-$$
-
-**Examples:**
-
-```{r var-conditional-examples}
-J <- 50
-alpha <- 2.0
-
-mu <- mean_K_given_alpha(J, alpha)
-sigma2 <- var_K_given_alpha(J, alpha)
-
-cat("E[K|α=2] =", round(mu, 4), "\n")
-cat("Var(K|α=2) =", round(sigma2, 4), "\n")
-cat("Underdispersion ratio:", round(sigma2/mu, 4), "< 1 ✓\n")
-```
-
-
-#### `moments_K_given_alpha()`
-**Both Moments in One Call**
-
-```r
-moments_K_given_alpha(J, alpha)
-```
-
-Returns a list with `mean` and `var`.
-
-
-### 2.4 Marginal Distribution Functions
-
-#### `exact_K_moments()`
-**Marginal Moments under Gamma Hyperprior**
-
-Computes $\mathbb{E}[K_J | a, b]$ and $\text{Var}(K_J | a, b)$ when 
-$\alpha \sim \text{Gamma}(a, b)$ using Gauss-Laguerre quadrature.
-
-```r
-exact_K_moments(J, a, b, M = 80L)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `J` | Integer | Sample size. |
-| `a` | Numeric | Gamma shape parameter. |
-| `b` | Numeric | Gamma rate parameter. |
-| `M` | Integer | Number of quadrature nodes. |
-
-**Returns:** A list with components:
-
-| Component | Description |
-|-----------|-------------|
-| `mean` | Marginal mean $M_1(a,b)$ |
-| `var` | Marginal variance $V(a,b)$ |
-| `sd` | Standard deviation |
-| `cv` | Coefficient of variation |
-
-**Examples:**
-
-```{r exact-moments-examples}
-# Compute marginal moments
-result <- exact_K_moments(J = 50, a = 1.6, b = 1.22)
-cat("E[K_50] =", round(result$mean, 4), "\n")
-cat("Var(K_50) =", round(result$var, 4), "\n")
-cat("CV(K_50) =", round(result$cv, 4), "\n")
-```
-
-
-#### `pmf_K_marginal()`
-**Marginal PMF via Quadrature Mixture**
-
-```r
-pmf_K_marginal(J, a, b, logS, M = 80L)
-```
-
-Computes the marginal PMF by mixing conditional PMFs over $\alpha \sim \text{Gamma}(a,b)$:
-$$
-P(K_J = k | a, b) = \int_0^\infty P(K_J = k | \alpha) \cdot g_{a,b}(\alpha) \, d\alpha
-$$
-
-**Examples:**
-
-```{r pmf-marginal-examples}
-J <- 50
-logS <- compute_log_stirling(J)
-
-pmf_marginal <- pmf_K_marginal(J, a = 1.6, b = 1.22, logS)
-
-# Find mode
-mode_k <- which.max(pmf_marginal) - 1
-cat("Mode of marginal K:", mode_k, "\n")
-```
-
-
-#### `summary_K_marginal()`
-**Complete Marginal Distribution Summary**
-
-```r
-summary_K_marginal(J, a, b, logS, M = 80L, probs = c(0.05, 0.25, 0.5, 0.75, 0.95))
-```
-
-Returns mean, variance, mode, median, quantiles, PMF, and CDF.
-
-
----
-
-
-## 3. Approximation Functions
-
-### 3.1 `DPprior_a1()`
-**A1 Closed-Form Approximation**
-
-Fast closed-form solution using the negative binomial approximation to the 
-marginal distribution of $K_J$.
-
-```r
-DPprior_a1(
-  J,                      # Sample size
-  mu_K,                   # Target mean
-  var_K,                  # Target variance
-  scaling = "log",        # "log", "harmonic", "digamma"
-  epsilon = 1e-6          # Feasibility projection buffer
-)
-```
-
-**Key Formulas:**
-$$
-a = \frac{(\mu_K - 1)^2}{\sigma^2_K - (\mu_K - 1)}, \quad
-b = \frac{(\mu_K - 1) \cdot c_J}{\sigma^2_K - (\mu_K - 1)}
-$$
-
-where $c_J$ is the scaling constant (default: $\log J$).
-
-**Feasibility Constraint:** Requires $\sigma^2_K > \mu_K - 1$.
-
-**Examples:**
-
-```{r a1-examples}
-# Basic A1 fit
-fit_a1 <- DPprior_a1(J = 50, mu_K = 5, var_K = 8)
-cat("A1 solution: Gamma(", round(fit_a1$parameters$a, 4), ", ",
-    round(fit_a1$parameters$b, 4), ")\n", sep = "")
-
-# Compare scaling methods
-for (s in c("log", "harmonic", "digamma")) {
-  fit <- DPprior_a1(50, 5, 8, scaling = s)
-  cat(sprintf("  %s: cJ = %.4f\n", s,
-              fit$computation$scaling$values$cJ))
+## Which function should I use? {#overview}
+
+If we expect five occupied clusters among 50 sites, we can fit a
+prior directly. If the investigators have several views about how
+uncertain they are, we can record each view separately and compare
+the resulting priors. This guide uses the same trial for both tasks.
+
+| Question | Where to start |
+|:---|:---|
+| What prior gives the desired count moments? | [Fit a count target](#dpprior_fit) |
+| Can we limit the chance of a large component? | [Compare two adjustments](#dpprior_dual_hard) |
+| How do the finite sample calculations work? | [Compute count probabilities](#conditional-laws-and-marginal-calculations) |
+| What did the fitting algorithm match? | [Compare A1, A2-MN and A2-KL](#approximation-functions) |
+| What share of the population belongs to a component? | [Choose a weight](#weight-distribution-functions) |
+| Which checks passed? | [Read the diagnostics](#diagnostic-functions) |
+| How do I reproduce a calculation? | [Use numerical helpers](#utility-functions) or [check an identity](#verification-functions) |
+
+Examples here use DPprior `r as.character(packageVersion("DPprior"))`.
+For the analyses in Lee (in press), follow the
+[replication guide for version 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
+See the [function index](https://joonho112.github.io/DPprior/reference/index.html)
+for full argument lists. In R, `?DPprior_fit` opens the installed help.
+
+## Fit a prior for a given number of units {#core-elicitation-functions}
+
+### Use a mean and a measure of uncertainty {#dpprior_fit}
+
+Let $J$ be the number of units to cluster, and $K_J$ the number of
+components they occupy. [`DPprior_fit()`](https://joonho112.github.io/DPprior/reference/DPprior_fit.html) finds a Gamma prior for the
+concentration $\alpha$. With only the mean specified, the default
+confidence rating is `"medium"`. The target variance is $2.5(\mu_K-1)$.
+
+```{r fit-count}
+J <- 50L
+trial <- DPprior_fit(J, mu_K = 5)
+state <- function(x) {
+  fields <- c("status", "scope", "complete", "verified", "usable")
+  as.data.frame(x)[fields]
 }
+state(trial)
+trial$target$K$implied[c("mean", "variance")]
+trial$achieved$K[c("mean", "variance")]
+trial$residuals$K
 ```
 
+Here the requested calculations are complete, the numerical checks
+passed and the achieved moments agree with five and ten. Read the
+scope along with the three flags before using a fit.
 
-### 3.2 `DPprior_a2_newton()`
-**A2-MN Newton Solver for Exact Moment Matching**
-
-Finds $(a^*, b^*)$ such that the induced marginal moments exactly match targets.
-
-```r
-DPprior_a2_newton(
-  J,                      # Sample size
-  mu_K,                   # Target mean
-  var_K,                  # Target variance
-  a0 = NULL,              # Initial shape (from A1 if NULL)
-  b0 = NULL,              # Initial rate (from A1 if NULL)
-  tol_F = 1e-8,           # Residual tolerance
-  tol_step = 1e-10,       # Step size tolerance
-  max_iter = 20L,
-  damping = TRUE,         # Backtracking line search
-  use_fallback = TRUE,    # Nelder-Mead fallback
-  M = 80L,
-  verbose = FALSE
-)
+```{r count-only}
+only <- DPprior_fit(J, mu_K = 5, var_K = 10, check_diagnostics = FALSE)
+state(only)
 ```
 
-**Algorithm:**
+The flags are true for both requests. The second omitted the prior
+diagnostics. A complete, verified and usable A2 fit with scope
+`"fit_only"` can start either weight adjustment below. To use that
+count prior itself in the main analysis, repeat the fit with
+diagnostics, check for scope `"verified"` and three true flags, and
+examine the implied distributions. An incomplete request requires
+attention even if it returned parameter values.
 
-1. Initialize from A1 closed-form
-2. Log-parameterize: $\eta = (\log a, \log b)$
-3. Newton iteration with score-based Jacobian
-4. Backtracking line search for global convergence
+For a saved object, `"blocked"` or `"incomplete"` rules out using
+that fit in a new model. Inspect `trial$computation$termination` and
+`trial$verification` to understand why a fit stopped. Save the full
+object with `saveRDS()` and keep the package version with it.
 
-**Convergence:** Typically achieves machine-precision accuracy in 3-8 iterations.
+An A2 count fit needs $3\le J\le500$. With two units the count is either
+one or two. Its mean determines its variance, so it cannot identify
+both Gamma parameters.
 
-**Examples:**
-
-```{r a2-newton-examples}
-# Exact moment matching
-fit <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8, verbose = TRUE)
-
-# Verify exact matching
-achieved <- exact_K_moments(
-  50, fit$parameters$a, fit$parameters$b
-)
-cat("\nTarget vs Achieved:\n")
-cat("  E[K]:   5.000000 vs", sprintf("%.10f", achieved$mean), "\n")
-cat("  Var(K): 8.000000 vs", sprintf("%.10f", achieved$var), "\n")
+```{r two-units}
+tryCatch(DPprior_fit(2, mu_K = 1.5, var_K = 0.25),
+         error = function(e) strwrap(conditionMessage(e), width = 64))
 ```
 
+### Save the target for a second analysis {#dpprior_target_k}
 
-### 3.3 `DPprior_a2_kl()`
-**A2-KL Distribution Matching via KL Divergence**
+Suppose a second investigator specifies a variance of eight.
+[`DPprior_target_K()`](https://joonho112.github.io/DPprior/reference/DPprior_target_K.html) requires a source of uncertainty when supplied
+with a mean. We retain the target and pass it unchanged, with the
+same $J$, in place of the individual target arguments.
 
-Minimizes Kullback-Leibler divergence between a target PMF and the induced 
-marginal PMF of $K_J$.
-
-```r
-DPprior_a2_kl(
-  J,                      # Sample size
-  target,                 # Target PMF or list(mu_K, var_K)
-  method = c("pmf", "chisq"),  # Target type
-  max_iter = 100L,
-  tol = 1e-6,
-  M = 80L,
-  verbose = FALSE
-)
+```{r save-target}
+target <- DPprior_target_K(J, mu_K = 5, var_K = 8)
+target$used[c("mu_K", "var_K")]
+count <- DPprior_fit(J, target_K = target, M = 160)
+state(count)
+count$parameters[c("a", "b")]
 ```
 
-**Target Specification:**
+`a` is the Gamma shape and `b` the rate. Their ratio is the mean of
+$\alpha$. We used 160 quadrature nodes for fitting here. The default
+is 80. Use 10 to 256 nodes for either A2 fit. A separate check requires
+at least `max(2 * M, M + 40)` nodes and allows at most 512.
+Specifying `M` also rules out the automatic retry available for some
+low-confidence moment fits. See [`DPprior_fit()`](https://joonho112.github.io/DPprior/reference/DPprior_fit.html) for the conditions.
 
-| `method` | `target` Input | Description |
-|----------|----------------|-------------|
-| `"pmf"` | Numeric vector of length $J$ or $J+1$ | Direct PMF on $\{1, \ldots, J\}$, or on $\{0, \ldots, J\}$ with the $K=0$ entry required to be zero and then dropped |
-| `"chisq"` | `list(mu_K = ..., var_K = ...)` | Discretized chi-square matching moments |
+Another investigator might give a central interval. For a separate
+study of 100 sites we ask for 80% probability on counts three through
+ten. The normal approximation uses the interval width to derive a
+variance. We can check how much probability actually falls there.
 
-**Examples:**
-
-```{r a2-kl-examples}
-# Method 1: Moment-based target using chi-square discretization
-fit_kl <- DPprior_a2_kl(J = 50, target = list(mu_K = 5, var_K = 8), 
-                         method = "chisq")
-cat("A2-KL solution: Gamma(", round(fit_kl$parameters$a, 4), ", ",
-    round(fit_kl$parameters$b, 4), ")\n", sep = "")
-cat("Final KL divergence:",
-    format(fit_kl$residuals$distribution$kl, scientific = TRUE), "\n")
-
-# Method 2: Direct PMF target
-target_pmf <- discretize_chisq(J = 50, df = 6.25, scale = 0.8)
-fit_kl2 <- DPprior_a2_kl(J = 50, target = target_pmf, method = "pmf")
+```{r check-band}
+band <- list(lower = 3L, upper = 10L, coverage = 0.8,
+             type = "central_mass", family = "normal_proxy")
+goal <- DPprior_target_K(100L, mu_K = 6.5, K_interval = band)
+band_fit <- DPprior_fit(100L, target_K = goal)
+state(band_fit)
+sum(band_fit$diagnostics$K$pmf[3:10])
 ```
 
+Here the fitted probability is about 0.87. Matching the implied
+moments leaves the probability of the original interval free to change.
+For a discrete maximum entropy distribution, choose
+`family = "maxent_moments"` to retain its mean and variance or
+`family = "maxent"` to fit its full probability vector. Distinguish a
+condition on the interval mass from two conditions on the tails.
+See the [applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+for examples.
 
----
+### Enforce a limit in a sensitivity analysis {#dpprior_dual_hard}
 
+Return to the 50 sites and the target variance of eight. Let $S(t)$
+be the prior probability that a randomly drawn site belongs to a
+component with population share greater than $t$. Suppose we want
+$S(0.5)\le0.30$. [`DPprior_dual_hard()`](https://joonho112.github.io/DPprior/reference/DPprior_dual_hard.html) minimizes the discrepancy in
+the count moments subject to this constraint.
 
-## 4. Weight Distribution Functions
-
-Functions for computing properties of the first size-biased stick $W_{SB}$
-and the co-clustering probability $\rho = \sum_h w_h^2$.
-
-### 4.1 First Size-Biased Weight $W_{SB}$ Functions
-
-The historical function names use `w1`; scientifically, their estimand is the
-first size-biased stick $W_{SB}$, not the largest realized weight $W_{\max}$.
-It follows a compound distribution:
-$$
-W_{SB} | \alpha \sim \text{Beta}(1, \alpha), \quad \alpha \sim \text{Gamma}(a, b)
-$$
-
-#### `mean_w1()`
-**Marginal Mean of $W_{SB}$**
-
-```r
-mean_w1(a, b, M = 80L)
+```{r hard-limit}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.30)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160)
+state(hard)
+hard$constraint[c("satisfied", "residual", "tolerance")]
 ```
 
-Computes $\mathbb{E}[W_{SB} | a, b] = \mathbb{E}[1/(1+\alpha)]$ via quadrature.
+The `"boundary"` status here indicates an active constraint. The
+scope is `"sensitivity_only"`. A result marked `"boundary_review"`
+instead requires investigation of a numerical search limit and is
+unusable. An unsuccessful search leaves feasibility unresolved.
 
-**Examples:**
+### Put a cost on deviations from a target {#dpprior_dual_soft}
 
-```{r mean-w1-example}
-mean_w1(a = 1.6, b = 1.22)
+[`DPprior_dual_soft()`](https://joonho112.github.io/DPprior/reference/DPprior_dual_soft.html) lets us weigh departures from a population
+probability against departures from the count moments. Start again
+from `count`. Passing a previous adjustment to either function would
+change the starting question and is rejected.
+
+```{r soft-target}
+aim <- list(metric = "wsb_tail", threshold = 0.5,
+            relation = "target", value = 0.30)
+soft <- DPprior_dual_soft(count, target = aim, lambda = 0.7, M_fit = 160)
+state(soft)
+soft$tradeoff[c("lambda", "K_loss", "weight_loss", "total_loss")]
+describe <- function(x) {
+  p <- x$parameters
+  c(mean = x$achieved$K$mean, variance = x$achieved$K$variance,
+    share = prob_wsb_exceeds(0.5, p$a, p$b))
+}
+t(vapply(list(count = count, hard = hard, soft = soft), describe, numeric(3)))
 ```
 
-
-#### `var_w1()`
-**Marginal Variance of $W_{SB}$**
-
-```r
-var_w1(a, b, M = 80L)
-```
-
-
-#### `quantile_w1()`
-**Marginal Quantiles of $W_{SB}$**
-
-```r
-quantile_w1(p, a, b, n_grid = 1000, M = 80L)
-```
-
-Computes quantiles via numerical inversion of the CDF.
-
-**Examples:**
-
-```{r quantile-w1-example}
-# Median of the first size-biased weight
-median_w1 <- quantile_w1(0.5, a = 1.6, b = 1.22)
-cat("Median(W_SB) =", round(median_w1, 4), "\n")
-```
-
-
-#### `prob_wsb_exceeds()`
-**Tail Probability $P(W_{SB} > x)$**
-
-```r
-prob_wsb_exceeds(threshold, a, b)
-```
-
-This is a tail probability for a size-biased cluster. It must not be reported as
-the probability that the largest cluster exceeds the threshold. The historical
-name `prob_w1_exceeds()` remains an explicit alias for the same $W_{SB}$
-estimand. For $W_{\max}$, use `wmax_tail_bounds()` only when a certified bound
-answers the scientific question.
-
-**Examples:**
-
-```{r prob-wsb-example}
-# First-size-biased-weight tail probabilities
-a <- 1.6; b <- 1.22
-cat("P(W_SB > 0.5) =", round(prob_wsb_exceeds(0.5, a, b), 4), "\n")
-cat("P(W_SB > 0.7) =", round(prob_wsb_exceeds(0.7, a, b), 4), "\n")
-cat("P(W_SB > 0.9) =", round(prob_wsb_exceeds(0.9, a, b), 4), "\n")
-```
-
-
-#### `cdf_w1()` and `density_w1()`
-**CDF and Density of $w_1$**
-
-```r
-cdf_w1(x, a, b, M = 80L)
-density_w1(x, a, b, M = 80L)
-```
-
-
-### 4.2 Co-Clustering Probability $\rho$ Functions
-
-The co-clustering probability $\rho = \sum_{h=1}^\infty w_h^2$ represents the 
-probability that two randomly chosen observations belong to the same cluster.
-
-#### `mean_rho()` and `var_rho()`
-**Marginal Moments of $\rho$**
-
-```r
-mean_rho(a, b, M = 80L)
-var_rho(a, b, M = 80L)
-```
-
-**Key Identity:** $\mathbb{E}[\rho | \alpha] = \mathbb{E}[W_{SB} | \alpha] = 1/(1+\alpha)$,
-so $\mathbb{E}[\rho | a, b] = \mathbb{E}[W_{SB} | a, b]$. This equality of
-means does not make $\rho$ interchangeable with either $W_{SB}$ or $W_{\max}$.
-
-**Examples:**
-
-```{r rho-examples}
-a <- 1.6; b <- 1.22
-cat("E[rho] =", round(mean_rho(a, b), 4), "\n")
-cat("E[W_SB] =", round(mean_w1(a, b), 4), "(same mean as rho)\n")
-cat("Var(rho) =", round(var_rho(a, b), 4), "\n")
-cat("Var(W_SB) =", round(var_w1(a, b), 4), "(different!)\n")
-```
-
-
-#### `cv_rho()`
-**Coefficient of Variation of $\rho$**
-
-```r
-cv_rho(a, b, M = 80L)
-```
-
-
-### 4.3 Conditional Weight Functions
-
-#### `mean_rho_given_alpha()` and `var_rho_given_alpha()`
-
-```r
-mean_rho_given_alpha(alpha)   # Returns 1/(1 + alpha)
-var_rho_given_alpha(alpha)    # Returns 2*alpha / ((1+alpha)^2 * (2+alpha) * (3+alpha))
-```
-
-
----
-
-
-## 5. Diagnostic Functions
-
-### 5.1 `DPprior_diagnostics()`
-**Comprehensive Prior Diagnostics**
-
-Computes a full diagnostic report implementing the "unintended prior" checks
-from Lee (2026, Section 4).
-
-```r
-DPprior_diagnostics(
-  fit, thresholds = c(0.5, 0.9), warning_policy = NULL,
-  M_verify = NULL, abs_tol = 1e-10, rel_tol = 1e-8,
-  allow_approximate = FALSE
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `fit` | DPprior_fit | Canonical `dpprior.result/1` fit; flat or legacy lists must first be upgraded explicitly. |
-| `thresholds` | Numeric | Reserved summary-view thresholds; only `c(0.5, 0.9)` is accepted. Use `prob_wsb_exceeds()` for arbitrary $W_{SB}$ tails and `wmax_tail_bounds()` for certified $W_{max}$ bounds. |
-| `warning_policy` | List | Optional exact ordered fields `estimand`, `direction`, `weight_threshold`, and `action_threshold`. |
-| `M_verify` | Integer | Optional independent quadrature order. |
-| `allow_approximate` | Logical | Explicitly retain an approximate bundle for review if a requested method contract cannot be verified; it never upgrades status or verification. |
-
-**Returns:** A canonical `dpprior.result/1` object with exact class
-`c("DPprior_diagnostics", "dpprior_result", "list")`, the 18 common fields,
-and a `diagnostics` extension:
-
-| Component | Description |
-|-----------|-------------|
-| `diagnostics$alpha` | Verified $\alpha$ mean and CV |
-| `diagnostics$K` | Verified $K_J$ mean, variance, PMF, and quadrature order |
-| `diagnostics$weights` | Verified first-size-biased-weight mean $E[W_{SB}]$ |
-| `diagnostics$coclustering` | Verified $\rho$ mean and variance |
-| `diagnostics$policy_results` | Exact $W_{SB}$ policy evidence or an indeterminate/backend-unavailable $W_{max}$ record |
-| `diagnostics$warnings` | One warning per triggered named policy |
-
-No qualitative risk category is inferred. `W_SB` and `W_max` are distinct
-estimands. Canonical diagnostics make no direct $W_{max}$ point-tail claim;
-an unavailable $W_{max}$ policy remains visibly indeterminate. The separate
-`wmax_tail_upper` hard-dual route may use a certified upper bound.
-
-**Examples:**
-
-```{r diagnostics-example}
-target_K <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
-fit <- DPprior_fit(
-  J = 50, target_K = target_K, check_diagnostics = FALSE
-)
-diag <- DPprior_diagnostics(fit)
-diag[c("status", "usable", "verified", "message")]
-print(diag)
-```
-
-
-### 5.2 S3 Methods for `DPprior_fit`
-
-#### `print.DPprior_fit()`
-
-```r
-print(fit)
-```
-
-Displays a concise summary of the elicitation result.
-
-
-#### `summary.DPprior_fit()`
-
-```r
-summary(fit, print_output = TRUE)
-```
-
-**Returns:** An object of class `summary.DPprior_fit` with detailed statistics.
-
-
-#### `plot.DPprior_fit()`
-
-```r
-plot(fit)
-```
-
-Creates a four-panel visualization dashboard:
-
-- Panel A: Gamma prior density for $\alpha$
-- Panel B: Marginal PMF of $K_J$
-- Panel C: PDF of the first size-biased weight $W_{SB}$
-- Panel D: Summary statistics table
-
-
-### 5.3 Individual Plot Functions
-
-```r
-plot_alpha_prior(fit)   # Alpha distribution only
-plot_K_prior(fit)       # K distribution only
-plot_w1_prior(fit)      # First-size-biased-weight distribution
-```
-
-
-### 5.4 Weight Diagnostics and Deprecated Compatibility
-
-#### `compute_weight_diagnostics()`
-
-```r
-weight_diag <- compute_weight_diagnostics(
-  a, b, thresholds = c(0.5, 0.9), M = 80L
-)
-weight_diag$size_biased
-weight_diag$maximum[c("status", "usable", "verified", "message")]
-```
-
-The `size_biased` component reports $W_{SB}$. The `maximum` component explicitly
-records that no canonical direct $W_{\max}$ point-tail backend is available and
-does not contain a substituted $W_{SB}$ value. Use `wmax_tail_bounds()` for the
-separately named certified-upper-bound path. Numeric compatibility aliases refer
-only to $W_{SB}$; no unqualified risk category is returned.
-
-#### Deprecated compatibility: `check_dominance_risk()`
-
-The ambiguous wrapper remains available for compatibility, emits a typed
-deprecation warning, and evaluates only
-$P(W_{SB}>\text{threshold})>\text{risk\_level}$. It does not evaluate
-$W_{\max}$ or assign a category. New code should express the estimand and action
-rule through `DPprior_diagnostics(warning_policy = ...)`.
-
-```{r deprecated-check-dominance, eval=FALSE}
-check_dominance_risk(a, b, threshold = 0.5, risk_level = 0.3)
-```
-
-
----
-
-
-## 6. Utility Functions
-
-### 6.1 Variance Conversion Functions
-
-#### `vif_to_variance()`
-**Convert Variance Inflation Factor to Variance**
-
-```r
-vif_to_variance(mu_K, vif)
-```
-
-Computes $\sigma^2_K = \text{VIF} \times (\mu_K - 1)$, based on the marginal 
-overdispersion relationship.
-
-**Examples:**
-
-```{r vif-example}
-# VIF = 2 means variance is twice the Poisson-like baseline
-var_K <- vif_to_variance(mu_K = 5, vif = 2)
-cat("var_K =", var_K, "\n")
-```
-
-
-#### `confidence_to_vif()`
-**Map Confidence Level to VIF**
-  
-```r
-confidence_to_vif(confidence)
-```
-
-| Confidence | VIF | Interpretation |
-|------------|-----|----------------|
-| `"low"` | 5.0 | High uncertainty |
-| `"medium"` | 2.5 | Moderate uncertainty |
-| `"high"` | 1.5 | Low uncertainty |
-
-
-#### `cv_alpha_to_variance()`
-**Convert CV of $\alpha$ to Variance of $K$**
-
-```r
-cv_alpha_to_variance(mu_K, cv_alpha)
-```
-
-
-### 6.2 Scaling Functions
-
-#### `compute_scaling_constant()`
-
-```r
-compute_scaling_constant(J, scaling = "log", mu_K = NULL)
-```
-
-Computes the scaling constant $c_J$ used in the A1 approximation:
-
-| `scaling` | Formula |
-|-----------|---------|
-| `"log"` | $\log J$ |
-| `"harmonic"` | $\sum_{i=1}^{J} 1/i$ |
-| `"digamma"` | $\psi(J+1) + \gamma$ |
-
-
-### 6.3 Quadrature Functions
-
-#### `gauss_laguerre_nodes()`
-**Compute Gauss-Laguerre Quadrature Nodes and Weights**
-
-```r
-gauss_laguerre_nodes(M, alpha_param = 0)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `M` | Integer | Number of quadrature nodes. |
-| `alpha_param` | Numeric | Generalized Laguerre parameter (for Gamma(a,b), use $a-1$). |
-
-**Returns:** List with `nodes`, `weights`, and `weights_log`.
-
-
-#### `build_gamma_quadrature()`
-**Build Quadrature for Gamma Distribution**
-
-```r
-build_gamma_quadrature(a, b, M = 80L)
-```
-
-Transforms standard Laguerre quadrature to integrate against Gamma(a,b).
-
-**Returns:** List with `alpha_nodes` and `weights_normalized`.
-
-
-#### `integrate_gamma()`
-**Compute Expectation under Gamma Distribution**
-
-```r
-integrate_gamma(f, a, b, M = 80L)
-```
-
-Computes $\mathbb{E}_{\alpha \sim \text{Gamma}(a,b)}[f(\alpha)]$ using 
-Gauss-Laguerre quadrature.
-
-**Examples:**
-
-```{r integrate-gamma-example}
-# E[alpha] = a/b
-a <- 2; b <- 0.5
-E_alpha <- integrate_gamma(identity, a, b)
-cat("E[alpha] via quadrature:", round(E_alpha, 6), "\n")
-cat("E[alpha] exact (a/b):", a/b, "\n")
-```
-
-
-### 6.4 Log-Space Numerical Functions
-
-#### `logsumexp()`
-**Binary Log-Sum-Exp**
-
-```r
-logsumexp(a, b)
-```
-
-Computes $\log(\exp(a) + \exp(b))$ stably.
-
-
-#### `logsumexp_vec()`
-**Vectorized Log-Sum-Exp**
-
-```r
-logsumexp_vec(x)
-```
-
-Computes $\log(\sum_i \exp(x_i))$ for a vector.
-
-
-### 6.5 KL Divergence Functions
-
-#### `kl_divergence_pmf()`
-**KL Divergence Between PMFs**
-
-```r
-kl_divergence_pmf(p, q, eps = 1e-15)
-```
-
-
-#### `kl_divergence_K()`
-**KL Divergence for $K_J$ Distributions**
-
-```r
-kl_divergence_K(target_pmf, a, b, J, M = 80L)
-```
-
-
-#### `discretize_chisq()`
-**Create Target PMF from Chi-Square**
-
-```r
-discretize_chisq(J, df, scale = 1)
-```
-
-Discretizes a (scaled) chi-square distribution onto $\{1, \ldots, J\}$.
-
-
----
-
-
-## 7. Verification Functions
-
-The package includes extensive verification functions for development and 
-testing. These are typically not needed by end users but are available for 
-those who wish to validate computations.
-
-### 7.1 Module Verification Functions
-
-| Function | Description |
-|----------|-------------|
-| `validate_stirling(logS)` | Verify Stirling numbers against known values |
-| `verify_stirling_row_sum(logS)` | Verify $\sum_k |s(J,k)| = J!$ |
-| `verify_underdispersion(J, alpha_values)` | Verify $\text{Var} < \text{Mean}$ |
-| `verify_pmf_moments(J, alpha, logS)` | Verify PMF matches closed-form moments |
-| `verify_marginal_moments(J, a, b)` | Verify marginal moment properties |
-| `verify_a1_roundtrip(fit)` | Verify A1 parameters recover targets |
-| `verify_a2_moment_matching(J, mu_K, var_K)` | Verify A2 achieves exact matching |
-
-**Examples:**
-
-```{r verification-examples}
-# Verify Stirling numbers
-logS <- compute_log_stirling(20)
-validate_stirling(logS, verbose = TRUE)
-
-# Verify underdispersion
-verify_underdispersion(50, alpha_values = c(0.5, 1, 2, 5))
-```
-
-
----
-
-
-## 8. Function Quick Reference
-
-### By Task
-
-**"I want to elicit a prior based on expected clusters"**
-```r
-target_K <- DPprior_target_K(J = 50, mu_K = 5, confidence = "medium")
-fit <- DPprior_fit(J = 50, target_K = target_K, method = "A2-MN")
-```
-
-**"I need a verified hard inequality for $W_{SB}$"**
-```r
-fit <- DPprior_dual_hard(
-  fit,
-  constraint = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "<=", bound = 0.3
-  )
-)
-```
-
-**"I want an explicit K/weight trade-off"**
-```r
-fit <- DPprior_dual_soft(
-  fit,
-  target = list(
-    metric = "wsb_tail", threshold = 0.5,
-    relation = "target", value = 0.3
-  ),
-  lambda = 0.7
-)
-```
-
-**"I want to assess a named weight estimand"**
-```r
-prob_wsb_exceeds(0.5, fit$parameters$a, fit$parameters$b)
-diag <- DPprior_diagnostics(fit)
-diag[c("status", "usable", "verified", "message")]
-```
-
-**"I want to compute the exact PMF of K"**
-```r
+The hard limit raises the mean from 5 to 6.74. The soft fit puts
+weight 0.7 on the count loss and 0.3 on the squared deviation from
+the probability target. It keeps the mean near 5.19, but the probability
+is about 0.459. Its numerical checks passed. If we require a probability
+no greater than 0.30, this candidate fails our criterion.
+
+For a range of coefficients use [`compute_tradeoff_curve()`](https://joonho112.github.io/DPprior/reference/compute_tradeoff_curve.html).
+The [worked example](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+uses variance ten, a different probability rule and a prespecified grid.
+Retrieve the selected fit using its `point_id` in `attr(curve, "fits")`.
+The grid does not choose a prior.
+
+### Earlier fits {#reading-historical-equality-loss-results}
+
+[`DPprior_dual()`](https://joonho112.github.io/DPprior/reference/DPprior_dual.html) reproduces an earlier equality loss, issues a
+deprecation warning and returns a result for historical comparison.
+[`upgrade_DPprior_object()`](https://joonho112.github.io/DPprior/reference/upgrade_DPprior_object.html) helps inspect older records. Keep the
+original binary file and software version. For a new analysis, refit
+from the elicited targets. Some converted records have no parameter
+pair, and some standalone 1.1 diagnostics cannot be converted. A
+`"history_only"` record supplies no verification for a new analysis.
+
+## Hold the concentration fixed or average over it? {#conditional-laws-and-marginal-calculations}
+
+### Reuse one table {#stirling-number-functions}
+
+[]{#compute_log_stirling}
+[`compute_log_stirling()`](https://joonho112.github.io/DPprior/reference/compute_log_stirling.html) stores log unsigned Stirling numbers of the
+first kind. Row $j+1$, column $k+1$ corresponds to $j$ units and
+$k$ clusters. A table through 50 units also covers smaller designs.
+
+```{r table}
 logS <- compute_log_stirling(J)
-pmf <- pmf_K_marginal(
-  J, fit$parameters$a, fit$parameters$b, logS
-)
+exp(logS[4 + 1, 2 + 1])
 ```
 
-**"I want to visualize my prior"**
-```r
-plot(fit)  # Full dashboard
-plot_K_prior(fit)  # K distribution only
+There are 11 permutations of four objects with exactly two cycles. See the [Stirling recurrence](https://joonho112.github.io/DPprior/articles/theory-stirling.html)
+for the calculation.
+
+### Count probabilities at a given concentration {#conditional-pmf-functions}
+
+[]{#pmf_k_given_alpha}
+[]{#cdf_k_given_alpha}
+[]{#quantile_k_given_alpha}
+For $\alpha=1$, the probability of at most two clusters can be
+found in either of two ways. [`pmf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/pmf_K_given_alpha.html) returns the
+individual probabilities, and [`cdf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/cdf_K_given_alpha.html) their cumulative
+sums. Both vectors include a first entry for zero clusters.
+
+```{r conditional-count}
+mass <- pmf_K_given_alpha(J, alpha = 1, logS = logS)
+cdf <- cdf_K_given_alpha(J, alpha = 1, logS = logS)
+c(sum = sum(mass[2:3]), cumulative = cdf[3])
+quantile_K_given_alpha(0.5, J, 1, logS)
 ```
 
+[`quantile_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/quantile_K_given_alpha.html) returns the count itself. Adding one is
+only necessary when using a count to index one of these vectors.
 
-### Alphabetical Index
+### Conditional moments {#conditional-moment-functions}
 
-| Function | Category | Description |
-|----------|----------|-------------|
-| `build_gamma_quadrature()` | Utility | Quadrature for Gamma |
-| `cdf_K_given_alpha()` | Exact | Conditional CDF |
-| `cdf_w1()` | Weights | CDF of $w_1$ |
-| `check_dominance_risk()` | Deprecated compatibility | Ambiguous-name wrapper for an explicit $W_{SB}$ policy |
-| `compute_log_stirling()` | Exact | Stirling numbers |
-| `compute_scaling_constant()` | Utility | Scaling $c_J$ |
-| `confidence_to_vif()` | Utility | Confidence to VIF |
-| `cv_alpha_to_variance()` | Utility | CV to variance |
-| `cv_rho()` | Weights | CV of $\rho$ |
-| `discretize_chisq()` | Utility | Chi-square to PMF |
-| `DPprior_a1()` | Approximation | A1 closed-form |
-| `DPprior_a2_kl()` | Approximation | A2-KL solver |
-| `DPprior_a2_newton()` | Approximation | A2-MN Newton |
-| `DPprior_diagnostics()` | Diagnostics | Full diagnostics |
-| `DPprior_dual_hard()` | Core | Verified hard inequality |
-| `DPprior_dual_soft()` | Core | Fixed-scale soft trade-off |
-| `DPprior_fit()` | Core | Main entry point |
-| `DPprior_target_K()` | Core | Canonical K target constructor |
-| `exact_K_moments()` | Exact | Marginal moments |
-| `gauss_laguerre_nodes()` | Utility | Quadrature nodes |
-| `integrate_gamma()` | Utility | Expectation under Gamma |
-| `kl_divergence_K()` | Utility | KL for K |
-| `kl_divergence_pmf()` | Utility | KL between PMFs |
-| `logsumexp()` | Utility | Binary log-sum-exp |
-| `logsumexp_vec()` | Utility | Vector log-sum-exp |
-| `mean_K_given_alpha()` | Exact | Conditional mean |
-| `mean_rho()` | Weights | Marginal $\mathbb{E}[\rho]$ |
-| `mean_rho_given_alpha()` | Weights | Conditional $\mathbb{E}[\rho|\alpha]$ |
-| `mean_w1()` | Weights | Marginal $\mathbb{E}[w_1]$ |
-| `moments_K_given_alpha()` | Exact | Both conditional moments |
-| `density_w1()` | Weights | Density of $w_1$ |
-| `plot.DPprior_fit()` | Diagnostics | Dashboard plot |
-| `plot_alpha_prior()` | Diagnostics | Alpha plot |
-| `plot_K_prior()` | Diagnostics | K plot |
-| `plot_w1_prior()` | Diagnostics | $w_1$ plot |
-| `pmf_K_given_alpha()` | Exact | Conditional PMF |
-| `pmf_K_marginal()` | Exact | Marginal PMF |
-| `print.DPprior_fit()` | Diagnostics | Print method |
-| `prob_w1_exceeds()` | Weights | Historical alias for the $W_{SB}$ tail |
-| `prob_wsb_exceeds()` | Weights | Explicitly named $W_{SB}$ tail probability |
-| `quantile_K_given_alpha()` | Exact | Conditional quantile |
-| `quantile_w1()` | Weights | Quantiles of $w_1$ |
-| `summary.DPprior_fit()` | Diagnostics | Summary method |
-| `summary_K_marginal()` | Exact | Full K summary |
-| `var_K_given_alpha()` | Exact | Conditional variance |
-| `var_rho()` | Weights | Marginal $\text{Var}(\rho)$ |
-| `var_rho_given_alpha()` | Weights | Conditional $\text{Var}(\rho|\alpha)$ |
-| `var_w1()` | Weights | Marginal $\text{Var}(w_1)$ |
-| `vif_to_variance()` | Utility | VIF to variance |
+[]{#mean_k_given_alpha}
+[]{#var_k_given_alpha}
+[]{#moments_k_given_alpha}
+[`mean_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/mean_K_given_alpha.html) and [`var_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/var_K_given_alpha.html) work without the
+table. Use [`moments_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/moments_K_given_alpha.html) when both are needed.
 
+```{r conditional-moments}
+moments_K_given_alpha(J, alpha = 1)
+c(mean = mean_K_given_alpha(J, 1), variance = var_K_given_alpha(J, 1))
+```
 
----
+### Marginal moments and probabilities {#marginal-distribution-functions}
 
+[]{#exact_k_moments}
+[]{#pmf_k_marginal}
+[]{#summary_k_marginal}
+At the fixed concentration the probability of at most two clusters
+is about 0.110. We can keep $E(\alpha)=1$ while allowing $\alpha$ to vary across
+prior draws. Use a Gamma shape of two and rate of two. The variance
+from [`exact_K_moments()`](https://joonho112.github.io/DPprior/reference/exact_K_moments.html) includes variation in the conditional mean.
+[`pmf_K_marginal()`](https://joonho112.github.io/DPprior/reference/pmf_K_marginal.html) uses the same indexing as the conditional mass
+function. A diagnostic vector such as `trial$diagnostics$K$pmf`
+starts at **one** cluster.
 
-## References
+```{r marginal-count}
+a <- 2
+b <- 2
+m <- exact_K_moments(J, a, b, M_verify = 160, strict = TRUE)
+mix <- pmf_K_marginal(J, a, b, logS, M_verify = 160, strict = TRUE)
+c(mean = m$mean, variance = m$var, at_most_two = sum(mix[2:3]))
+z <- summary_K_marginal(J, a, b, logS, M_verify = 160, strict = TRUE)
+z$quantiles
+```
 
-Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications to 
-Bayesian nonparametric problems. *The Annals of Statistics*, 2(6), 1152-1174.
+[`summary_K_marginal()`](https://joonho112.github.io/DPprior/reference/summary_K_marginal.html) also returns the mass function, cumulative
+probabilities and information on the numerical checks. Averaging
+over the Gamma prior raises the probability of at most two clusters
+to about 0.266. We specified
+a second order and required successful verification. At one order,
+a vector summing to one gives little evidence about integration error.
+Use [`K_moments()`](https://joonho112.github.io/DPprior/reference/K_moments.html)
+for a named vector of the mean and variance.
 
-Golub, G. H., & Welsch, J. H. (1969). Calculation of Gauss quadrature rules. 
-*Mathematics of Computation*, 23(106), 221-230.
+## What did the fit match? {#approximation-functions}
 
-Lee, J. (2026). Design-conditional prior elicitation for Dirichlet process
-mixtures. *arXiv preprint* arXiv:2602.06301.
+### A1 gives starting values {#dpprior_a1}
 
-Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025). 
-Improving the estimation of site-specific effects and their distribution in 
-multisite trials. *Journal of Educational and Behavioral Statistics*, 50(5), 
-731-764.
+[`DPprior_a1()`](https://joonho112.github.io/DPprior/reference/DPprior_a1.html) uses a shifted Poisson approximation to the count
+given $\alpha$. The formula requires $\mu_K>1$ and
+$\sigma_K^2>\mu_K-1$, in addition to the support conditions. By
+default a direct call stops if the target would require projection.
+In `DPprior_fit()`, supply `a1_projection` only for `method = "A1"`.
+If the inputs come from a named vector, extract a single value with
+`[[` or remove its name. In version 3.0.0 a name attached to a number
+can cause a direct call to `DPprior_a1()` to fail.
 
+```{r initial-values}
+y <- c(mean = 5, variance = 8)
+first <- DPprior_a1(J, y[["mean"]], unname(y["variance"]))
+state(first)
+first$achieved$K[c("mean", "variance")]
+initial <- first$parameters
+finite <- exact_K_moments(J, initial$a, initial$b,
+                          M_verify = 160, strict = TRUE)
+c(mean = finite$mean, variance = finite$var)
+```
 
----
+The recorded five and eight describe the approximation. With these
+same parameters the count among 50 sites has mean 4.46 and variance
+4.78. The scope `"initialization_only"` reflects this distinction.
 
+### A2-MN matches the finite sample moments {#dpprior_a2_newton}
 
-*For additional documentation, see the [package vignettes](index.html) or 
-visit the [GitHub repository](https://github.com/joonho112/DPprior).*
+[`DPprior_a2_newton()`](https://joonho112.github.io/DPprior/reference/DPprior_a2_newton.html) works directly on the two moment equations.
+The [Newton example](https://joonho112.github.io/DPprior/articles/theory-newton.html)
+shows how to read its iteration history.
+
+```{r refine}
+refined <- DPprior_a2_newton(J, 5, 8)
+state(refined)
+refined$method
+refined$residuals$K
+refined$verification$passed
+```
+
+`DPprior_fit()` adds the prior diagnostics. When choosing a prior
+for the trial we inspect those as well as the moment residuals.
+
+### A2-KL fits a distribution {#dpprior_a2_kl}
+
+Suppose the investigators can specify probabilities for every count
+among 30 sites. For illustration, take Poisson probabilities with
+parameter five, restricted to counts 1 through 30 and renormalized.
+Omitting `method` now selects A2-KL. With only moment targets the
+default would be A2-MN.
+
+```{r distribution-target}
+p <- dpois(1:30, lambda = 5)
+p <- p / sum(p)
+distribution <- DPprior_fit(30, target_pmf = p)
+state(distribution)
+distribution$method
+q <- distribution$diagnostics$K$pmf
+c(target = sum(p[1:2]), fitted = sum(q[1:2]))
+distribution$residuals$distribution
+```
+
+[`DPprior_a2_kl()`](https://joonho112.github.io/DPprior/reference/DPprior_a2_kl.html) minimizes the Kullback–Leibler divergence from
+the target $p$ to the fitted probabilities $q$,
+$$
+D_{\mathrm{KL}}(p\Vert q)=\sum_{k:p_k>0}p_k\log(p_k/q_k).
+$$
+The fitted probability of one or two clusters is 0.116, compared
+with a target of 0.119.
+
+If you specify `method`, supply one value. Use `"A2-KL"` with
+`DPprior_fit()` for a probability vector and `"pmf"` with
+`DPprior_a2_kl()`. With `method = "chisq"` the latter function
+constructs a distribution from the requested
+moments by discretizing a scaled chi-square variable. Its discrete
+moments can differ from the inputs. Inspect the fitted probabilities
+and the limits on the log shape and rate. A flat objective can
+satisfy a stopping criterion away from a minimum.
+
+## Which population weight? {#weight-distribution-functions}
+
+### The component of a randomly drawn site {#first-size-biased-weight-w_sb-functions}
+
+[]{#mean_w1}
+[]{#var_w1}
+[]{#quantile_w1}
+[]{#prob_wsb_exceeds}
+[]{#cdf_w1-and-density_w1}
+Larger components are more likely to contain the sampled site.
+Its component's share $W_{\mathrm{SB}}$ has the distribution of the
+first stick-breaking weight. We continue with shape and rate both two.
+
+```{r size-biased}
+c(mean = mean_w1(a, b), variance = var_w1(a, b),
+  median = quantile_w1(0.5, a, b), tail = prob_wsb_exceeds(0.5, a, b))
+c(cumulative = cdf_w1(0.5, a, b), density = density_w1(0.5, a, b))
+```
+
+[`prob_wsb_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_wsb_exceeds.html) returns the probability above a cutoff.
+[`cdf_w1()`](https://joonho112.github.io/DPprior/reference/cdf_w1.html) gives the complementary probability at or below it.
+[`prob_w1_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_w1_exceeds.html) uses `t` for the same cutoff as `threshold`
+in `prob_wsb_exceeds()`.
+[`density_w1()`](https://joonho112.github.io/DPprior/reference/density_w1.html) gives a density, which need not lie between zero and
+one. See [`mean_w1()`](https://joonho112.github.io/DPprior/reference/mean_w1.html), [`var_w1()`](https://joonho112.github.io/DPprior/reference/var_w1.html) and [`quantile_w1()`](https://joonho112.github.io/DPprior/reference/quantile_w1.html) for summaries.
+
+### Two sites in the same component {#co-clustering-probability-rho-functions}
+
+[]{#mean_rho-and-var_rho}
+[]{#cv_rho}
+For population weights $w_h$, two independent draws from those
+weights share a component with probability $\rho=\sum_h w_h^2$.
+Its prior mean equals the mean of $W_{\mathrm{SB}}$. Their
+variances generally differ.
+
+```{r pairing}
+c(first = mean_w1(a, b), pair = mean_rho(a, b))
+c(first = var_w1(a, b), pair = var_rho(a, b))
+cv_rho(a, b)
+```
+
+[`mean_rho()`](https://joonho112.github.io/DPprior/reference/mean_rho.html), [`var_rho()`](https://joonho112.github.io/DPprior/reference/var_rho.html) and [`cv_rho()`](https://joonho112.github.io/DPprior/reference/cv_rho.html) average over the concentration
+as well as the random weights.
+
+### If the concentration is known {#conditional-weight-functions}
+
+[]{#mean_rho_given_alpha-and-var_rho_given_alpha}
+At fixed $\alpha$, [`mean_rho_given_alpha()`](https://joonho112.github.io/DPprior/reference/mean_rho_given_alpha.html) and
+[`var_rho_given_alpha()`](https://joonho112.github.io/DPprior/reference/var_rho_given_alpha.html) average over the random weights alone.
+
+```{r fixed-pair}
+c(mean = mean_rho_given_alpha(1), variance = var_rho_given_alpha(1))
+```
+
+### Is any component larger than half the population? {#largest-population-weight}
+
+[`prob_wmax_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_wmax_exceeds.html) concerns the largest weight. To distinguish
+the two probabilities, fix $\alpha=1$. The first size-biased weight
+is then uniform, so its probability above one half is one half.
+For the largest weight the answer is $\log 2$.
+
+```{r largest}
+large <- prob_wmax_exceeds(0.5, alpha = 1)
+stopifnot(large$status == "converged", large$verified,
+          large$estimate_usable)
+c(largest = large$estimate, reference = log(2))
+lower_cut <- prob_wmax_exceeds(0.4, alpha = 1)
+lower_cut[c("estimate", "lower_bound", "upper_bound", "bounds_usable")]
+```
+
+For a cutoff strictly between zero and one half, the automatic
+calculation gives bounds alone. [`wmax_tail_bounds()`](https://joonho112.github.io/DPprior/reference/wmax_tail_bounds.html) requests those
+bounds directly. To average over $\alpha$, specify `a` and `b` by name
+in place of `alpha`. A Monte Carlo result at an interior cutoff
+remains approximate. Neither calculation describes the fraction of
+the observed sites in their largest cluster.
+
+## What do the checks tell us? {#diagnostic-functions}
+
+### Review the fitted prior {#dpprior_diagnostics}
+
+We return to the 50 sites with a target variance of eight.
+[`DPprior_diagnostics()`](https://joonho112.github.io/DPprior/reference/DPprior_diagnostics.html) takes a fitted object and summarizes the
+implied distributions. It reports size-biased probabilities at
+population shares of 0.5 and 0.9.
+
+```{r derived}
+d <- DPprior_diagnostics(count)
+state(d)
+as.data.frame(d)[c("E_K_J", "SD_K_J", "P_W_SB_gt_50", "E_rho")]
+```
+
+A result with scope `"conditional_only"` describes the parameter
+pair supplied to the function. It cannot establish that the original
+fit succeeded. A `"W_max"` warning rule here always gives
+`"indeterminate"`. Use the [separate maximum calculation](#largest-population-weight)
+for that question. For a size-biased rule with `direction = "below"`,
+the warning printed by `DPprior_fit()` in 3.0.0 can reverse the sign
+inside the probability. The probability used is still $P(W_{\mathrm{SB}}>t)$.
+
+### Print, summarize or plot a fit {#s3-methods-for-dpprior_fit}
+
+[]{#print-dpprior_fit}
+[]{#summary-dpprior_fit}
+[]{#plot-dpprior_fit}
+Type [`print(count)`](https://joonho112.github.io/DPprior/reference/print.DPprior_fit.html) for the short report. Use [`summary()`](https://joonho112.github.io/DPprior/reference/summary.DPprior_fit.html) if you
+want the results for later comparison. The following call keeps
+the summary without printing its full contents.
+
+```{r read-fit}
+report <- summary(count, print_output = FALSE)
+report[c("method", "status", "scope")]
+```
+
+[`plot(count)`](https://joonho112.github.io/DPprior/reference/plot.DPprior_fit.html) gives an overview, while `plot(hard)` compares the
+adjustment with the original count fit. Here we ask for a single
+distribution.
+
+```{r plot-count, fig.width=8.6, fig.height=4.8, fig.cap="Prior probabilities for the number of occupied clusters in the 50-site trial with target variance eight. Counts near three or four are more probable than the prior mean of five.", fig.alt="Prior count probabilities peak near three and fall as the count increases past four."}
+count_plot <- plot(count, type = "K")
+```
+
+### Choose a panel {#individual-plot-functions}
+
+| Display | Functions |
+|:---|:---|
+| All three distributions for one prior | [`plot_prior_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_prior_dashboard.html) |
+| Concentration, count or first weight | [`plot_alpha_prior()`](https://joonho112.github.io/DPprior/reference/plot_alpha_prior.html), [`plot_K_prior()`](https://joonho112.github.io/DPprior/reference/plot_K_prior.html), [`plot_w1_prior()`](https://joonho112.github.io/DPprior/reference/plot_w1_prior.html) |
+| A change from the count fit | [`plot_dual_comparison()`](https://joonho112.github.io/DPprior/reference/plot_dual_comparison.html), [`plot_dual_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_dual_dashboard.html) |
+| Results across a grid | [`plot_tradeoff_curve()`](https://joonho112.github.io/DPprior/reference/plot_tradeoff_curve.html), [`plot_tradeoff_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_tradeoff_dashboard.html) |
+
+The interval in the concentration plot is a central prior interval.
+The weight panel concerns the component of a randomly chosen site.
+For a common display style, see [`DPprior_colors()`](https://joonho112.github.io/DPprior/reference/DPprior_colors.html) and [`theme_DPprior()`](https://joonho112.github.io/DPprior/reference/theme_DPprior.html).
+When a plot shows a selected range of counts, use the mass function
+to recover probabilities beyond the displayed range.
+
+### Check the weights without fitting a count target {#weight-diagnostics-and-deprecated-compatibility}
+
+[]{#compute_weight_diagnostics}
+For a given shape and rate, [`compute_weight_diagnostics()`](https://joonho112.github.io/DPprior/reference/compute_weight_diagnostics.html) lets us
+choose cutoffs directly.
+
+```{r weight-checks}
+w <- compute_weight_diagnostics(a, b, thresholds = c(0.5, 0.9))
+w$size_biased[c("verified", "tail_probability")]
+w$maximum[c("requested", "status")]
+```
+
+The maximum was never requested. Its recorded `"failed"` status
+does not indicate a problem with the size-biased calculation.
+
+[]{#deprecated-compatibility-check_dominance_risk}
+Earlier analyses may use [`check_dominance_risk()`](https://joonho112.github.io/DPprior/reference/check_dominance_risk.html). For a new
+analysis, specify which population weight concerns you and compare
+its probability directly with the study criterion.
+
+## Reproduce a calculation {#utility-functions}
+
+### From a confidence rating to a variance {#variance-conversion-functions}
+
+[]{#vif_to_variance}
+[]{#confidence_to_vif}
+[]{#cv_alpha_to_variance}
+[`confidence_to_vif()`](https://joonho112.github.io/DPprior/reference/confidence_to_vif.html) returns the multiplier applied to $\mu_K-1$
+by [`vif_to_variance()`](https://joonho112.github.io/DPprior/reference/vif_to_variance.html). [`cv_alpha_to_variance()`](https://joonho112.github.io/DPprior/reference/cv_alpha_to_variance.html) translates the
+coefficient of variation of the concentration under A1. The argument
+`cv_K` in a count target instead specifies the coefficient of variation
+of the count itself.
+
+Specify the rating when using the conversion function.
+`confidence_to_vif()` alone uses `"low"` and returns five.
+`DPprior_fit(J, mu_K = 5)` uses `"medium"`, so we pass that
+rating explicitly here.
+
+```{r convert}
+multiplier <- confidence_to_vif("medium")
+vif_to_variance(5, multiplier)
+cv_alpha_to_variance(mu_K = 5, cv_alpha = 0.5)
+```
+
+### The scale of the approximation {#scaling-functions}
+
+[]{#compute_scaling_constant}
+[`compute_scaling_constant()`](https://joonho112.github.io/DPprior/reference/compute_scaling_constant.html) gives the factor multiplying $\alpha$
+in the Poisson approximation to $K_J-1$. The default is $\log J$.
+Only the digamma choice requires a target mean. It divides the
+conditional mean of the full count $K_J$ by the concentration
+$\tilde\alpha=(\mu_K-1)/\log J$, with $\tilde\alpha$ bounded below
+by `.Machine$double.eps`. See the
+[comparison of scales](https://joonho112.github.io/DPprior/articles/theory-approximations.html)
+for the effect of this choice.
+
+```{r scale}
+c(default = compute_scaling_constant(J),
+  harmonic = compute_scaling_constant(J, scaling = "harmonic"),
+  digamma = compute_scaling_constant(J, scaling = "digamma", mu_K = 5))
+```
+
+### Integrate over the Gamma prior {#quadrature-functions}
+
+[]{#gauss_laguerre_nodes}
+[]{#build_gamma_quadrature}
+[]{#integrate_gamma}
+[`gauss_laguerre_nodes()`](https://joonho112.github.io/DPprior/reference/gauss_laguerre_nodes.html) gives a quadrature rule with exponent
+`alpha_param`. For a Gamma shape $a$, this exponent is $a-1$.
+[`build_gamma_quadrature()`](https://joonho112.github.io/DPprior/reference/build_gamma_quadrature.html) also accounts for the rate and normalizes
+the weights. [`integrate_gamma()`](https://joonho112.github.io/DPprior/reference/integrate_gamma.html) takes a function of one concentration
+value. The weights already account for the Gamma density.
+
+```{r integrate}
+rule <- build_gamma_quadrature(a, b, M = 80)
+c(nodes = sum(rule$weights_normalized * rule$alpha_nodes),
+  integrated = integrate_gamma(function(x) x, a, b), formula = a / b)
+```
+
+A single quadrature order supplies no check of accuracy for a new
+integrand. Here we knew the answer in advance.
+
+### Add probabilities stored as logs {#log-space-numerical-functions}
+
+[]{#logsumexp}
+[]{#logsumexp_vec}
+[`logsumexp()`](https://joonho112.github.io/DPprior/reference/logsumexp.html) combines values in pairs. [`logsumexp_vec()`](https://joonho112.github.io/DPprior/reference/logsumexp_vec.html) combines
+all the entries in one vector. Both return natural logarithms.
+
+```{r log-sums}
+logsumexp(log(c(0.2, 0.3)), log(0.1))
+logsumexp_vec(log(c(0.2, 0.3, 0.1)))
+```
+
+### Compare two distributions on the same counts {#kl-divergence-functions}
+
+[]{#kl_divergence_pmf}
+[]{#kl_divergence_k}
+[]{#discretize_chisq}
+In the [30-site example](#dpprior_a2_kl), we retained the target
+`p` and fitted probabilities `q`. [`kl_divergence_pmf()`](https://joonho112.github.io/DPprior/reference/kl_divergence_pmf.html) uses both
+vectors as given. [`kl_divergence_K()`](https://joonho112.github.io/DPprior/reference/kl_divergence_K.html) computes the fitted probabilities
+from the shape, rate and sample size.
+
+```{r kl-values}
+pars <- distribution$parameters
+c(from_vectors = kl_divergence_pmf(p, q),
+  from_prior = kl_divergence_K(p, pars$a, pars$b, J = 30))
+```
+
+A positive target probability paired with a zero fitted probability
+gives infinite divergence. For a discretized chi-square target,
+[`discretize_chisq()`](https://joonho112.github.io/DPprior/reference/discretize_chisq.html) returns a vector starting at count one. Check
+the probability lost when restricting the count to the support.
+
+## Check an identity or a derivative {#verification-functions}
+
+### What was checked? {#module-verification-functions}
+
+```{r checks}
+validate_stirling(logS, verbose = FALSE)
+fixed <- verify_underdispersion(J, alpha_values = c(0.5, 1, 2, 5),
+                                verbose = FALSE)
+fixed
+derivatives <- verify_jacobian(J, a, b, verbose = FALSE)
+derivatives$pass
+```
+
+[`validate_stirling()`](https://joonho112.github.io/DPprior/reference/validate_stirling.html) checks selected entries. [`verify_underdispersion()`](https://joonho112.github.io/DPprior/reference/verify_underdispersion.html)
+compares variance with mean at the specified fixed concentrations.
+Averaging over $\alpha$ can change the ordering. [`verify_jacobian()`](https://joonho112.github.io/DPprior/reference/verify_jacobian.html)
+checks the derivatives in [`moments_with_jacobian()`](https://joonho112.github.io/DPprior/reference/moments_with_jacobian.html) against finite
+differences. Agreement of the two moments alone would leave the
+accuracy of the derivatives unresolved. The score functions for the
+shape and rate are [`score_a()`](https://joonho112.github.io/DPprior/reference/score_a.html) and [`score_b()`](https://joonho112.github.io/DPprior/reference/score_b.html).
+
+## Returning to the trial {#function-quick-reference}
+
+### Compare alternatives from the same fit {#compare-two-alternatives-from-one-fit}
+
+```{r comparisons}
+fits <- list(count = count, hard = hard, soft = soft)
+do.call(rbind, lapply(fits, state))
+```
+
+All three have true flags. Only the hard adjustment enforces the
+stated upper limit, and we reserve that fit for sensitivity analysis.
+If the upper limit is essential for the primary analysis, the
+initial count fit and the illustrated soft fit both miss it.
+Reconsider the original judgments or examine other soft candidates.
+
+### Other calculations {#selected-functions}
+
+| Question | Function or example |
+|:---|:---|
+| How do the two stages differ? | [`compare_a1_a2()`](https://joonho112.github.io/DPprior/reference/compare_a1_a2.html), [`a1_moment_error()`](https://joonho112.github.io/DPprior/reference/a1_moment_error.html) |
+| What bounds are available on approximation error? | [`DPprior_error_bounds()`](https://joonho112.github.io/DPprior/reference/DPprior_error_bounds.html), [`compute_error_landscape()`](https://joonho112.github.io/DPprior/reference/compute_error_landscape.html) |
+| What if we need a count quantile? | [`quantile_K_marginal()`](https://joonho112.github.io/DPprior/reference/quantile_K_marginal.html), [`cdf_K_marginal()`](https://joonho112.github.io/DPprior/reference/cdf_K_marginal.html) |
+| Which count is most probable? | [`mode_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/mode_K_given_alpha.html), [`mode_K_marginal()`](https://joonho112.github.io/DPprior/reference/mode_K_marginal.html) |
+| How can we work with small conditional probabilities? | [`log_pmf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/log_pmf_K_given_alpha.html) |
+| How dispersed is the count at a fixed concentration? | [`cv_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/cv_K_given_alpha.html), [`dispersion_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/dispersion_K_given_alpha.html) |
+| How can we summarize a random site's weight and the chance of sharing? | [`summary_w1()`](https://joonho112.github.io/DPprior/reference/summary_w1.html), [`summary_rho()`](https://joonho112.github.io/DPprior/reference/summary_rho.html) |
+| How do we tabulate a weight distribution or conditional sharing moments? | [`w1_grid()`](https://joonho112.github.io/DPprior/reference/w1_grid.html), [`rho_conditional_grid()`](https://joonho112.github.io/DPprior/reference/rho_conditional_grid.html) |
+| How do we simulate a weight or the chance of sharing? | [`rw1()`](https://joonho112.github.io/DPprior/reference/rw1.html), [`rrho()`](https://joonho112.github.io/DPprior/reference/rrho.html) |
+| How does a soft fit compare with its count fit? | [`dual_anchor_diagnostics()`](https://joonho112.github.io/DPprior/reference/dual_anchor_diagnostics.html) |
+
+## References {#references}
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight
+control. *Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+For the software reference, use `citation("DPprior")`.

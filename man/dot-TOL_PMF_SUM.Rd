@@ -1,12 +1,12 @@
 % Please edit documentation in R/00_constants.R
 \name{.TOL_PMF_SUM}
 \alias{.TOL_PMF_SUM}
-\title{Probability-Mass Normalization Tolerance}
+\title{Tolerance for the sum of a probability vector}
 \usage{
 .TOL_PMF_SUM
 }
 \description{
-Absolute tolerance used by the shared PMF validator when
-checking that probability mass sums to one.
+The default absolute tolerance for checking the difference between
+the probability sum and one is \code{1e-10}.
 }
 \keyword{internal}

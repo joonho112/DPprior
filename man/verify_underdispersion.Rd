@@ -1,7 +1,7 @@
 % Please edit documentation in R/03_moments_conditional.R
 \name{verify_underdispersion}
 \alias{verify_underdispersion}
-\title{Verify Underdispersion Inequality}
+\title{Check the conditional variance against the conditional mean}
 \usage{
 verify_underdispersion(
   J,
@@ -10,22 +10,30 @@ verify_underdispersion(
 )
 }
 \arguments{
-\item{J}{Sample size (integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{alpha_values}{Numeric vector of alpha values to test
-(default: c(0.1, 0.5, 1, 2, 5, 10)).}
+\item{alpha_values}{A vector of finite, positive concentrations to
+check. The default checks 0.1, 0.5, 1, 2, 5 and 10.}
 
-\item{verbose}{Logical; if TRUE, print results.}
+\item{verbose}{If \code{TRUE} (the default), print the mean, variance,
+variance-to-mean ratio and result of each check.}
 }
 \value{
-Logical; TRUE if inequality holds for all alpha values.
+A single logical value, returned invisibly. It is \code{TRUE} if
+every comparison passes and \code{FALSE} otherwise. An empty vector
+runs no checks and returns \code{TRUE}.
 }
 \description{
-Verifies that \eqn{0 \leq Var(K_J | \alpha) < E[K_J | \alpha]} for all
-specified values of \eqn{\alpha}. The variance is zero at \code{J = 1}.
+For each specified Dirichlet process concentration, check that the
+computed variance of the occupied cluster count is nonnegative and
+less than its mean. With one unit the variance is zero.
 }
 \examples{
 verify_underdispersion(50)
-verify_underdispersion(50, c(0.1, 1, 10), verbose = TRUE)
+ok <- verify_underdispersion(1, c(0.1, 1, 10), verbose = FALSE)
+ok
 
+}
+\seealso{
+\code{\link[=var_K_given_alpha]{var_K_given_alpha()}}, \code{\link[=dispersion_K_given_alpha]{dispersion_K_given_alpha()}}
 }

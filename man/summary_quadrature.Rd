@@ -1,36 +1,34 @@
 % Please edit documentation in R/02_quadrature.R
 \name{summary_quadrature}
 \alias{summary_quadrature}
-\title{Get Quadrature Information Summary}
+\title{Inspect the range of Gamma quadrature nodes and weights}
 \usage{
 summary_quadrature(a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of Gamma distribution.}
+\item{a}{Positive, finite Gamma shape.}
 
-\item{b}{Numeric; rate parameter of Gamma distribution.}
+\item{b}{Positive, finite Gamma rate.}
 
-\item{M}{Integer; number of quadrature nodes.}
+\item{M}{Number of quadrature nodes, an integer from 1 to 512
+(default 80).}
 }
 \value{
-A list with components:
-\describe{
-\item{\code{n_nodes}}{Number of quadrature nodes.}
-\item{\code{alpha_range}}{Range of alpha nodes (min, max).}
-\item{\code{weight_range}}{Range of normalized weights (min, max).}
-\item{\code{gamma_mean}}{Theoretical mean of Gamma(a, b).}
-\item{\code{gamma_sd}}{Theoretical SD of Gamma(a, b).}
-\item{\code{coverage}}{Approximate coverage in terms of SD from mean.}
-}
+A list giving the node count (\code{n_nodes}), ranges of
+transformed nodes (\code{alpha_range}) and normalized weights
+(\code{weight_range}), and the Gamma mean (\code{gamma_mean}) and standard
+deviation (\code{gamma_sd}). The two values in \code{coverage} are distances
+from the mean to the extreme nodes in standard deviations.
+They do not measure probability mass.
 }
 \description{
-Returns summary information about the quadrature nodes and weights
-for a given Gamma(a, b) distribution.
+The session keeps up to 16 Laguerre rules, indexed by order and
+exponent \code{a - 1}. Changing only the rate \code{b} allows reuse of the
+rule. \code{\link[=build_gamma_quadrature]{build_gamma_quadrature()}} divides its nodes by the new rate.
 }
 \examples{
 \dontrun{
-summary_quadrature(2.5, 1.5, M = 80)
-
+DPprior:::summary_quadrature(2.5, 1.5, M = 80)
 }
 }
 \keyword{internal}

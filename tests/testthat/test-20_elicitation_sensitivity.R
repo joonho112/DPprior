@@ -255,7 +255,13 @@ test_that("condition result dispatch distinguishes fit target and NULL", {
   fit_result <- .dpprior_run_elicitation_sensitivity(
     20L,
     list(list(mu_K = 5, var_K = 8, method = "A2-MN", M = 20L)),
-    check_diagnostics = FALSE
+    check_diagnostics = FALSE,
+    .fit_fun = function(...) {
+      # Force an actually incomplete optimization. Low M alone is now
+      # recoverable and no longer guarantees an unusable backend.
+      short <- DPprior_a2_newton(20L, 5, 8, M = 20L, max_iter = 1L, use_fallback = FALSE)
+      .dpprior_fit_stop_unusable_backend(short, "A2-MN")
+    }
   )
   fit_raw <- .r20_raw(fit_result)
   fit_evidence <- fit_raw$sensitivity$fit_evidence[[1L]]
@@ -318,6 +324,10 @@ test_that("condition result dispatch distinguishes fit target and NULL", {
 
 
 test_that("A1 diagnostics approximation stays in the diagnostics channel", {
+  # Model an unresolved fit-attached check. Leave the separate fresh
+  # sensitivity calculation available so it cannot erase that failure.
+  testthat::local_mocked_bindings(
+    .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
   fit <- .dpprior_run_elicitation_sensitivity(
     20L,
     list(list(
@@ -329,8 +339,16 @@ test_that("A1 diagnostics approximation stays in the diagnostics channel", {
   evidence <- raw$sensitivity$fit_evidence[[1L]]
   condition <- evidence$condition_evidence$diagnostics
   expect_identical(evidence$status, "approximate")
+  # This is the original A1 calculation. Its public row is conditional.
   expect_true(evidence$usable)
   expect_false(evidence$verified)
+  expect_identical(raw$sensitivity$scenario_results$status, "approximate")
+  expect_false(raw$sensitivity$scenario_results$usable)
+  expect_false(raw$sensitivity$scenario_results$verified)
+  expect_false(any(raw$sensitivity$metrics_long$usable))
+  expect_false(any(raw$sensitivity$metrics_long$verified))
+  expect_false(raw$usable)
+  expect_false(raw$verified)
   expect_identical(condition$class,
                    "dpprior_diagnostics_approximation_error")
   expect_identical(
@@ -345,6 +363,59 @@ test_that("A1 diagnostics approximation stays in the diagnostics channel", {
   expect_null(evidence$condition_evidence$calibration)
   expect_identical(evidence$source, "retained_canonical_fit_evidence")
   expect_invisible(.dpprior_validate_result_v1(fit))
+})
+
+
+test_that("A1 evidence cannot promote an unverified sensitivity row", {
+  fit <- .dpprior_run_elicitation_sensitivity(
+    20L, list(list(mu_K = 5, var_K = 8, method = "A1")),
+    check_diagnostics = FALSE
+  )
+  expect_true(fit$sensitivity$fit_evidence[[1L]]$usable)
+  expect_false(fit$sensitivity$scenario_results$usable)
+  expect_false(any(fit$sensitivity$metrics_long$usable))
+  altered <- fit
+  altered$sensitivity$scenario_results$usable <- TRUE
+  altered$sensitivity$metrics_long$usable[] <- TRUE
+  .r20_expect_schema_error(altered)
+  altered <- fit
+  altered$sensitivity$fit_evidence[[1L]]$usable <- FALSE
+  .r20_expect_schema_error(altered)
+})
+
+
+test_that("failed diagnostics preserve the verified A2 calculation only", {
+  testthat::local_mocked_bindings(
+    .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
+  scenario <- list(list(mu_K = 5, var_K = 8, method = "A2-MN", M = 80L))
+  error <- tryCatch(
+    DPprior_fit(20L, 5, 8, method = "A2-MN", M = 80L, check_diagnostics = TRUE),
+    error = identity
+  )
+  expect_s3_class(error, "dpprior_diagnostics_approximation_error")
+  expect_false(error$result$request_state$complete)
+  fit <- .dpprior_run_elicitation_sensitivity(20L, scenario)
+  evidence <- fit$sensitivity$fit_evidence[[1L]]
+  fields <- c("status", "usable", "verified")
+  expect_identical(evidence[fields], error$result$request_state$calibration[fields])
+  expect_true(evidence$verified)
+  expect_identical(evidence$condition_evidence$diagnostics$code,
+                   "sensitivity_diagnostic_contract")
+  expect_identical(fit$status, "failed")
+  expect_false(fit$verified)
+  expect_false(fit$usable)
+  expect_false(any(fit$sensitivity$metrics_long$usable))
+  expect_false(any(fit$sensitivity$metrics_long$verified))
+  expect_invisible(.dpprior_validate_result_v1(unserialize(serialize(fit, NULL))))
+
+  # An adapter that strips the condition cannot masquerade as a success.
+  replay <- .dpprior_run_elicitation_sensitivity(
+    20L, scenario, .fit_fun = function(...) error$result
+  )
+  expect_identical(replay$status, "failed")
+  expect_null(replay$sensitivity$fit_evidence[[1L]]$parameters)
+  expect_identical(replay$sensitivity$conditions[[1L]]$calibration$code,
+                   "sensitivity_backend_contract")
 })
 
 
@@ -392,6 +463,10 @@ test_that("only fit-attached diagnostics are accepted", {
   )
   expect_setequal(calls$flags, c(TRUE, FALSE))
   raw <- .r20_raw(fit)
+  expect_true(raw$usable)
+  expect_true(raw$verified)
+  expect_true(all(raw$sensitivity$scenario_results$usable))
+  expect_true(all(raw$sensitivity$scenario_results$verified))
   for (index in seq_len(nrow(raw$sensitivity$scenarios))) {
     requested <- raw$sensitivity$scenarios$diagnostics_requested[[index]]
     value <- raw$sensitivity$scenario_results$E_W_SB[[index]]
@@ -413,6 +488,23 @@ test_that("only fit-attached diagnostics are accepted", {
     quarantine_raw$sensitivity$conditions[[1L]]$diagnostics$code,
     "sensitivity_diagnostic_contract"
   )
+
+  changed <- unattached
+  changed$request_state$calibration$verified <- FALSE
+  for (case in list(
+    list(parent = changed, M = 80L),
+    list(parent = unattached, M = 160L)
+  )) {
+    rejected <- .dpprior_run_elicitation_sensitivity(
+      20L, list(list(mu_K = 5, var_K = 8, method = "A2-MN", M = case$M)),
+      check_diagnostics = FALSE, .fit_fun = function(...) case$parent
+    )
+    expect_identical(rejected$status, "failed")
+    expect_false(rejected$usable)
+    expect_null(rejected$sensitivity$fit_evidence[[1L]]$parameters)
+    expect_identical(rejected$sensitivity$conditions[[1L]]$calibration$code,
+                     "sensitivity_backend_contract")
+  }
 })
 
 
@@ -832,4 +924,15 @@ test_that("R20 contains no legacy target or standalone diagnostics science", {
   expect_false(grepl("target_v0", source, fixed = TRUE))
   expect_false(grepl("compatibility$views", source, fixed = TRUE))
   expect_false(grepl("DPprior_diagnostics(", source, fixed = TRUE))
+})
+
+test_that("interval mass permits last-bit error only for a valid distribution", {
+  interval <- list(lower = 1L, upper = 2L)
+  pmf <- c(.5, .5 + .Machine$double.eps)
+  expect_identical(.dp_sensitivity_interval_masses(pmf, interval),
+                   c(coverage = 1, lower_tail = 0, upper_tail = 0))
+  for (bad in list(c(.5, .51), c(1.1, -.1), c(.5, NA_real_), numeric())) {
+    expect_error(.dp_sensitivity_interval_masses(bad, interval),
+                 class = "dpprior_numerical_error")
+  }
 })

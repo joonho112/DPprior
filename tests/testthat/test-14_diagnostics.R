@@ -1,3 +1,31 @@
+# Both primitives dispatch through the base S3 table. A scope without
+# pre-existing bindings lets us undo registration even on assertion errors.
+# testthat::local_mocked_s3_method requires a newer R than this package.
+.diag14_with_hostile <- function(ops, cls, code) {
+  registry <- .BaseNamespaceEnv[[".__S3MethodsTable__."]]
+  keys <- paste(ops, cls, sep = ".")
+  stopifnot(all(ops %in% c("$", "[[")), is.environment(registry),
+            !any(vapply(keys, exists, logical(1), envir = registry, inherits = FALSE)))
+  on.exit({
+    for (key in keys) {
+      if (exists(key, envir = registry, inherits = FALSE)) {
+        rm(list = key, envir = registry)
+      }
+    }
+  }, add = TRUE)
+  hits <- 0L
+  trap <- function(...) {
+    hits <<- hits + 1L
+    stop("hostile accessor dispatched")
+  }
+  for (op in ops) {
+    registerS3method(op, cls, trap)
+    stopifnot(identical(utils::getS3method(op, cls), trap))
+  }
+  force(code)
+  expect_identical(hits, 0L)
+}
+
 .diag14_raw <- function(x) unclass(x)
 
 .diag14_condition <- function(expr) {
@@ -73,23 +101,38 @@ test_that("component helpers retain alpha, K, W_SB, and rho methods", {
 })
 
 
-test_that("public diagnostics returns the exact canonical contract", {
+test_that("A1 diagnostics preserve the calculation and stay conditional", {
   diagnostic <- .diag14_result()
   raw <- .diag14_raw(diagnostic)
+  fit <- .diag14_fit()
 
   expect_identical(
     class(diagnostic), c("DPprior_diagnostics", "dpprior_result", "list")
   )
   expect_identical(
-    names(raw), c(.DPPRIOR_RESULT_COMMON_FIELDS, "diagnostics")
+    names(raw), c(.DPPRIOR_RESULT_COMMON_FIELDS, "diagnostics", "origin")
   )
-  expect_identical(raw$schema, list(name = "dpprior.result", version = 1L))
+  expect_identical(raw$schema, list(name = "dpprior.result", version = 2L))
   expect_identical(raw$object_type, "diagnostics")
   expect_identical(raw$mode, "prior_diagnostics")
   expect_identical(raw$method, "canonical_prior_diagnostics")
-  expect_identical(raw$status, "converged")
-  expect_true(raw$usable)
-  expect_true(raw$verified)
+  expect_identical(raw$status, "incomplete")
+  expect_false(raw$usable)
+  expect_false(raw$verified)
+  expect_match(raw$message, "Conditional diagnostics only", fixed = TRUE)
+  expect_identical(raw$origin$parent, fit)
+  expect_identical(raw$origin$input_schema, fit$schema)
+  expect_false(raw$origin$ready)
+  expect_identical(raw$computation$resources$parent_contract, list(
+    mode = "a1_proxy", input_schema = fit$schema, status = "approximate",
+    ready = FALSE, request = fit$request_state$wrapper
+  ))
+  expect_identical(
+    raw$origin$original_schema, list(name = "dpprior.result", version = 1L)
+  )
+  expect_identical(raw$origin$calculation$status, "converged")
+  expect_true(raw$origin$calculation$usable)
+  expect_true(raw$origin$calculation$verified)
   expect_identical(
     names(raw$diagnostics),
     c("policy_results", "warnings", "alpha", "K", "weights",
@@ -97,6 +140,36 @@ test_that("public diagnostics returns the exact canonical contract", {
   )
   expect_identical(raw$compatibility, .dpprior_new_compatibility())
   expect_no_error(.dpprior_validate_result_v1(diagnostic))
+})
+
+
+test_that("diagnostics from a verified K-only fit survive serialization", {
+  fit <- DPprior_fit(20L, 5, 8, method = "A2-MN", check_diagnostics = FALSE)
+  expect_true(fit$request_state$complete)
+  expect_identical(fit$request_state$diagnostics, "not_requested")
+  diagnostic <- DPprior_diagnostics(fit)
+  restored <- unserialize(serialize(diagnostic, NULL))
+  expect_identical(restored, diagnostic)
+  expect_no_error(.dpprior_validate_result_v1(restored))
+  raw <- unclass(restored)
+  expect_identical(raw$schema, list(name = "dpprior.result", version = 2L))
+  expect_identical(raw$origin$parent, fit)
+  expect_true(raw$origin$ready)
+  expect_identical(raw$computation$resources$parent_contract, list(
+    mode = fit$mode, input_schema = fit$schema, status = "converged",
+    ready = TRUE, request = fit$request_state$wrapper
+  ))
+  expect_identical(raw$status, "converged")
+  expect_true(raw$verified)
+  expect_true(raw$usable)
+  expect_identical(
+    raw$origin$calculation, raw[c("status", "message", "verified", "usable")]
+  )
+  for (flag in c("verified", "usable")) {
+    candidate <- restored
+    candidate[[flag]] <- FALSE
+    expect_error(.dpprior_validate_result_v1(candidate), class = "dpprior_schema_error")
+  }
 })
 
 
@@ -384,44 +457,23 @@ test_that("flat, aliased, and hostile fit inputs fail before scientific access",
     )
   }
 
-  hits <- 0L
-  testthat::local_mocked_s3_method(
-    "$", "evil_diag_fit",
-    function(x, name) {
-      hits <<- hits + 1L
-      stop("hostile accessor dispatched")
-    }
-  )
-  hostile <- .diag14_fit()
-  class(hostile) <- c("evil_diag_fit", class(hostile))
-  expect_s3_class(
-    .diag14_condition(DPprior_diagnostics(hostile)),
-    "dpprior_schema_error"
-  )
-  expect_identical(hits, 0L)
+  .diag14_with_hostile("$", "evil_diag_fit", {
+    hostile <- .diag14_fit()
+    class(hostile) <- c("evil_diag_fit", class(hostile))
+    expect_s3_class(
+      .diag14_condition(DPprior_diagnostics(hostile)),
+      "dpprior_schema_error"
+    )
+  })
 
-  nested_hits <- 0L
-  testthat::local_mocked_s3_method(
-    "$", "evil_diag_target",
-    function(x, name) {
-      nested_hits <<- nested_hits + 1L
-      stop("hostile target accessor dispatched")
-    }
-  )
-  testthat::local_mocked_s3_method(
-    "[[", "evil_diag_target",
-    function(x, i, ..., exact = TRUE) {
-      nested_hits <<- nested_hits + 1L
-      stop("hostile target accessor dispatched")
-    }
-  )
-  nested_raw <- .diag14_raw(.diag14_fit())
-  class(nested_raw$target) <- "evil_diag_target"
-  nested <- .diag14_reclass(nested_raw, .diag14_fit())
-  expect_s3_class(
-    .diag14_condition(DPprior_diagnostics(nested)), "dpprior_error"
-  )
-  expect_identical(nested_hits, 0L)
+  .diag14_with_hostile(c("$", "[["), "evil_diag_target", {
+    nested_raw <- .diag14_raw(.diag14_fit())
+    class(nested_raw$target) <- "evil_diag_target"
+    nested <- .diag14_reclass(nested_raw, .diag14_fit())
+    expect_s3_class(
+      .diag14_condition(DPprior_diagnostics(nested)), "dpprior_error"
+    )
+  })
 })
 
 
@@ -463,8 +515,17 @@ test_that("canonical mutation matrix is rejected by the R23 truth binder", {
   diagnostic <- .diag14_result()
   mutations <- list(
     status = function(x) { x$status <- "approximate"; x },
-    usable = function(x) { x$usable <- FALSE; x },
-    verified = function(x) { x$verified <- FALSE; x },
+    usable = function(x) { x$usable <- TRUE; x },
+    verified = function(x) { x$verified <- TRUE; x },
+    calculation_usable = function(x) { x$origin$calculation$usable <- FALSE; x },
+    calculation_verified = function(x) { x$origin$calculation$verified <- FALSE; x },
+    readiness = function(x) { x$origin$ready <- TRUE; x },
+    parent_request = function(x) {
+      x$origin$parent$request_state$complete <- FALSE; x
+    },
+    parent_record = function(x) {
+      x$computation$resources$parent_contract$ready <- TRUE; x
+    },
     method = function(x) { x$method <- "other"; x },
     parameters = function(x) { x$parameters$a <- x$parameters$a + 0.1; x },
     target_components = function(x) {
@@ -533,6 +594,7 @@ test_that("canonical mutation matrix is rejected by the R23 truth binder", {
   for (name in names(mutations)) {
     raw <- mutations[[name]](.diag14_raw(diagnostic))
     candidate <- .diag14_reclass(raw, diagnostic)
+    expect_false(identical(candidate, diagnostic), info = name)
     condition <- .diag14_condition(.dpprior_validate_result_v1(candidate))
     expect_s3_class(condition, "dpprior_error")
   }
@@ -573,7 +635,10 @@ test_that("policy evidence mutations are rejected", {
 test_that("S3 methods use only the canonical gate and reject stale science", {
   diagnostic <- .diag14_result()
   summary_row <- summary(diagnostic)
-  expect_identical(summary_row$schema, "dpprior.result/1")
+  expect_identical(summary_row$schema, "dpprior.result/2")
+  expect_identical(summary_row$status, "incomplete")
+  expect_false(summary_row$usable)
+  expect_false(summary_row$verified)
   expect_true(summary_row$W_max_available == FALSE)
   expect_true(is.na(summary_row$P_W_max_gt_50))
   expect_true(is.na(summary_row$P_W_max_gt_90))
@@ -609,22 +674,15 @@ test_that("S3 methods use only the canonical gate and reject stale science", {
 
 
 test_that("nested hostile accessors do not dispatch during S3 validation", {
-  hits <- 0L
-  testthat::local_mocked_s3_method(
-    "[[", "evil_diag_nested",
-    function(x, i, ..., exact = TRUE) {
-      hits <<- hits + 1L
-      stop("hostile nested accessor dispatched")
-    }
-  )
-  diagnostic <- .diag14_result()
-  raw <- .diag14_raw(diagnostic)
-  class(raw$achieved) <- "evil_diag_nested"
-  hostile <- .diag14_reclass(raw, diagnostic)
-  expect_s3_class(
-    .diag14_condition(summary(hostile)), "dpprior_schema_error"
-  )
-  expect_identical(hits, 0L)
+  .diag14_with_hostile("[[", "evil_diag_nested", {
+    diagnostic <- .diag14_result()
+    raw <- .diag14_raw(diagnostic)
+    class(raw$achieved) <- "evil_diag_nested"
+    hostile <- .diag14_reclass(raw, diagnostic)
+    expect_s3_class(
+      .diag14_condition(summary(hostile)), "dpprior_schema_error"
+    )
+  })
 })
 
 

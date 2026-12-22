@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{summary_K_marginal}
 \alias{summary_K_marginal}
-\title{Summary Statistics for Marginal K Distribution}
+\title{Summarize the prior distribution of the cluster count}
 \usage{
 summary_K_marginal(
   J,
@@ -17,87 +17,63 @@ summary_K_marginal(
 )
 }
 \arguments{
-\item{J}{Integer; sample size (positive integer >= 1).}
+\item{J}{Number of units to cluster, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior (> 0).}
+\item{a, b}{Positive shape and rate of the Gamma prior for the
+concentration parameter \eqn{\alpha}{alpha}.}
 
-\item{b}{Numeric; rate parameter of Gamma prior (> 0).}
+\item{logS}{Log Stirling numbers from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M}{Number of quadrature nodes, from 1 to 512. The default is 80.}
 
-\item{M}{Integer; number of quadrature nodes (default: 80).}
+\item{probs}{Probabilities for the quantiles, each in \verb{[0, 1]}.
+The median is reported separately even when 0.5 is omitted.}
 
-\item{probs}{Numeric vector; probability levels for quantiles (default:
-\code{c(0.05, 0.25, 0.5, 0.75, 0.95)}).}
+\item{M_verify}{Optional second order, at least \code{max(2 * M, M + 40)}
+and at most 512. Omit it for a single, unchecked calculation.}
 
-\item{M_verify}{Optional independent order satisfying the package
-verification rule (at least \code{max(2*M, M+40)}).}
+\item{abs_tol, rel_tol}{Nonnegative absolute and relative tolerances
+for numerical comparisons.}
 
-\item{abs_tol, rel_tol}{Non-negative selected-versus-verification tolerances.}
-
-\item{strict}{Logical; require successful higher-order verification.}
+\item{strict}{If \code{TRUE}, require \code{M_verify} and stop if verification fails.}
 }
 \value{
-A list with components:
-\describe{
-\item{\code{J}}{Sample size}
-\item{\code{a}}{Gamma shape parameter}
-\item{\code{b}}{Gamma rate parameter}
-\item{\code{mean}}{Mean \eqn{E[K_J \mid a, b]}}
-\item{\code{var}}{Variance \eqn{Var(K_J \mid a, b)}}
-\item{\code{sd}}{Standard deviation}
-\item{\code{cv}}{Coefficient of variation (sd/mean)}
-\item{\code{mode}}{Mode (most likely value)}
-\item{\code{median}}{Median (50th percentile)}
-\item{\code{quantiles}}{Named integer vector of quantiles at \code{probs}}
-\item{\code{pmf}}{Full PMF vector}
-\item{\code{cdf}}{Full CDF vector}
-\item{\code{metadata}}{Support, normalization, no-truncation,
-quadrature-status, and achieved-quantile-mass metadata.}
-}
+A list containing \code{J}, \code{a}, \code{b}, \code{mean}, \code{var}, \code{sd}, \code{cv},
+\code{mode}, \code{median}, \code{quantiles} and the full vectors \code{pmf} and \code{cdf}
+indexed from count zero. The integer \code{quantiles} follow the order
+of \code{probs}. Their names round percentages to whole numbers.
+Use \code{metadata$quantiles} for the original probabilities,
+\code{previous_cdf} and \code{achieved_cdf}. See \code{metadata$status} for the
+overall check.
 }
 \description{
-Computes comprehensive summary statistics for the marginal distribution
-of \eqn{K_J} under a Gamma prior on \eqn{\alpha}.
+Calculate moments, quantiles and the mode of the number of clusters
+occupied by \code{J} units. The moments use \code{\link[=pmf_K_marginal]{pmf_K_marginal()}}. For a
+calculation from the conditional moments, see
+\code{\link[=exact_K_moments]{exact_K_moments()}}.
 }
 \details{
-This function provides a complete summary of the marginal distribution,
-combining PMF-based and CDF-based statistics. The mean and variance
-computed from the PMF should match \code{exact_K_moments()} within
-numerical tolerance.
-With \code{M_verify}, reported quantiles, the median, and the mode are
-compared exactly across quadrature orders. Any changed discrete summary
-downgrades the returned metadata to \code{"approximate"}, or raises a typed
-convergence error in strict mode, while preserving all selected-order
-values.
-
-The \code{probs} argument allows customization of which quantiles to
-report, making it flexible for different reporting needs.
+Discrete quantiles can cover more probability than requested. To see
+how much, compare each requested probability with the cumulative
+probabilities immediately before and at the corresponding count.
+When \code{M_verify} is supplied, the checks include the median, every
+requested quantile and the mode. An unresolved comparison gives
+status \code{"approximate"} or an error when \code{strict = TRUE}.
 }
 \examples{
 logS <- compute_log_stirling(50)
-summary <- summary_K_marginal(50, 1.5, 0.5, logS)
-
-# View main statistics
-summary$mean
-summary$var
-summary$mode
-summary$quantiles
-
-# Custom quantiles
-summary2 <- summary_K_marginal(50, 1.5, 0.5, logS,
-                               probs = c(0.025, 0.5, 0.975))
-summary2$quantiles
-
-# Compare with exact moments
-exact <- exact_K_moments(50, 1.5, 0.5)
-c(summary$mean - exact$mean, summary$var - exact$var)
+s <- summary_K_marginal(50, 1.5, 0.5, logS, probs = c(0.025, 0.975),
+                        M_verify = 160, strict = TRUE)
+s[c("mean", "var", "mode", "median")]
+as.data.frame(s$metadata$quantiles)
+lo <- s$quantiles[[1]]
+hi <- s$quantiles[[2]]
+sum(s$pmf[(lo:hi) + 1L])
 
 }
 \seealso{
-\code{\link{pmf_K_marginal}}, \code{\link{exact_K_moments}}
-
-Other marginal_K:
+Other marginal count functions:
 \code{\link[=K_moments]{K_moments()}},
 \code{\link[=cdf_K_marginal]{cdf_K_marginal()}},
 \code{\link[=exact_K_moments]{exact_K_moments()}},
@@ -105,4 +81,5 @@ Other marginal_K:
 \code{\link[=pmf_K_marginal]{pmf_K_marginal()}},
 \code{\link[=quantile_K_marginal]{quantile_K_marginal()}}
 }
+\concept{marginal count functions}
 \concept{marginal_K}

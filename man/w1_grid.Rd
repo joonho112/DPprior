@@ -1,39 +1,37 @@
 % Please edit documentation in R/08_weights_w1.R
 \name{w1_grid}
 \alias{w1_grid}
-\title{Compute the First Size-Biased DP Weight Distribution on a Grid}
+\title{Tabulate the size-biased weight distribution on a grid}
 \usage{
 w1_grid(a, b, x_grid = seq(0.01, 0.99, length.out = 100))
 }
 \arguments{
-\item{a}{Numeric; shape parameter of the Gamma prior on \eqn{\alpha}.}
+\item{a, b}{Positive, finite shape and rate of the Gamma prior for
+the concentration parameter.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on \eqn{\alpha}.}
-
-\item{x_grid}{Numeric vector; grid of x values in (0, 1).
-Default is \code{seq(0.01, 0.99, length.out = 100)}.}
+\item{x_grid}{Numeric vector of evaluation points. The default gives
+100 equally spaced points from 0.01 to 0.99.}
 }
 \value{
-A data frame with columns:
-\describe{
-\item{x}{Grid points}
-\item{cdf}{CDF values F(x)}
-\item{pdf}{Density values p(x)}
-\item{survival}{Survival function S(x) = 1 - F(x)}
-}
+A data frame with one row per input point in the supplied
+order. At each \code{x}, \code{cdf} gives the probability of a weight at
+most \code{x}, \code{pdf} the density, and \code{survival} the probability of a
+weight greater than \code{x}. The upper tail is evaluated directly.
+See \code{\link[=cdf_w1]{cdf_w1()}} and \code{\link[=density_w1]{density_w1()}} for their endpoint conventions.
+The \code{estimand} and \code{label} attributes identify the size-biased weight.
 }
 \description{
-Computes CDF, PDF, and survival function on a grid of x values.
-Useful for visualization and comparison across different priors.
+Evaluate the distribution function, density, and upper tail for
+the population weight of a random unit's component. Use a common
+grid to compare priors.
 }
 \examples{
-# Compute on default grid
-df <- w1_grid(a = 2, b = 1)
+w1_grid(a = 2, b = 1, x_grid = c(0.3, 0.5, 0.9))
+g <- w1_grid(a = 2, b = 1)
+plot(g$x, g$survival, type = "l",
+     xlab = "Population weight", ylab = "Probability of exceeding the cutoff")
 
-# Plot all three functions
-par(mfrow = c(1, 3))
-plot(df$x, df$cdf, type = "l", main = "CDF", xlab = "x", ylab = "F(x)")
-plot(df$x, df$pdf, type = "l", main = "PDF", xlab = "x", ylab = "p(x)")
-plot(df$x, df$survival, type = "l", main = "Survival", xlab = "x", ylab = "S(x)")
-
+}
+\seealso{
+\code{\link[=prob_wsb_exceeds]{prob_wsb_exceeds()}}, \code{\link[=plot_w1_prior]{plot_w1_prior()}}.
 }

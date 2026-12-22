@@ -1,46 +1,45 @@
 % Please edit documentation in R/09_weights_rho.R
 \name{compare_rho_w1}
 \alias{compare_rho_w1}
-\title{Compare rho and w1 Distributions}
+\title{Compare the probability of sharing a cluster with a size-biased weight}
 \usage{
 compare_rho_w1(a, b, M = .QUAD_NODES_DEFAULT)
 }
 \arguments{
-\item{a}{Numeric; shape parameter of the Gamma prior on alpha (a > 0).}
+\item{a}{Positive, finite shape of the Gamma prior on concentration.}
 
-\item{b}{Numeric; rate parameter of the Gamma prior on alpha (b > 0).}
+\item{b}{Positive, finite rate of the Gamma prior.}
 
-\item{M}{Integer; number of quadrature nodes. Default is 80.}
+\item{M}{Number of Gauss-Laguerre nodes, an integer from 1 to 512.
+The default is 80.}
 }
 \value{
-A list containing:
-\describe{
-\item{mean_rho}{E(rho)}
-\item{mean_w1}{E(w1)}
-\item{mean_equal}{Logical; whether means are equal}
-\item{var_rho}{Var(rho)}
-\item{var_w1}{Var(w1)}
-\item{var_ratio}{Var(rho) / Var(w1)}
-}
+A list with \code{mean_rho}, \code{mean_w1}, \code{var_rho} and \code{var_w1}.
+The entry \code{mean_equal} is \code{TRUE} if the absolute difference in
+means is less than \code{1e-10}. The entry \code{var_ratio} gives \code{var_rho}
+divided by \code{var_w1}.
 }
 \description{
-Compares the marginal distributions of rho and w1 under the same
-hyperprior alpha ~ Gamma(a, b).
+Compare the prior moments of \eqn{\rho}{rho}, the probability that two
+independent draws share a cluster given the weights, and \eqn{w_1},
+the weight of a random unit's component. Both calculations use
+the same Gamma prior on the concentration.
 }
 \details{
-While E(rho) = E(w1), the variances differ because:
-\itemize{
-\item \code{Var(rho | alpha) = 2*alpha / ((1+alpha)^2*(2+alpha)*(3+alpha))}
-\item \code{Var(w1 | alpha) = alpha / ((1+alpha)^2*(2+alpha))}
-}
-
-Generally, Var(rho) < Var(w1) because rho averages over all squared weights.
+Both conditional means equal \eqn{1/(1+\alpha)}{1/(1+alpha)}. The conditional
+variance of the size-biased weight is
+\eqn{\alpha/\{(1+\alpha)^2(2+\alpha)\}}{alpha / ((1+alpha)^2 * (2+alpha))}. The conditional variance
+of \eqn{\rho}{rho} is
+\eqn{2\alpha/\{(1+\alpha)^2(2+\alpha)(3+\alpha)\}}{2*alpha / ((1+alpha)^2 * (2+alpha) * (3+alpha))}. Their
+ratio, taking the variance of \eqn{\rho}{rho} as the numerator, is
+\eqn{2/(3+\alpha)}{2/(3+alpha)}. Averaging over \eqn{\alpha}{alpha} and
+adding the same variance of the conditional mean to each gives
+a smaller marginal variance for \eqn{\rho}{rho}.
 }
 \examples{
 \dontrun{
-compare_rho_w1(a = 2, b = 1)
-compare_rho_w1(a = 1.6, b = 1.22)
-
+DPprior:::compare_rho_w1(a = 2, b = 1)
+DPprior:::compare_rho_w1(a = 1.6, b = 1.22)
 }
 }
 \keyword{internal}

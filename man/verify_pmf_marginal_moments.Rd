@@ -1,7 +1,7 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{verify_pmf_marginal_moments}
 \alias{verify_pmf_marginal_moments}
-\title{Verify Moments Consistency}
+\title{Compare two calculations of the marginal count moments}
 \usage{
 verify_pmf_marginal_moments(
   J,
@@ -14,32 +14,32 @@ verify_pmf_marginal_moments(
 )
 }
 \arguments{
-\item{J}{Integer; sample size.}
+\item{J}{Number of units, an integer from 1 to 500.}
 
-\item{a}{Numeric; shape parameter of Gamma prior.}
+\item{a, b}{Positive Gamma shape and rate for the concentration.}
 
-\item{b}{Numeric; rate parameter of Gamma prior.}
+\item{logS}{Log Stirling table from \code{\link[=compute_log_stirling]{compute_log_stirling()}} for
+at least \code{J} units.}
 
-\item{logS}{Matrix; pre-computed log-Stirling matrix.}
+\item{M}{Number of quadrature nodes, by default 80.}
 
-\item{M}{Integer; number of quadrature nodes.}
+\item{tol}{Absolute tolerance, by default \code{1e-6}.}
 
-\item{tol}{Numeric; tolerance for comparisons.}
-
-\item{verbose}{Logical; if TRUE, print results.}
+\item{verbose}{If \code{TRUE}, print the comparisons.}
 }
 \value{
-Logical; TRUE if moments match within tolerance.
+Invisibly, \code{TRUE} if all comparisons pass and \code{FALSE} otherwise.
+Agreement at one order cannot establish integration accuracy.
 }
 \description{
-Verifies that moments computed from the marginal PMF match those from
-\code{exact_K_moments()}.
+Compare the mean and variance from \code{\link[=summary_K_marginal]{summary_K_marginal()}} with
+\code{\link[=exact_K_moments]{exact_K_moments()}} at the same quadrature order. Each absolute
+difference must be strictly less than \code{tol}.
 }
 \examples{
 \dontrun{
 logS <- compute_log_stirling(50)
-verify_pmf_marginal_moments(50, 1.5, 0.5, logS)
-
+DPprior:::verify_pmf_marginal_moments(50, 1.5, 0.5, logS)
 }
 }
 \keyword{internal}

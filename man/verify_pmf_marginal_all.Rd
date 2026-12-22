@@ -1,23 +1,24 @@
 % Please edit documentation in R/06_pmf_marginal.R
 \name{verify_pmf_marginal_all}
 \alias{verify_pmf_marginal_all}
-\title{Run All Module 06 Verification Tests}
+\title{Check marginal count distributions in five examples}
 \usage{
 verify_pmf_marginal_all(verbose = TRUE)
 }
 \arguments{
-\item{verbose}{Logical; if TRUE, print detailed results.}
+\item{verbose}{If \code{TRUE}, print the comparisons.}
 }
 \value{
-Logical; TRUE if all tests pass.
+Invisibly, \code{TRUE} if both checks pass for all five choices
+of sample size and Gamma parameters and \code{FALSE} otherwise.
 }
 \description{
-Comprehensive verification suite for the marginal PMF module.
+Check each distribution and compare its moments with direct
+integration at the same order.
 }
 \examples{
 \dontrun{
-verify_pmf_marginal_all()
-
+DPprior:::verify_pmf_marginal_all()
 }
 }
 \keyword{internal}

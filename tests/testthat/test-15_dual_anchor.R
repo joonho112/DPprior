@@ -239,14 +239,29 @@ test_that("legacy producer publishes the exact canonical spine and quartet", {
     "a", "b", "converged", "iterations", "fit", "attempts", "dual_anchor"
   )
   expect_identical(
-    names(raw), c(expected_common, "legacy", expected_aliases)
+    names(raw), c(expected_common, "legacy", expected_aliases, "origin")
   )
+  expect_identical(raw$schema, list(name = "dpprior.result", version = 2L))
+  expect_identical(raw$origin$parent, fit)
+  expect_identical(raw$origin$input_schema, fit$schema)
+  expect_true(raw$origin$ready)
+  expect_identical(raw$computation$resources$parent_contract, list(
+    mode = fit$mode, input_schema = fit$schema, status = "converged",
+    ready = TRUE, request = fit$request_state$wrapper
+  ))
+  expect_identical(
+    raw$origin$original_schema, list(name = "dpprior.result", version = 1L)
+  )
+  expect_identical(raw$origin$calculation, list(
+    status = "approximate", message = raw$message,
+    verified = FALSE, usable = TRUE, converged = FALSE
+  ))
   expect_identical(class(result), c("DPprior_fit", "dpprior_result", "list"))
   expect_identical(raw[["object_type", exact = TRUE]], "fit")
   expect_identical(raw[["mode", exact = TRUE]], "dual_legacy")
   expect_identical(raw[["method", exact = TRUE]], "dual-anchor")
   expect_identical(raw[["status", exact = TRUE]], "approximate")
-  expect_identical(raw[["usable", exact = TRUE]], TRUE)
+  expect_identical(raw[["usable", exact = TRUE]], FALSE)
   expect_identical(raw[["verified", exact = TRUE]], FALSE)
   expect_identical(raw[["converged", exact = TRUE]], FALSE)
   expect_true(raw[["provenance", exact = TRUE]][[
@@ -267,6 +282,14 @@ test_that("legacy producer publishes the exact canonical spine and quartet", {
     serialize(raw[["target", exact = TRUE]][["K", exact = TRUE]], NULL),
     serialize(input_raw[["target", exact = TRUE]][["K", exact = TRUE]], NULL)
   )
+
+  # A verified parent cannot confer its approval on the legacy calculation.
+  promoted <- result
+  promoted$usable <- TRUE
+  expect_error(.dpprior_validate_result_v1(promoted), class = "dpprior_schema_error")
+  altered <- result
+  altered$origin$calculation$usable <- FALSE
+  expect_error(.dpprior_validate_result_v1(altered), class = "dpprior_schema_error")
 })
 
 test_that("lambda one is deterministic with an empty canonical ledger", {
@@ -585,11 +608,17 @@ test_that("diagnostics consume canonical evidence and ignore compatibility", {
     fit, .legacy_dual_target(), lambda = 0.5, M = 80
   ))
   diagnostic <- dual_anchor_diagnostics(legacy, M = 80)
+  expect_identical(attr(diagnostic, "fit_state")$scope, "history_only")
+  expect_false(attr(diagnostic, "fit_state")$usable)
   expect_s3_class(diagnostic, "data.frame")
   expect_identical(nrow(diagnostic), 7L)
   expect_identical(
-    names(diagnostic), c("Metric", "K_only", "Dual_anchor")
+    names(diagnostic), c("Metric", "K_only", "Dual_anchor", "dual_status",
+                         "dual_scope", "dual_verified", "dual_usable")
   )
+  expect_true(all(diagnostic$dual_scope == "history_only"))
+  expect_false(any(diagnostic$dual_verified | diagnostic$dual_usable))
+  expect_output(print(diagnostic), "history_only")
   expect_true(all(c(
     "P(W_SB > 0.5)", "P(W_SB > 0.9)", "E[W_SB]"
   ) %in% diagnostic[["Metric"]]))
@@ -638,6 +667,11 @@ test_that("diagnostics accept the frozen canonical soft producer", {
     lambda = 0.7, M_fit = 80
   )
   diagnostic <- dual_anchor_diagnostics(soft, M = 80)
+  expect_identical(attr(diagnostic, "fit_state"), .dp_effective_state(soft))
+  expect_true(attr(diagnostic, "fit_state")$usable)
+  expect_true(all(diagnostic$dual_verified & diagnostic$dual_usable))
+  expect_true(all(diagnostic$dual_status == soft$status))
+  expect_true(all(diagnostic$dual_scope == "verified"))
   expect_s3_class(diagnostic, "data.frame")
   expect_identical(nrow(diagnostic), 7L)
   expect_identical(
@@ -735,4 +769,50 @@ test_that("compatibility is quarantined and canonical evidence has no hard keys"
 
 test_that("legacy verification helper validates the canonical migration", {
   expect_true(verify_dual_anchor(verbose = FALSE))
+})
+
+test_that("saved legacy equality fits retain aliases without granting approval", {
+  fit <- .legacy_dual_fit()
+  captured <- .capture_legacy_call(function() {
+    DPprior_dual(fit, .legacy_dual_target(), 1, 100L, FALSE, 80L, "relative")
+  })
+  expect_length(captured$warnings, 1L)
+  expect_identical(captured$warnings[[1L]]$code, "deprecated_legacy_dual_anchor")
+  saved <- serialize(captured$value, NULL)
+  restored <- unserialize(saved)
+  expect_invisible(.dpprior_validate_result_v1(restored))
+  expect_identical(.dp_effective_state(restored), list(
+    status = "approximate", verified = FALSE, usable = FALSE,
+    complete = TRUE, scope = "history_only"
+  ))
+  expect_false(.dp_parent_ready(restored))
+  expect_identical(restored$origin$parent, fit)
+  expect_identical(restored$a, restored$parameters$a)
+  expect_identical(restored$b, restored$parameters$b)
+  views <- restored$compatibility$views
+  for (alias in c("converged", "iterations", "fit", "attempts", "dual_anchor")) {
+    expect_true(alias %in% names(restored) && alias %in% names(views))
+    expect_identical(restored[[alias]], views[[alias]])
+  }
+  expect_true(restored$dual_anchor$legacy_optimizer_converged)
+  expect_false(restored$converged)
+  expect_identical(upgrade_DPprior_object(restored), restored)
+
+  target <- list(metric = "wsb_tail", threshold = 0.5, relation = "target", value = 0.3)
+  expect_error(DPprior_dual_soft(restored, target, 1),
+               class = "dpprior_dual_soft_invalid_input")
+  expect_error(DPprior_dual_hard(restored), class = "dpprior_dual_fit_error")
+  reused <- .capture_legacy_call(function() {
+    DPprior_dual(restored, .legacy_dual_target())
+  })
+  expect_s3_class(reused$value, "dpprior_dual_legacy_invalid_input")
+  expect_identical(reused$value$code, "legacy_dual_K_only_contract")
+  expect_length(reused$warnings, 0L)
+
+  d <- DPprior_diagnostics(restored)
+  expect_invisible(.dpprior_validate_result_v1(d))
+  expect_identical(.dp_effective_state(d)$scope, "conditional_only")
+  expect_false(d$verified)
+  expect_false(d$usable)
+  expect_identical(serialize(restored, NULL), saved)
 })

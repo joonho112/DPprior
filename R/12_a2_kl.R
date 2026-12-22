@@ -39,14 +39,20 @@
 # Internal Helper Functions
 # =============================================================================
 
-#' Validate a Target PMF on \{1, ..., J\}
+#' Check target probabilities for the occupied cluster count
 #'
-#' @param target_pmf Numeric vector; target PMF.
-#' @param J Integer; sample size.
+#' The count ranges from 1 through `J`. If the first entry represents
+#' count zero, check that it is exactly zero and drop it.
 #'
-#' @return Numeric vector of length J (support k=1,...,J). The input is
-#'   validated but never normalized or otherwise modified.
+#' @param target_pmf A numeric vector of length `J` or `J + 1`, in
+#'   increasing order of count. The entries must be finite, nonnegative
+#'   and sum to one within `1e-10`.
+#' @param J Number of units, already checked by the caller.
 #'
+#' @return An unnamed numeric vector of length `J`. Entry `k` gives
+#'   the probability of `k` clusters. The function leaves these
+#'   probabilities unchanged. Divide relative weights by their sum
+#'   before calling it.
 #' @keywords internal
 .a2_kl_normalize_pmf <- function(target_pmf, J) {
   target_pmf <- .dpprior_validate_plain_vector(
@@ -186,15 +192,22 @@
 }
 
 
-#' Induced Marginal PMF of K_J under alpha ~ Gamma(a, b)
+#' Compute the count probabilities implied by a Gamma prior
 #'
-#' @param J Integer; sample size.
-#' @param a,b Gamma hyperparameters.
-#' @param logS Matrix; log-Stirling numbers (from compute_log_stirling(J)).
-#' @param M Quadrature nodes.
+#' Average the conditional probabilities of occupying each possible
+#' number of clusters over the Gamma prior on the concentration.
 #'
-#' @return Numeric vector of length J; PMF on k = 1,...,J.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param a,b Positive Gamma shape and rate, respectively.
+#' @param logS Log Stirling table from [compute_log_stirling()] for
+#'   at least `J` units.
+#' @param M Number of quadrature nodes, an integer from 1 to 512.
 #'
+#' @return An unnamed vector of `J` probabilities starting at one
+#'   cluster. The function drops the initial zero from [pmf_K_marginal()]
+#'   and checks the resulting probability vector. It uses a single
+#'   quadrature order, so this check cannot establish the accuracy of
+#'   the integral.
 #' @keywords internal
 .a2_kl_induced_pmf <- function(J, a, b, logS, M) {
   pmf_full <- pmf_K_marginal(
@@ -234,12 +247,21 @@
 }
 
 
-#' Compute KL Divergence from Target to Induced PMF
+#' Compute Kullback-Leibler divergence from target to fitted probabilities
 #'
-#' @param target_pmf Numeric vector; normalized PMF (length J).
-#' @param induced_pmf Numeric vector; normalized induced PMF (length J).
-#' @return Numeric; KL divergence (non-negative).
+#' For each outcome with positive target probability, weight the natural
+#' logarithm of the ratio of target to fitted probability by the target
+#' probability. See [kl_divergence_pmf()] for the formula.
 #'
+#' @param target_pmf Target probabilities in a nonempty numeric vector.
+#' @param induced_pmf Fitted probabilities for the same outcomes in the
+#'   same order. Both vectors must have equal length, contain finite
+#'   nonnegative values and sum to one within `1e-10`.
+#'
+#' @return A single nonnegative number. A fitted probability of zero
+#'   where the target assigns positive probability gives `Inf`. Small
+#'   negative results within the allowance for rounding and the
+#'   tolerance on the sums are set to zero.
 #' @keywords internal
 .a2_kl_compute_kl <- function(target_pmf, induced_pmf) {
   target_pmf <- .a2_kl_validate_mathematical_pmf(
@@ -305,47 +327,45 @@
 # KL Divergence Computation (Public API)
 # =============================================================================
 
-#' KL Divergence Between Two PMFs
+#' Kullback-Leibler divergence from one discrete distribution to another
 #'
-#' Computes the Kullback-Leibler divergence \eqn{D_{KL}(p \| q)} between two
-#' probability mass functions.
+#' Compare two probability mass functions on the same outcomes. The
+#' first distribution supplies the weights in the comparison. Reversing
+#' the arguments can change the result.
 #'
-#' @param p Numeric vector; target PMF (reference distribution).
-#' @param q Numeric vector; comparison PMF.
-#' @param eps Deprecated compatibility argument. Exact mathematical KL does
-#'   not smooth zero probabilities; supplying a non-\code{NULL} value is an
-#'   error.
-#'
-#' @return Numeric scalar; the KL divergence (non-negative).
+#' @param p Target probabilities, in order of outcome.
+#' @param q Comparison probabilities in the same order. Both vectors
+#'   must have the same positive length, contain finite nonnegative
+#'   values and sum to one within `1e-10`.
+#' @param eps Deprecated. Leave this argument `NULL`. Any other value
+#'   gives an error.
 #'
 #' @details
-#' The KL divergence is defined as:
-#' \deqn{D_{KL}(p \| q) = \sum_k p(k) \log\frac{p(k)}{q(k)}}
+#' With natural logarithms, the divergence from \eqn{p} to \eqn{q} is
+#' \deqn{D_{\mathrm{KL}}(p \parallel q) =
+#'       \sum_{k:p_k>0} p_k \log(p_k/q_k).}{D_KL(p || q) = sum(k with p_k > 0) p_k * log(p_k/q_k).}
+#' An outcome with zero probability under `p` contributes nothing. An
+#' outcome with positive probability under `p` and zero probability under
+#' `q` gives infinite divergence. The function uses both vectors as
+#' supplied, without rescaling or smoothing.
 #'
-#' Terms with \eqn{p(k)=0} contribute zero. If \eqn{p(k)>0} and
-#' \eqn{q(k)=0}, the result is \code{Inf}. Both inputs must already be valid,
-#' normalized PMFs; this function never normalizes or smooths them. In keeping
-#' with the package PMF contract, a sum differing from one by at most
-#' \code{.TOL_PMF_SUM} is accepted without modifying the vector. A raw negative
-#' value whose magnitude is fully explained by that validation tolerance and
-#' floating-point roundoff is reported as zero.
-#'
-#' \strong{Properties:}
-#' \itemize{
-#'   \item \eqn{D_{KL}(p \| q) \geq 0}; for exactly normalized PMFs, equality
-#'     holds iff \eqn{p = q}. For sums accepted within the PMF tolerance,
-#'     equality is interpreted up to that same numerical tolerance.
-#'   \item Not symmetric: \eqn{D_{KL}(p \| q) \neq D_{KL}(q \| p)}
-#' }
+#' @return A single nonnegative number, possibly `Inf`. For exactly
+#'   normalized distributions the mathematical divergence is zero
+#'   only when the distributions agree. Small negative values within
+#'   the allowance for rounding and the tolerance on the sums are
+#'   reported as zero.
 #'
 #' @examples
 #' p <- c(0.2, 0.5, 0.3)
-#' kl_divergence_pmf(p, p)  # 0
-#'
 #' q <- c(0.3, 0.4, 0.3)
-#' kl_divergence_pmf(p, q)
+#' kl_divergence_pmf(p, p)
+#' c(forward = kl_divergence_pmf(p, q), reverse = kl_divergence_pmf(q, p))
 #'
-#' @seealso \code{\link{kl_divergence_K}} for KL divergence with induced PMF
+#' # Only the second comparison assigns zero probability to a target outcome.
+#' kl_divergence_pmf(c(1, 0), c(0.5, 0.5))
+#' kl_divergence_pmf(c(0.5, 0.5), c(1, 0))
+#'
+#' @seealso [kl_divergence_K()] for the distribution of the cluster count.
 #'
 #' @export
 kl_divergence_pmf <- function(p, q, eps = NULL) {
@@ -382,26 +402,41 @@ kl_divergence_pmf <- function(p, q, eps = NULL) {
 }
 
 
-#' KL Divergence Between Target and Induced K_J PMFs
+#' Compare target and prior probabilities for the cluster count
 #'
-#' Computes the KL divergence \eqn{D_{KL}(p^* \| p_{a,b})} between a target PMF
-#' and the induced marginal PMF of \eqn{K_J} under \eqn{\alpha \sim Gamma(a, b)}.
+#' For a proposed Gamma prior on the concentration parameter, calculate
+#' the Kullback-Leibler divergence from the target distribution of
+#' \eqn{K_J} to the distribution implied by the prior. Here \eqn{K_J}
+#' counts the clusters occupied by `J` units.
 #'
-#' @param target_pmf Numeric vector; target PMF for K_J. Can have length J
-#'   (support k=1,...,J) or J+1 (support k=0,...,J, where k=0 must have zero mass).
-#' @param a Numeric; shape parameter of Gamma hyperprior (a > 0).
-#' @param b Numeric; rate parameter of Gamma hyperprior (b > 0).
-#' @param J Integer; sample size.
-#' @param M Integer; number of quadrature nodes. Default: 80.
+#' @param target_pmf Nonnegative probabilities for counts 1 through `J`,
+#'   summing to one within `1e-10`. A vector of length `J + 1` must have
+#'   an initial zero for count zero. The function drops this entry and
+#'   leaves the remaining probabilities unchanged.
+#' @param a,b Positive shape and rate of the Gamma prior.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param M Number of quadrature nodes, from 10 to 256. The default is 80.
 #'
-#' @return Numeric scalar; \eqn{D_{KL}(p^* \| p_{a,b})} (non-negative).
+#' @details
+#' The comparison uses the marginal probabilities in [pmf_K_marginal()]
+#' on the log scale. A very small probability may round to zero when
+#' exponentiated. Using its logarithm avoids treating such an outcome
+#' as impossible. The calculation checks the distribution at a second
+#' order, `max(2 * M, M + 40)`, and by separate numerical integration.
+#'
+#' @return A single nonnegative divergence, as in [kl_divergence_pmf()].
+#'   An unavailable verification order raises a
+#'   `dpprior_marginal_verification_error`. Failure of the numerical
+#'   check raises a `dpprior_marginal_convergence_error`.
 #'
 #' @examples
+#' # Give each possible number of clusters the same target probability.
 #' J <- 50
-#' target <- rep(1/J, J)  # uniform target over k=1,...,J
-#' kl_divergence_K(target, a = 2, b = 1, J = J)
+#' p <- rep(1 / J, J)
+#' kl_divergence_K(p, a = 2, b = 1, J = J)
+#' kl_divergence_K(c(0, p), a = 2, b = 1, J = J)
 #'
-#' @seealso \code{\link{kl_divergence_pmf}}, \code{\link{DPprior_a2_kl}}
+#' @seealso [DPprior_a2_kl()] to search over the Gamma parameters.
 #'
 #' @export
 kl_divergence_K <- function(target_pmf, a, b, J, M = .QUAD_NODES_DEFAULT) {
@@ -416,14 +451,13 @@ kl_divergence_K <- function(target_pmf, a, b, J, M = .QUAD_NODES_DEFAULT) {
   # Validate target PMF (handles both length J and J+1 without normalization)
   target_pmf <- .a2_kl_normalize_pmf(target_pmf, J)
 
-  # Compute the induced PMF in log space. This preserves exact zero-support
-  # semantics without turning representable log probabilities into artificial
-  # linear-scale zeros.
-  logS <- compute_log_stirling(J)
-  induced <- .a2_kl_induced_log_pmf(J, a, b, logS, M)
-
-  # Compute KL divergence
-  .a2_kl_compute_kl_logq(target_pmf, induced$selected)
+  # The public scalar cannot carry an unverified search objective.
+  # Keep the log scale even when a positive cell underflows in linear space.
+  logp <- log_pmf_K_marginal(
+    J, a, b, compute_log_stirling(J), M,
+    M_verify = .quadrature_verification_required_order(M), strict = TRUE
+  )
+  .a2_kl_compute_kl_logq(target_pmf, unname(logp[-1L]))
 }
 
 
@@ -431,47 +465,49 @@ kl_divergence_K <- function(target_pmf, a, b, J, M = .QUAD_NODES_DEFAULT) {
 # Target PMF Construction
 # =============================================================================
 
-#' Discretize Chi-Square to K_J Support
+#' Construct a cluster count distribution from a scaled chi-squared variable
 #'
-#' Converts a (possibly scaled) chi-square distribution into a discrete PMF on
-#' \eqn{\{1, \dots, J\}} using continuity-corrected binning:
-#' \deqn{p(k) = P(k - 0.5 < X \le k + 0.5), \quad k = 1, \dots, J}
-#' followed by renormalization.
+#' Round a scaled chi-squared variable to the nearest integer and
+#' condition on the rounded value being between 1 and `J`. This is
+#' the target distribution used by [DPprior_a2_kl()] with
+#' `method = "chisq"`.
 #'
-#' @param J Integer; maximum value (support upper bound).
-#' @param df Numeric; degrees of freedom.
-#' @param scale Numeric; scale parameter (default 1).
-#'   If \code{scale != 1}, assumes \eqn{X = scale \cdot \chi^2_{df}}.
-#'
-#' @return Numeric vector of length J; PMF on \eqn{\{1, \dots, J\}}.
+#' @param J Number of units, an integer from 1 to 500.
+#' @param df Positive degrees of freedom.
+#' @param scale Positive multiplier of the chi-squared variable. The
+#'   default is 1.
 #'
 #' @details
-#' For a scaled chi-square distribution \eqn{Y = scale \cdot X} where \eqn{X \sim \chi^2_{df}}:
-#' \itemize{
-#'   \item \eqn{E[Y] = scale \cdot df}
-#'   \item \eqn{Var[Y] = scale^2 \cdot 2 \cdot df}
-#' }
+#' Let \eqn{Y = s X}, where \eqn{s} is `scale` and \eqn{X} has a
+#' chi-squared distribution with \eqn{d} degrees of freedom. The mean
+#' of \eqn{Y} is \eqn{s\,d}{s * d} and its variance is \eqn{2s^2d}. To give
+#' \eqn{Y} mean \eqn{\mu}{mu} and variance \eqn{v}, set
+#' \eqn{s = v/(2\mu)}{s = v/(2*mu)} and \eqn{d = 2\mu^2/v}{d = 2*mu^2/v}.
 #'
-#' \strong{Matching target moments:}
-#' Given target mean \eqn{\mu_K} and variance \eqn{\sigma^2_K}:
-#' \itemize{
-#'   \item \eqn{scale = \sigma^2_K / (2 \mu_K)}
-#'   \item \eqn{df = 2 \mu_K^2 / \sigma^2_K}
-#' }
+#' For each count \eqn{k} from 1 through `J`, the probability is
+#' \deqn{p_k = \frac{\Pr(k-0.5 < Y \le k+0.5)}
+#'                      {\Pr(0.5 < Y \le J+0.5)}.}{p_k = Pr(k-0.5 < Y <= k+0.5) / Pr(0.5 < Y <= J+0.5).}
+#' Rounding and omitting the two tails can change both moments.
+#' Compare the moments of the resulting distribution with the values
+#' used to set `df` and `scale`.
+#'
+#' @return A vector of `J` probabilities starting at count 1. The
+#'   `"dpprior_pmf_provenance"` attribute reports the probability kept
+#'   before rescaling (`retained_mass_before_normalization`) and the
+#'   probability excluded (`omitted_mass`). If the retained probability
+#'   is numerically zero, the function stops with an error.
 #'
 #' @examples
-#' # Chi-square with target moments mu=5, var=8
-#' mu_K <- 5
-#' var_K <- 8
-#' scale <- var_K / (2 * mu_K)
-#' df <- 2 * mu_K^2 / var_K
-#' pmf <- discretize_chisq(50, df = df, scale = scale)
+#' mu <- 5
+#' v <- 8
+#' p <- discretize_chisq(50, df = 2 * mu^2 / v, scale = v / (2 * mu))
+#' k <- seq_along(p)
+#' m <- sum(k * p)
+#' rbind(continuous = c(mean = mu, variance = v),
+#'       discrete = c(mean = m, variance = sum((k - m)^2 * p)))
+#' attr(p, "dpprior_pmf_provenance")$omitted_mass
 #'
-#' # Verify moments
-#' k_vals <- 1:50
-#' sum(k_vals * pmf)  # ~5
-#'
-#' @seealso \code{\link{DPprior_a2_kl}}
+#' @seealso [DPprior_a2_kl()]
 #'
 #' @export
 discretize_chisq <- function(J, df, scale = 1) {
@@ -628,52 +664,54 @@ discretize_chisq <- function(J, df, scale = 1) {
 }
 
 
-#' Construct Target PMF from User Specification
+#' Construct a target distribution for the occupied cluster count
 #'
-#' Creates a target PMF from either a user-provided PMF vector or target moment
-#' specification. A supplied PMF must already sum to one; it is validated but
-#' never silently normalized. The chi-square constructor explicitly conditions
-#' its discretized mass on the declared support and records that provenance.
+#' Supply probabilities for each possible count or use a mean and
+#' variance to specify a scaled chi-squared distribution. With the
+#' second approach, compare the requested moments with those of the
+#' resulting count distribution.
 #'
-#' @param J Integer; sample size.
-#' @param target Either:
-#'   \itemize{
-#'     \item Numeric vector of length J or J+1: direct PMF specification
-#'     \item Named list with \code{mu_K} and \code{var_K}: construct from moments
-#'   }
-#'
-#' @return A list with components:
-#'   \describe{
-#'     \item{\code{pmf}}{Numeric vector of length J; validated target PMF}
-#'     \item{\code{mu_K}}{Target mean}
-#'     \item{\code{var_K}}{Target variance}
-#'     \item{\code{df}}{(if moments provided) Chi-square degrees of freedom}
-#'     \item{\code{scale}}{(if moments provided) Chi-square scale parameter}
-#'   }
+#' @param J Number of units, an integer from 1 to 500.
+#' @param target A numeric vector of probabilities or a list with
+#'   entries `mu_K` and `var_K`. Probabilities for counts 1 through
+#'   `J` must be finite, nonnegative and sum to one within `1e-10`.
+#'   An optional leading entry for count zero must be exactly zero.
+#'   For a list, supply a mean strictly between 1 and `J` and a
+#'   positive variance no greater than `(mu_K - 1) * (J - mu_K)`.
 #'
 #' @details
-#' \strong{Direct PMF specification:}
-#' If \code{target} is a numeric vector of length J, it is treated as the PMF
-#' for k = 1, ..., J. If length J+1, the k=0 entry must be zero and is dropped.
+#' For requested mean \eqn{\mu}{mu} and variance \eqn{v}, set the scale
+#' \eqn{s = v/(2\mu)}{s = v/(2*mu)} and degrees of freedom \eqn{d = 2\mu^2/v}{d = 2*mu^2/v}.
+#' These give the requested moments to the continuous variable
+#' \eqn{s X}, where \eqn{X} has a chi-squared distribution with
+#' \eqn{d} degrees of freedom. Rounding and conditioning on counts
+#' 1 through `J` can change both moments.
 #'
-#' \strong{Moment specification:}
-#' If \code{target} is a list with \code{mu_K} and \code{var_K}, a discretized
-#' chi-square distribution matching these moments is constructed using:
-#' \deqn{\text{scale} = \sigma^2_K / (2\mu_K), \quad \text{df} = 2\mu_K^2 / \sigma^2_K}
+#' Constructing the target does not establish that a Gamma prior can
+#' attain the requested moments. For example, with `J = 30` and a mean
+#' of 3, this function can construct a target from a variance of 1.5.
+#' [DPprior_a2_kl()] rejects that request before fitting.
+#'
+#' @return A list with `pmf`, a vector of `J` probabilities starting at
+#'   count 1, and `mu_K` and `var_K`. For a supplied vector these are
+#'   its mean and variance. The probabilities are used without rescaling.
+#'   For a list these are the requested moments. In that case `df` and
+#'   `scale` describe the continuous distribution and `mu_K_discrete`
+#'   and `var_K_discrete` give the moments of `pmf`. The field
+#'   `input_provenance` records the original vector length and sum or
+#'   the mass kept and omitted when discretizing.
 #'
 #' @examples
 #' \dontrun{
-#' # Direct PMF
-#' result <- construct_target_pmf(50, rep(1 / 50, 50))  # Uniform on 1:50
+#' uniform <- DPprior:::construct_target_pmf(50, rep(1 / 50, 50))
+#' uniform$mu_K  # 25.5
 #'
-#' # Moment specification
-#' result <- construct_target_pmf(50, list(mu_K = 5, var_K = 8))
-#' result$mu_K  # 5
-#' result$df    # 6.25
-#'
+#' target <- DPprior:::construct_target_pmf(50, list(mu_K = 5, var_K = 8))
+#' target[c("df", "scale")]  # 6.25 and 0.8
+#' target[c("mu_K", "var_K")]
+#' target[c("mu_K_discrete", "var_K_discrete")]  # About 5.015 and 8.031
 #' }
-#' @seealso \code{\link{discretize_chisq}}, \code{\link{DPprior_a2_kl}}
-#'
+#' @seealso [discretize_chisq()], [DPprior_a2_kl()]
 #' @keywords internal
 construct_target_pmf <- function(J, target) {
   assert_valid_J(J)
@@ -794,12 +832,15 @@ construct_target_pmf <- function(J, target) {
 
 
 .a2_kl_initializer_evidence <- function(value) {
-  if (!inherits(value, "dpprior_result") ||
-      !identical(value[["schema", exact = TRUE]], .dpprior_schema("result"))) {
-    return(NULL)
-  }
+  if (!is.list(value) || !inherits(value, "dpprior_result")) return(NULL)
+  raw <- unclass(value)
+  schema <- raw[["schema", exact = TRUE]]
+  verified_moments <- identical(schema, list(name = "dpprior.result", version = 2L)) &&
+    identical(raw[["mode", exact = TRUE]], "a2_moment") &&
+    isTRUE(raw[["verified", exact = TRUE]]) && isTRUE(raw[["usable", exact = TRUE]])
+  if (!identical(schema, .dpprior_schema("result")) && !verified_moments) return(NULL)
   valid <- tryCatch({
-    .dpprior_validate_result_v1(value)
+    .dpprior_validate_object(value)
     TRUE
   }, error = function(condition) FALSE)
   if (!valid) return(NULL)
@@ -867,6 +908,24 @@ construct_target_pmf <- function(J, target) {
 }
 
 
+.a2_kl_optimizer_succeeded <- function(attempt) {
+  identical(attempt$stage, "optimizer") && is.null(attempt$error) &&
+    identical(attempt$exit_code, 0L)
+}
+
+
+# Keep the objective minimum exact. Only a tie may be broken in favour of
+# a successful optimizer. Otherwise preserve primary, fallback, start order.
+.a2_kl_select_candidate <- function(candidates) {
+  kl <- vapply(candidates, function(x) x$candidate_objective, numeric(1))
+  finite <- is.finite(kl)
+  if (!any(finite)) return("initialization")
+  tied <- names(kl)[finite & kl == min(kl[finite])]
+  success <- vapply(candidates[tied], .a2_kl_optimizer_succeeded, logical(1))
+  if (any(success)) tied[which(success)[1L]] else tied[1L]
+}
+
+
 .a2_kl_pmf_metrics <- function(target_pmf, log_induced) {
   induced <- exp(log_induced)
   induced <- .a2_kl_validate_mathematical_pmf(
@@ -928,9 +987,8 @@ construct_target_pmf <- function(J, target) {
 }
 
 
-# Convert the Phase 8 flat result into a plain, non-authoritative audit view.
-# Canonical consumers never read this record; it exists only to preserve the
-# scientific values and execution narrative exposed by the previous API.
+# Retain the estimates and computation details used by the earlier API.
+# The current methods read the fitted result directly.
 .a2_kl_plain_compat_value <- function(value) {
   if (is.null(value)) {
     return(NULL)
@@ -1101,8 +1159,7 @@ construct_target_pmf <- function(J, target) {
 }
 
 
-# Add the canonical dpprior.result/1 authority without changing the Phase 8
-# optimizer, objective, candidate choice, selected-order PMF, or status logic.
+# Record the selected fit without repeating the optimization.
 .a2_kl_result_v1 <- function(legacy_result, context) {
   J <- context$J
   target_pmf <- context$target_pmf
@@ -1179,19 +1236,13 @@ construct_target_pmf <- function(J, target) {
   effective_M_verify <- context$M_verify
   effective_required <- context$required_M_verify
   verifier_metrics <- context$verification_metrics
-  same_order_verifier <- FALSE
-  if (is.null(effective_M_verify) || is.null(verifier_metrics)) {
-    # The frozen schema requires explicit fixed-candidate verifier evidence for
-    # every retained A2-KL candidate.  When the higher order is unsupported,
-    # run a separate same-order recomputation, retain that limitation, and
-    # leave the result approximate/unverified exactly as before.
-    effective_M_verify <- as.integer(context$M)
-    effective_required <- as.integer(context$M)
-    independent <- .a2_kl_induced_log_pmf(
-      J, context$a_opt, context$b_opt, context$logS, context$M
-    )$selected
-    verifier_metrics <- .a2_kl_pmf_metrics(target_pmf, independent)
-    same_order_verifier <- TRUE
+  if (is.null(effective_M_verify) || is.null(verifier_metrics) ||
+      effective_M_verify < effective_required) {
+    .dpprior_abort_invalid(
+      "A2-KL requires a distinct higher-order verification record.",
+      "dpprior_marginal_verification_error", "M_verify", effective_M_verify,
+      sprintf("order >= %d", effective_required), "verification_unavailable"
+    )
   }
   verifier_snapshot <- .a2_kl_snapshot_v1(
     parameters, effective_M_verify, verifier_metrics, tolerances,
@@ -1240,7 +1291,8 @@ construct_target_pmf <- function(J, target) {
         evaluated <- tryCatch({
           candidate_log_pmf <- .a2_kl_induced_log_pmf(
             J, candidate_parameters$a, candidate_parameters$b,
-            context$logS, context$M
+            context$logS, context$M, context$M_verify,
+            context$pmf_abs_tol, context$pmf_rel_tol
           )$selected
           metrics <- .a2_kl_pmf_metrics(target_pmf, candidate_log_pmf)
           list(
@@ -1428,13 +1480,10 @@ construct_target_pmf <- function(J, target) {
     }
   }
 
-  # The Phase 8 selector used the stable log-PMF KL while the frozen schema
-  # independently recomputes KL from the retained ordinary PMF.  At machine-
-  # precision ties those two representations can reverse by a few ulps.  Such
-  # a non-selected source candidate cannot be asserted as a strictly better
-  # canonical candidate under the zero tie tolerance, so quarantine its
-  # parameter row (the exact source row remains in a2_kl_v0).  A material
-  # reversal is a contract error rather than something this adapter may hide.
+  # The search uses log probabilities. Recomputing KL from the stored
+  # probabilities can reverse a near tie. In that case keep the original
+  # row in a2_kl_v0 and omit its parameters from the comparison.
+  # A larger discrepancy is an error.
   selected_evaluation_index <- which(vapply(
     candidate_evaluations,
     function(evaluation) isTRUE(evaluation$selected),
@@ -1550,16 +1599,8 @@ construct_target_pmf <- function(J, target) {
     M_verification_used = as.integer(effective_M_verify),
     requested_reason = "public_M_argument",
     selected_reason = "selected_order_public_output",
-    verification_required_reason = if (same_order_verifier) {
-      "higher_order_unsupported_same_order_audit_only"
-    } else {
-      "higher_order_verification_policy"
-    },
-    verification_used_reason = if (same_order_verifier) {
-      "independent_same_order_recomputation"
-    } else {
-      "independent_higher_order_recomputation"
-    }
+    verification_required_reason = "higher_order_verification_policy",
+    verification_used_reason = "independent_higher_order_recomputation"
   )
   termination <- if (identical(context$status, "approximate")) {
     .dpprior_new_termination(
@@ -1601,7 +1642,7 @@ construct_target_pmf <- function(J, target) {
       initialization_clipped_to_bounds = context$initialization_clipped,
       source_required_M_verification = context$required_M_verify,
       source_M_verification_available = !is.null(context$M_verify),
-      same_order_verifier_only = same_order_verifier,
+      same_order_verifier_only = FALSE,
       machine_precision_selection_quarantine = if (
           length(selection_quarantine_ids)
       ) selection_quarantine_ids else "none",
@@ -1671,8 +1712,6 @@ construct_target_pmf <- function(J, target) {
     passed = isTRUE(context$verified),
     reason = if (isTRUE(context$verified)) {
       "optimizer, distribution adequacy, and independent order checks passed"
-    } else if (same_order_verifier) {
-      "higher-order verifier unavailable; same-order audit is non-verifying"
     } else {
       context$message
     },
@@ -1768,11 +1807,6 @@ construct_target_pmf <- function(J, target) {
         "legacy_conditions_represented_as_plain_typed_records",
         "legacy_nonfinite_values_encoded_as_plain_text",
         "optimizer_specific_labels_are_non_authoritative_compatibility_evidence",
-        if (same_order_verifier) {
-          "required_higher_order_verifier_unavailable"
-        } else {
-          character()
-        },
         if (length(selection_quarantine_ids)) {
           "source_log_PMF_tie_not_comparable_under_direct_PMF_zero_tolerance"
         } else {
@@ -1803,6 +1837,9 @@ construct_target_pmf <- function(J, target) {
     fit = legacy_view$fit,
     diagnostics = legacy_view$diagnostics
   )
+  computation$resources$kl_request <- .dp_kl_request(
+    J, target_K, provenance$backend$package_version
+  )
   out <- .dpprior_new_fit(
     mode = "a2_kl",
     method = "A2-KL",
@@ -1822,7 +1859,7 @@ construct_target_pmf <- function(J, target) {
     compatibility = .dpprior_new_compatibility()
   )
   .dpprior_append_compatibility_v2(
-    out,
+    out, integration_pending = TRUE,
     aliases = c(
       a = "parameters.a",
       b = "parameters.b",
@@ -1846,147 +1883,151 @@ construct_target_pmf <- function(J, target) {
 # A2-KL Optimization (Main Function)
 # =============================================================================
 
-#' A2-KL: KL Divergence Minimization for Prior Calibration
+#' Fit a Gamma prior to a distribution of cluster counts by KL divergence
 #'
-#' Calibrates Gamma hyperprior parameters \eqn{(a, b)} by minimizing the
-#' Kullback-Leibler divergence between a target distribution and the induced
-#' marginal PMF of the number of clusters \eqn{K_J}.
+#' Specify the probabilities of occupying 1 through `J` clusters among
+#' `J` units. A2-KL searches for a Gamma prior on the concentration
+#' parameter that comes close to these probabilities. If the aim is
+#' to match just the mean and variance, use [DPprior_a2_newton()].
 #'
-#' @param J Integer; sample size (number of observations). Must be >= 2.
-#' @param target Either:
-#'   \itemize{
-#'     \item Numeric vector of length J or J+1: target PMF for k = 1, ..., J,
-#'           or for k = 0, ..., J with the k = 0 entry zero and dropped
-#'           (used when \code{method = "pmf"}).
-#'     \item Named list with \code{mu_K} and \code{var_K}: construct from moments
-#'           using a discretized scaled chi-square (used when \code{method = "chisq"}).
-#'   }
-#' @param method Character; \code{"pmf"} or \code{"chisq"}. Default: \code{"pmf"}.
-#' @param max_iter Integer; maximum optimization iterations. Default: 100.
-#' @param tol Numeric; convergence tolerance for optimization. Default: 1e-6.
-#' @param M Integer; number of quadrature nodes. Default: 80.
-#' @param verbose Logical; if TRUE, print optimization progress. Default: FALSE.
-#' @param ... Optional tuning parameters:
-#'   \itemize{
-#'     \item \code{log_bounds}: numeric length-2 vector giving lower/upper bounds
-#'           on \code{log(a)} and \code{log(b)} (default \code{c(-15, 15)}).
-#'     \item \code{M_verify}: compliant higher quadrature order (by default
-#'           \code{max(2*M, M+40)} when supported).
-#'     \item \code{kl_tol}, \code{l1_tol}, \code{mean_scaled_tol}, and
-#'           \code{var_scaled_tol}: independent adequacy tolerances.
-#'     \item \code{pmf_abs_tol}, \code{pmf_rel_tol}: higher-order PMF
-#'           verification tolerances.
-#'     \item \code{boundary_tol}: log-parameter bound proximity tolerance.
-#'     \item \code{fallback_max_iter}: iteration budget for the predeclared
-#'           bounded \code{nlminb} fallback.
-#'   }
+#' @param J Number of units, an integer from 3 to 500. With two units
+#'   the count has only one free probability, so the two Gamma
+#'   parameters cannot be identified.
+#' @param target For `"pmf"`, a vector of probabilities as in
+#'   [kl_divergence_K()]. Divide relative weights by their sum first.
+#'   For `"chisq"`, a list with exactly two named elements, `mu_K`
+#'   and `var_K`, giving the requested mean and variance.
+#' @param method Use `"pmf"` (the default) for a specified distribution
+#'   or `"chisq"` to construct one with [discretize_chisq()].
+#' @param max_iter Positive integer giving the iteration limit for
+#'   L-BFGS-B. The default is 100.
+#' @param tol Positive optimizer tolerance, at most `1e-6` (the default).
+#' @param M Number of quadrature nodes, from 10 to 256. The default is 80.
+#' @param verbose If `TRUE`, print the target, starting values and
+#'   optimization results.
+#' @param ... Optional named controls. The tolerances below can be
+#'   tightened. Their defaults are also their upper limits.
 #'
-#' @return A canonical \code{dpprior.result/1} \code{DPprior_fit} object. The
-#'   authoritative fields are:
-#'   \describe{
-#'     \item{\code{parameters}}{Selected Gamma shape \code{a}, rate \code{b},
-#'       and the \code{log_ab} parameterization.}
-#'     \item{\code{J}}{Integer; sample size}
-#'     \item{\code{target$K}}{Canonical requested, normalized, and used target.
-#'       A strict PMF remains authoritative. For \code{method = "chisq"}, the
-#'       requested moments remain authoritative and the conditioned chi-square
-#'       PMF is recorded only as \code{A2_KL_objective} derivation evidence.}
-#'     \item{\code{achieved}, \code{residuals}}{Selected-order induced PMF,
-#'       moments, and distinct KL, L1, mean, and variance residuals.}
-#'     \item{\code{computation}}{Closed controls, quadrature orders, trace,
-#'       typed initializer/optimizer attempts, fresh candidate evaluations,
-#'       fallback, candidate selection, and termination evidence.}
-#'     \item{\code{verification}}{A fixed-parameter verifier snapshot at the
-#'       required independent order, four distribution-adequacy gates, and a
-#'       separate PMF order-stability check.}
-#'     \item{\code{method}}{Character; \code{"A2-KL"}.}
-#'     \item{\code{status}}{One of \code{converged}, \code{boundary},
-#'       \code{approximate}, \code{infeasible}, or \code{failed}.}
-#'     \item{\code{usable}, \code{verified}}{Logical adequacy flags.}
-#'     \item{\code{provenance}}{Method, backend, approximation, projection,
-#'       and migration records.}
-#'     \item{\code{compatibility}}{A quarantined non-authoritative Phase 8
-#'       view. Top-level \code{a}, \code{b}, \code{fit}, \code{diagnostics},
-#'       \code{attempts}, and \code{trace} are registered migration aliases.}
-#'   }
+#'   * `log_bounds` gives the lower and upper limits on both log shape
+#'     and log rate. Supply two increasing finite values. The default
+#'     is `c(-15, 15)`. A log parameter within `boundary_tol` of a limit
+#'     counts as being on the boundary (default `1e-6`).
+#'   * `M_verify` sets the second quadrature order. It must be at least
+#'     `max(2 * M, M + 40)` (the default) and at most 512.
+#'   * `pmf_abs_tol` and `pmf_rel_tol` set the absolute and relative
+#'     tolerances for numerical integration (defaults `1e-10` and `1e-8`).
+#'     Both can be zero.
+#'   * `kl_tol`, `l1_tol`, `mean_scaled_tol` and `var_scaled_tol` set
+#'     the largest acceptable discrepancies from the target. Their
+#'     defaults are 0.015, 0.11, 0.01 and 0.065, respectively.
+#'   * `fallback_max_iter` limits the iterations of `nlminb`. The
+#'     default is `max(100, max_iter)`. Iteration limits are positive
+#'     integers. All tolerances except the two for integration must
+#'     be positive.
 #'
 #' @details
-#' The A2-KL algorithm finds \eqn{(a^*, b^*)} by solving:
-#' \deqn{(a^*, b^*) = \arg\min_{a,b} D_{KL}(p^*(K_J) \| p_{a,b}(K_J))}
+#' Write \eqn{p^*(k)} for the target probability of \eqn{k} occupied
+#' clusters and \eqn{p_{a,b}(k)}{p_(a,b)(k)} for the corresponding probability under
+#' a Gamma prior with shape \eqn{a} and rate \eqn{b}. Following Dorazio
+#' (2009), the quantity to minimize is the divergence from the target
+#' to the fitted distribution,
+#' \deqn{D_{\mathrm{KL}}(p^* \parallel p_{a,b}) =
+#'       \sum_{k:p^*(k)>0} p^*(k)\log\frac{p^*(k)}{p_{a,b}(k)}.}{D_KL(p* || p_(a,b)) = sum(k with p*(k) > 0) p*(k) * log(p*(k)/p_(a,b)(k)).}
+#' The target probabilities weight the log ratios. Zero probabilities
+#' are handled as in [kl_divergence_pmf()]. Lee (in press, online
+#' supplement) discusses this criterion alongside moment matching.
 #'
-#' \strong{Algorithm:}
-#' \enumerate{
-#'   \item Validate a normalized custom PMF, or explicitly construct and
-#'         support-condition a chi-square target PMF
-#'   \item Initialize \eqn{(a_0, b_0)} from A2-MN (exact moment matching)
-#'   \item Optimize KL divergence using L-BFGS-B in log-space with bounds
-#'   \item If the primary optimizer fails, try a recorded bounded
-#'         \code{nlminb} fallback for the same exact objective
-#'   \item Independently reconstruct target and induced PMFs at a compliant
-#'         higher quadrature order and assess KL, L1, and scaled moment errors
-#'   \item Classify status from verification and adequacy, not optimizer exit
-#' }
+#' With `"pmf"`, a distribution can serve as a target even when no
+#' Gamma prior reproduces its moments exactly. With `"chisq"`, the
+#' function first checks whether the requested moments are feasible
+#' for a finite Gamma prior. It then uses the probabilities of the
+#' discretized variable for the comparison. Its moments can differ
+#' from the requested values. In the example, a mean of 5 and variance
+#' of 8 give a discrete target with mean 5.015 and variance 8.031.
 #'
-#' \strong{Stability features:}
-#' \itemize{
-#'   \item Log-parameterization ensures positivity of (a, b)
-#'   \item Explicit bounds prevent numerical overflow/underflow
-#'   \item Exact zero-support KL semantics without epsilon smoothing
-#'   \item Explicit fallback attempts; initialization is never labelled success
-#'   \item A2-MN initialization provides good starting point
-#' }
+#' The search starts from A2-MN when possible, then tries [DPprior_a1()]
+#' or a simple estimate from the moments if needed. It uses L-BFGS-B
+#' on the log scale. If the search fails or increases the divergence
+#' beyond numerical tolerance, `nlminb` can try the same objective and
+#' bounds. Retaining the starting values alone cannot establish
+#' convergence.
 #'
-#' \strong{When to use A2-KL vs A2-MN:}
-#' \itemize{
-#'   \item \strong{A2-MN}: Target moments only (exact moment matching)
-#'   \item \strong{A2-KL}: Full target distribution shape (multi-modal,
-#'         skewed, expert-elicited)
-#' }
+#' The function checks numerical integration separately from agreement
+#' with the target. At both orders it checks the KL divergence, the sum
+#' of absolute probability differences (L1) and two scaled errors. For
+#' a discrete target with variance \eqn{v}, it divides the absolute
+#' errors in the mean and variance by \eqn{\max(1,\sqrt{v})}{max(1,sqrt(v))} and
+#' \eqn{\max(1,v)}{max(1,v)}, respectively.
 #'
-#' The canonical \code{achieved} and \code{residuals} fields always contain the
-#' selected-\code{M} computation. Higher-order PMF values are retained in the
-#' independent \code{verification$verifier_snapshot}; they determine status but
-#' never replace the selected-order result. The default adequacy limits are KL
-#' 0.015, L1 0.11, scaled mean 0.01, and scaled variance 0.065. The PMF order
-#' stability tolerance is a separate numerical check and is never substituted
-#' for any of those four scientific adequacy gates.
+#' @return A `DPprior_fit` object. For a result named `fit`, inspect
+#'   `as.data.frame(fit)`. Look for scope `"verified"` with `complete`,
+#'   `verified` and `usable` all true. Even then, convergence does not
+#'   establish a local or global minimum. If the divergence changes
+#'   little over a wide range of parameters, inspect the fitted
+#'   probabilities. Compare the log shape and log rate with the limits
+#'   in `computation$used$controls$log_bounds`.
 #'
-#' @references
-#' Lee, J. (2026). Design-Conditional Prior Elicitation for Dirichlet Process Mixtures.
-#' \emph{arXiv preprint} arXiv:2602.06301.
+#'   A fit with status `"boundary"` has scope `"boundary_review"`.
+#'   To see which limit the
+#'   fit reached, look for `boundary_reason` in `computation$termination`.
+#'   Reconsider
+#'   the bounds before refitting. An `"approximate"` result can help
+#'   diagnose a poor fit. Neither result supplies a verified prior.
+#'   An infeasible request or failure to obtain a finite candidate
+#'   can raise an error.
 #'
-#' @seealso
-#' \code{\link{DPprior_a2_newton}} for exact moment matching,
-#' \code{\link{DPprior_a1}} for closed-form initialization,
-#' \code{\link{kl_divergence_K}} for KL divergence computation,
-#' \code{\link{discretize_chisq}} for chi-square discretization
+#'   * `parameters$a` and `parameters$b` give the shape and rate.
+#'     `target$K$implied` gives the target moments. With `"chisq"` it
+#'     retains the original request. The example retrieves the discrete
+#'     distribution used for the comparison.
+#'   * `achieved$K` gives the fitted mean, variance and probabilities
+#'     (`pmf`, starting at count 1).
+#'   * `residuals$distribution` gives KL,
+#'     L1 and the fitted mean and variance minus their discrete targets.
+#'   * `computation` records the controls, attempts, trace and stopping
+#'     reason. `verification$verifier_snapshot` holds the separate check
+#'     at the same parameter values. The reported fit uses the selected
+#'     calculation. Read `parameters$a` and `parameters$b` directly
+#'     in new code. The older `a` and `b` names are retained for
+#'     compatibility.
 #'
 #' @examples
-#' # Example 1: Target from moments (method = "chisq")
-#' fit <- DPprior_a2_kl(J = 50, target = list(mu_K = 5, var_K = 8),
-#'                      method = "chisq")
-#' print(fit)
+#' # Compare two ways of using the same judgments about 50 sites.
+#' fit <- DPprior_a2_kl(50, list(mu_K = 5, var_K = 8), method = "chisq")
+#' as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+#' mn <- DPprior_a2_newton(50, mu_K = 5, var_K = 8)
+#' info <- fit$target$K$derivation$request_to_normalized$evidence
+#' p <- info$A2_KL_objective$pmf
+#' m <- sum((1:50) * p)
+#' moments <- function(x) unlist(x$achieved$K[c("mean", "variance")])
+#' rbind(requested = c(mean = 5, variance = 8),
+#'       discrete = c(m, sum(((1:50) - m)^2 * p)),
+#'       A2_KL = moments(fit), A2_MN = moments(mn))
+#' fit$residuals$distribution
+#' rbind(A2_KL = unlist(fit$parameters[c("a", "b")]),
+#'       A2_MN = unlist(mn$parameters[c("a", "b")]))
 #'
-#' # Example 2: Custom target PMF (method = "pmf")
-#' target_pmf <- dbinom(1:50, size = 50, prob = 0.1)
-#' target_pmf <- target_pmf / sum(target_pmf)
-#' fit2 <- DPprior_a2_kl(J = 50, target = target_pmf, method = "pmf")
+#' # A binomial target conditional on at least one occupied cluster.
+#' w <- stats::dbinom(1:50, size = 50, prob = 0.1)
+#' custom <- DPprior_a2_kl(50, w / sum(w))
+#' as.data.frame(custom)[c("status", "scope", "complete", "verified", "usable")]
+#' c(target = sum(w[1:3]) / sum(w), fitted = sum(custom$achieved$K$pmf[1:3]))
 #'
-#' # Example 3: Compare A2-KL vs A2-MN
-#' a2_mn <- DPprior_a2_newton(J = 50, mu_K = 5, var_K = 8)
-#' a2_kl <- DPprior_a2_kl(J = 50, target = list(mu_K = 5, var_K = 8),
-#'                        method = "chisq")
-#' cat(sprintf(
-#'   "A2-MN: a=%.4f, b=%.4f\n",
-#'   a2_mn$parameters$a, a2_mn$parameters$b
-#' ))
-#' cat(sprintf(
-#'   "A2-KL: a=%.4f, b=%.4f, KL=%.4e\n",
-#'   a2_kl$parameters$a, a2_kl$parameters$b,
-#'   a2_kl$residuals$distribution$kl
-#' ))
+#' @references
+#' Dorazio, R. M. (2009). On selecting a prior for the precision parameter
+#' of Dirichlet process mixture models. \emph{Journal of Statistical
+#' Planning and Inference}, 139(9), 3384--3390.
+#' \doi{10.1016/j.jspi.2009.03.009}
 #'
-#' @family elicitation
+#' Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+#' Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+#' \emph{Journal of Educational and Behavioral Statistics}.
+#' \href{https://arxiv.org/abs/2602.06301v3}{Preprint, arXiv:2602.06301v3}.
+#'
+#' @seealso [kl_divergence_K()], [discretize_chisq()]
+#'
+#' @concept elicitation
+#' @family elicitation functions
 #'
 #' @export
 DPprior_a2_kl <- function(J, target,
@@ -2164,14 +2205,10 @@ DPprior_a2_kl <- function(J, target,
       "canonical_control_cap"
     )
   }
-  required_M_verify <- .quadrature_verification_required_order(M)
-  requested_M_verify <- if (!is.null(dots$M_verify)) {
-    dots$M_verify
-  } else if (required_M_verify <= .QUADRATURE_MAX_NODES) {
-    required_M_verify
-  } else {
-    NULL
-  }
+  # An inverse fit requires verification. Never turn the selected order
+  # into its own verifier when an independent GL order is out of range.
+  required_M_verify <- .dp_verify_orders(M)$required
+  requested_M_verify <- if (is.null(dots$M_verify)) required_M_verify else dots$M_verify
   verification_controls <- .marginal_verification_controls(
     M = M, M_verify = requested_M_verify,
     abs_tol = pmf_abs_tol, rel_tol = pmf_rel_tol, strict = FALSE
@@ -2181,6 +2218,7 @@ DPprior_a2_kl <- function(J, target,
   target_info <- list(type = method)
   if (identical(method, "pmf")) {
     target_pmf <- .a2_kl_normalize_pmf(target, J)
+    .dp_assert_inverse_pmf(J, target_pmf, request = target)
     target_moments <- .a2_kl_pmf_moments(target_pmf)
     mu_target <- target_moments$mu_K
     var_target <- target_moments$var_K
@@ -2211,9 +2249,8 @@ DPprior_a2_kl <- function(J, target,
         "target_structure"
       )
     }
-    moments <- .a2_kl_validate_target_moments(
-      J, target$mu_K, target$var_K
-    )
+    # The user's requested moments are authoritative, before discretization.
+    moments <- .dp_assert_inverse(J, target$mu_K, target$var_K, request = target)
     mu_target <- moments$mu_K
     var_target <- moments$var_K
     df <- 2 * mu_target^2 / var_target
@@ -2263,18 +2300,23 @@ DPprior_a2_kl <- function(J, target,
   var_init <- max(var_init, 1e-8)
 
   init_attempts <- list()
+  # The Newton initializer has its own budget. Twenty iterations make
+  # validated fixed-mean profile recovery available for diffuse targets.
+  init_max_iter <- 20L
   newton_capture <- .a2_kl_capture_call(
     DPprior_a2_newton(
       J = J, mu_K = mu_init, var_K = var_init,
-      max_iter = 15L, tol_F = 1e-8, verbose = FALSE, M = M
+      max_iter = init_max_iter, tol_F = 1e-8, verbose = FALSE, M = M
     )
   )
   newton_fit <- newton_capture$value
   newton_evidence <- .a2_kl_initializer_evidence(newton_fit)
   init_attempts[[length(init_attempts) + 1L]] <- list(
+    # The attempted API is A2-MN. The actual backend is retained in
+    # computation$resources$initialization_method, including profile recovery.
     stage = "initialization", method = "A2-MN", start = NULL,
     bounds = NULL,
-    control = list(max_iter = 15L, tol_F = 1e-8, M = M),
+    control = list(max_iter = init_max_iter, tol_F = 1e-8, M = M),
     exit_code = if (is.null(newton_evidence)) NA_integer_ else
       if (isTRUE(newton_evidence$verified_success)) 0L else 1L,
     message = if (is.null(newton_evidence)) newton_capture$error else
@@ -2366,10 +2408,21 @@ DPprior_a2_kl <- function(J, target,
       return(list(kl = Inf, error = "candidate outside finite log bounds"))
     }
     result <- .a2_kl_capture_call({
-      log_q <- .a2_kl_induced_log_pmf(
-        J, exp(eta[1L]), exp(eta[2L]), logS, M
-      )$selected
-      .a2_kl_compute_kl_logq(target_pmf, log_q)
+      # Optimize the same distribution that will be verified and reported.
+      # A fixed-order GL approximation can move an exact target far from
+      # its zero-KL optimum. Re-evaluate the winning candidate separately.
+      q <- .a2_kl_induced_log_pmf(
+        J, exp(eta[1L]), exp(eta[2L]), logS, M, M_verify,
+        abs_tol = pmf_abs_tol, rel_tol = pmf_rel_tol
+      )
+      if (!identical(q$metadata$status, "converged") ||
+          !isTRUE(q$metadata$verification$passed) ||
+          !identical(q$metadata$orders$selected, M) ||
+          !identical(q$metadata$orders$used, M_verify) ||
+          !is.numeric(q$verification) || length(q$verification) != J) {
+        stop("The KL search candidate lacks a verified marginal PMF.")
+      }
+      .a2_kl_compute_kl_logq(target_pmf, q$selected)
     })
     list(kl = if (is.null(result$value)) Inf else result$value,
          error = result$error)
@@ -2492,32 +2545,17 @@ DPprior_a2_kl <- function(J, target,
 
   candidates <- list()
   if (!is.null(primary_attempt$candidate)) {
-    candidates$primary <- list(
-      eta = primary_eta, kl = primary_attempt$candidate_objective,
-      method = "L-BFGS-B", stage = "optimizer", attempt = "primary"
-    )
+    candidates$primary <- primary_attempt
   }
   if (!is.null(fallback_attempt) && !is.null(fallback_attempt$candidate)) {
-    candidates$fallback <- list(
-      eta = log(fallback_attempt$candidate),
-      kl = fallback_attempt$candidate_objective,
-      method = "nlminb", stage = "optimizer", attempt = "fallback"
-    )
+    candidates$fallback <- fallback_attempt
   }
-  candidates$initialization <- list(
-    eta = eta0, kl = kl0, method = init_method,
-    stage = "initialization", attempt = "initialization"
-  )
-  candidate_kl <- vapply(candidates, function(x) x$kl, numeric(1))
-  if (any(is.finite(candidate_kl))) {
-    selected_name <- names(which.min(replace(
-      candidate_kl, !is.finite(candidate_kl), Inf
-    )))[1L]
-  } else {
-    selected_name <- "initialization"
-  }
+  candidates$initialization <- init_attempts[[selected_init_index]]
+  selected_name <- .a2_kl_select_candidate(candidates)
   selected <- candidates[[selected_name]]
-  eta_opt <- selected$eta
+  # Verify the identical log-parameters used to compute the winning KL.
+  eta_opt <- switch(selected_name, primary = primary_eta,
+                    fallback = fallback_eta, initialization = eta0)
   a_opt <- unname(exp(eta_opt[1L]))
   b_opt <- unname(exp(eta_opt[2L]))
   primary_attempt$selected <- identical(selected_name, "primary")
@@ -2527,15 +2565,10 @@ DPprior_a2_kl <- function(J, target,
   if (identical(selected_name, "initialization")) {
     init_attempts[[selected_init_index]]$selected <- TRUE
   }
-  selected_optimizer_exit <- if (identical(selected_name, "primary")) {
-    primary_attempt$exit_code
-  } else if (identical(selected_name, "fallback")) {
-    fallback_attempt$exit_code
-  } else {
-    NA_integer_
-  }
-  optimizer_converged <- selected$stage == "optimizer" &&
-    identical(selected_optimizer_exit, 0L)
+  selected_optimizer_exit <- if (identical(selected$stage, "optimizer")) {
+    selected$exit_code
+  } else NA_integer_
+  optimizer_converged <- .a2_kl_optimizer_succeeded(selected)
   boundary_distances <- c(
     a_lower = eta_opt[1L] - lower[1L],
     a_upper = upper[1L] - eta_opt[1L],
@@ -2609,6 +2642,7 @@ DPprior_a2_kl <- function(J, target,
   }
   selected_adequacy <- if (is.null(selected_metrics)) NULL else
     .a2_kl_assess_adequacy(selected_metrics, adequacy_tolerances)
+  both_adequate <- isTRUE(selected_adequacy$passed) && isTRUE(adequacy$passed)
   marginal_verification <- if (is.null(induced_bundle)) NULL else
     induced_bundle$metadata$verification
   numerical_verification_passed <- !is.null(M_verify) &&
@@ -2617,7 +2651,7 @@ DPprior_a2_kl <- function(J, target,
   finite_candidate <- all(is.finite(c(a_opt, b_opt))) &&
     !is.null(reported_metrics) && is.finite(reported_metrics$kl)
   verified <- finite_candidate && optimizer_converged &&
-    numerical_verification_passed && isTRUE(adequacy$passed)
+    numerical_verification_passed && both_adequate
   status <- if (!finite_candidate || is.null(induced_bundle)) {
     "failed"
   } else if (verified && boundary_hit) {
@@ -2646,8 +2680,11 @@ DPprior_a2_kl <- function(J, target,
     if (!numerical_verification_passed) {
       message_parts <- c(message_parts, "independent PMF verification did not pass")
     }
-    if (!isTRUE(adequacy$passed)) {
-      component_passed <- adequacy$component_passed
+    if (!both_adequate) {
+      component_passed <- c(
+        selected = selected_adequacy$component_passed,
+        verification = adequacy$component_passed
+      )
       failed_components <- if (is.null(component_passed)) {
         character()
       } else {
@@ -2697,7 +2734,9 @@ DPprior_a2_kl <- function(J, target,
   selected_method <- if (identical(selected$stage, "optimizer")) {
     selected$method
   } else {
-    paste0("initialization:", selected$method)
+    # The attempt records the API. The initializer may have recovered via
+    # a different backend, which must also identify the selected source.
+    paste0("initialization:", init_method)
   }
 
   achieved <- if (is.null(reported_metrics)) NULL else list(
@@ -2740,7 +2779,7 @@ DPprior_a2_kl <- function(J, target,
     performed = !is.null(M_verify),
     passed = verified,
     numerical_passed = numerical_verification_passed,
-    adequacy_passed = isTRUE(adequacy$passed),
+    adequacy_passed = both_adequate,
     target = list(
       independently_reconstructed = identical(method, "chisq"),
       independently_validated = identical(method, "pmf"),
@@ -2762,7 +2801,7 @@ DPprior_a2_kl <- function(J, target,
     selected_metrics = selected_metrics,
     verification_metrics = verification_metrics,
     adequacy = adequacy,
-    adequacy_basis = "higher-order M_verify status decision",
+    adequacy_basis = "both selected and verification distributions",
     stability_delta = if (is.null(selected_metrics) ||
         is.null(verification_metrics)) NULL else c(
       kl = verification_metrics$kl - selected_metrics$kl,
@@ -2817,8 +2856,8 @@ DPprior_a2_kl <- function(J, target,
       value = if (is.null(reported_metrics)) Inf else reported_metrics$kl,
       par = eta_opt,
       optimizer_converged = optimizer_converged,
-      adequate = isTRUE(adequacy$passed),
-      adequacy_basis = "verification$adequacy at M_verify",
+      adequate = both_adequate,
+      adequacy_basis = "both selected and verification distributions",
       boundary_hit = boundary_hit,
       boundary_sides = boundary_sides,
       boundary_distances = boundary_distances
@@ -2828,10 +2867,7 @@ DPprior_a2_kl <- function(J, target,
     kl_final = if (is.null(reported_metrics)) Inf else reported_metrics$kl,
     attempts = attempts,
     adequacy = selected_adequacy,
-    adequacy_basis = paste(
-      "selected-M public diagnostics; status uses",
-      "verification$adequacy at M_verify"
-    ),
+    adequacy_basis = "selected distribution diagnostics, both required for approval",
     verification = verification,
     provenance = provenance
   )
@@ -2923,10 +2959,11 @@ DPprior_a2_kl <- function(J, target,
     pmf_rel_tol = pmf_rel_tol,
     trace = trace_df
   ))
+  result <- .dp_direct_boundary(.dp_with_integration(result, .dp_kl_proof(result, induced_bundle)))
   if (verbose) {
     cat("\nResults:\n")
     cat(sprintf("  Status: %s | verified: %s | usable: %s\n",
-                status, verified, usable))
+                result$status, result$verified, result$usable))
     cat(sprintf("  a* = %.6f, b* = %.6f\n", a_opt, b_opt))
     cat(sprintf("  KL = %.4e, L1 = %.4e\n", fit$kl, fit$l1))
     cat(sprintf("  Method used: %s\n", selected_method))
@@ -2939,18 +2976,24 @@ DPprior_a2_kl <- function(J, target,
 # Verification and Testing Functions
 # =============================================================================
 
-#' Verify KL Divergence Properties
+#' Check KL divergence for two discrete examples
 #'
-#' Runs verification tests on KL divergence computations.
+#' Compare a three-point distribution with itself and with a second
+#' distribution. Check that the first divergence is below `1e-10` in
+#' absolute value and the second is nonnegative.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' For 50 units, use the count distribution under a Gamma prior with
+#' shape 2 and rate 1 as the target. Check that the divergence from
+#' this target is below `1e-10` for the same prior and positive for
+#' shape 3 and rate 0.8.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @param verbose If `TRUE` (the default), print each comparison.
+#'
+#' @return Invisibly, `TRUE` if all four checks pass and `FALSE` otherwise.
 #'
 #' @examples
 #' \dontrun{
-#' verify_kl_divergence()
-#'
+#' DPprior:::verify_kl_divergence()
 #' }
 #' @keywords internal
 verify_kl_divergence <- function(verbose = TRUE) {
@@ -3017,18 +3060,37 @@ verify_kl_divergence <- function(verbose = TRUE) {
 }
 
 
-#' Verify A2-KL Optimization
+#' Check A2-KL fits and rejection of an infeasible variance
 #'
-#' Runs verification tests on the A2-KL optimization algorithm.
+#' For 50 units, fit a target constructed from mean 5 and variance 8
+#' and a binomial distribution conditioned on a positive count. Check
+#' the fit status, verification and usability for the first target,
+#' and verification and usability for the second.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE` (the default), print each check.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @details
+#' For the first fit the checks require KL divergence below 0.1 and
+#' absolute errors below 0.5 and 2 in the requested mean and variance.
+#' For the second fit the divergence must be below 0.5. These cutoffs
+#' apply to the examples here. See [DPprior_a2_kl()] for the tolerances
+#' used in fitting.
+#'
+#' With 30 units and a mean of 3, the variance at fixed concentration
+#' is about 1.694. Test 5 passes when a requested variance of 1.5
+#' raises `dpprior_infeasible_error` with code `"variance_below_floor"`
+#' and both `verified` and `usable` false. Test 6 checks that a variance
+#' of 1.7 gives a verified, usable fit with finite KL divergence.
+#' Test 7 allows one iteration of the first optimizer for a variance
+#' of 3.5. It checks the fit and whether the two records of fallback
+#' use agree. Either optimizer may supply the result.
+#'
+#' @return Invisibly, `TRUE` if all seven checks pass and `FALSE`
+#'   otherwise. An unexpected error during fitting stops the checks.
 #'
 #' @examples
 #' \dontrun{
-#' verify_a2_kl()
-#'
+#' DPprior:::verify_a2_kl()
 #' }
 #' @keywords internal
 verify_a2_kl <- function(verbose = TRUE) {
@@ -3110,38 +3172,45 @@ verify_a2_kl <- function(verbose = TRUE) {
   }
   all_pass <- all_pass && test4
 
-  # Test 5: Fallback mechanism (use target that might challenge optimizer)
-  # This tests that fallback doesn't crash and returns something reasonable
-  # Note: We use suppressWarnings because extreme targets may trigger
-  # projection warnings in A1 initialization
-  if (isTRUE(verbose)) {
-    cat("Test 5: Fallback mechanism check\n")
-  }
-  fit3 <- tryCatch(
-    suppressWarnings(
-      DPprior_a2_kl(J = 30, target = list(mu_K = 3, var_K = 1.5),
-                    method = "chisq", verbose = FALSE)
-    ),
-    error = function(e) NULL
+  # Test 5: An impossible target must stop before optimization.
+  # At J = 30 and mu_K = 3 the fixed-alpha variance floor is about 1.694.
+  below <- tryCatch(
+    DPprior_a2_kl(30L, list(mu_K = 3, var_K = 1.5), method = "chisq"),
+    dpprior_infeasible_error = identity
   )
-  test5 <- !is.null(fit3) &&
-    is.finite(fit3$residuals$distribution$kl)
+  test5 <- inherits(below, "dpprior_infeasible_error") &&
+    identical(below$code, "variance_below_floor") &&
+    isFALSE(below$verified) && isFALSE(below$usable)
   if (isTRUE(verbose)) {
-    if (!is.null(fit3)) {
-      cat(sprintf(
-        "  Result: a = %.4f, b = %.4f, KL = %.4e\n",
-        fit3$parameters$a, fit3$parameters$b,
-        fit3$residuals$distribution$kl
-      ))
-      cat(sprintf(
-        "  Fallback used: %s\n", fit3$computation$fallback$used
-      ))
-    } else {
-      cat("  Fit returned NULL\n")
-    }
-    cat(sprintf("  [%s]\n\n", if (test5) "PASS" else "FAIL"))
+    cat(sprintf("Test 5: Reject variance below the floor [%s]\n\n",
+                if (test5) "PASS" else "FAIL"))
   }
   all_pass <- all_pass && test5
+
+  # Test 6: A nearby target above the floor should remain usable.
+  near <- DPprior_a2_kl(30L, list(mu_K = 3, var_K = 1.7), method = "chisq")
+  test6 <- isTRUE(near$verified) && isTRUE(near$usable) &&
+    is.finite(near$residuals$distribution$kl)
+  if (isTRUE(verbose)) {
+    cat(sprintf("Test 6: Fit near the variance floor [%s]\n\n",
+                if (test6) "PASS" else "FAIL"))
+  }
+  all_pass <- all_pass && test6
+
+  # Test 7: A short primary budget permits a fallback. Forced optimizer
+  # failure and tie handling are covered separately by the test suite.
+  short <- DPprior_a2_kl(30L, list(mu_K = 3, var_K = 3.5),
+                         method = "chisq", max_iter = 1L)
+  fb <- short$computation$fallback
+  test7 <- isTRUE(short$verified) && isTRUE(short$usable) &&
+    is.finite(short$residuals$distribution$kl) &&
+    identical(fb$used, short$provenance$is_fallback) &&
+    (!isTRUE(fb$used) || isTRUE(fb$attempted))
+  if (isTRUE(verbose)) {
+    cat(sprintf("Test 7: Short primary budget, fallback used = %s [%s]\n\n",
+                fb$used, if (test7) "PASS" else "FAIL"))
+  }
+  all_pass <- all_pass && test7
 
   if (isTRUE(verbose)) {
     cat("=", rep("=", 59), "\n", sep = "")
@@ -3153,18 +3222,21 @@ verify_a2_kl <- function(verbose = TRUE) {
 }
 
 
-#' Run All Module 12 Verification Tests
+#' Check KL divergence and A2-KL fitting
 #'
-#' Comprehensive verification suite for the A2-KL module.
+#' Run [verify_kl_divergence()] first. If all four comparisons pass,
+#' run [verify_a2_kl()]. The fitting checks include a case in which
+#' rejecting the requested variance is the expected outcome.
 #'
-#' @param verbose Logical; if TRUE, print detailed results.
+#' @param verbose If `TRUE` (the default), print the individual checks
+#'   and the overall result. A blank line is printed even when `FALSE`.
 #'
-#' @return Logical; TRUE if all tests pass.
+#' @return Invisibly, `TRUE` if both sets of checks pass and `FALSE`
+#'   if either returns `FALSE`. Unexpected errors stop the calculation.
 #'
 #' @examples
 #' \dontrun{
-#' verify_a2_kl_all()
-#'
+#' DPprior:::verify_a2_kl_all()
 #' }
 #' @keywords internal
 verify_a2_kl_all <- function(verbose = TRUE) {
