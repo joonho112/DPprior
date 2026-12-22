@@ -25,7 +25,7 @@ jobs:
     outputs:
       sha256: ${{ steps.identify.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name != 'workflow_dispatch'
         with:
           persist-credentials: false
@@ -50,7 +50,7 @@ jobs:
           mv DPprior_3.0.0.tar.gz "$GITHUB_WORKSPACE/candidate/"
       - name: Retrieve previously built source for an exact rerun
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dpprior-source
           path: candidate
@@ -77,7 +77,7 @@ jobs:
           print(path.name, sha)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("sha256=" + sha, file=out)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dpprior-source
           path: candidate/DPprior_3.0.0.tar.gz
@@ -103,7 +103,7 @@ jobs:
       PROFILE: ${{ matrix.deps }}
       PKGFILE: DPprior_3.0.0.tar.gz
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dpprior-source
       - name: Verify exact candidate
@@ -144,6 +144,12 @@ jobs:
           stopifnot(isTRUE(state$complete), isTRUE(state$verified), isTRUE(state$usable),
                     abs(prob_wsb_exceeds(.5, fit$parameters$a, fit$parameters$b) - .49672342) < 1e-7)
           RS
+      - name: Install libuv headers for source builds of fs
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libuv1-dev
       - name: Install checker dependencies and record versions
         shell: Rscript {0}
         run: |
@@ -197,7 +203,7 @@ jobs:
           stopifnot(nrow(tab) > 0L, !any(tab$failed), !any(tab$error), !any(tab$warning))
       - name: Keep outputs for NOTE and exclusion review
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: check-${{ matrix.config.os }}-${{ matrix.config.r }}-${{ matrix.deps }}
           path: |
