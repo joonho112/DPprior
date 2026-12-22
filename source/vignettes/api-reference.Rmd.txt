@@ -1,0 +1,678 @@
+---
+title: "A guide to DPprior functions"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Choose a count target, compare two priors for the same study, and
+  identify the functions that check moments, probabilities and derivatives.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{A guide to DPprior functions}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+library(DPprior)
+options(width = 76)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 4, out.width = "100%")
+```
+
+## Which function should I use? {#overview}
+
+If we expect five occupied clusters among 50 sites, we can fit a
+prior directly. If the investigators have several views about how
+uncertain they are, we can record each view separately and compare
+the resulting priors. This guide uses the same trial for both tasks.
+
+| Question | Where to start |
+|:---|:---|
+| What prior gives the desired count moments? | [Fit a count target](#dpprior_fit) |
+| Can we limit the chance of a large component? | [Compare two adjustments](#dpprior_dual_hard) |
+| How do the finite sample calculations work? | [Compute count probabilities](#conditional-laws-and-marginal-calculations) |
+| What did the fitting algorithm match? | [Compare A1, A2-MN and A2-KL](#approximation-functions) |
+| What share of the population belongs to a component? | [Choose a weight](#weight-distribution-functions) |
+| Which checks passed? | [Read the diagnostics](#diagnostic-functions) |
+| How do I reproduce a calculation? | [Use numerical helpers](#utility-functions) or [check an identity](#verification-functions) |
+
+Examples here use DPprior `r as.character(packageVersion("DPprior"))`.
+For the analyses in Lee (in press), follow the
+[replication guide for version 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
+See the [function index](https://joonho112.github.io/DPprior/reference/index.html)
+for full argument lists. In R, `?DPprior_fit` opens the installed help.
+
+## Fit a prior for a given number of units {#core-elicitation-functions}
+
+### Use a mean and a measure of uncertainty {#dpprior_fit}
+
+Let $J$ be the number of units to cluster, and $K_J$ the number of
+components they occupy. [`DPprior_fit()`](https://joonho112.github.io/DPprior/reference/DPprior_fit.html) finds a Gamma prior for the
+concentration $\alpha$. With only the mean specified, the default
+confidence rating is `"medium"`. The target variance is $2.5(\mu_K-1)$.
+
+```{r fit-count}
+J <- 50L
+trial <- DPprior_fit(J, mu_K = 5)
+state <- function(x) {
+  fields <- c("status", "scope", "complete", "verified", "usable")
+  as.data.frame(x)[fields]
+}
+state(trial)
+trial$target$K$implied[c("mean", "variance")]
+trial$achieved$K[c("mean", "variance")]
+trial$residuals$K
+```
+
+Here the requested calculations are complete, the numerical checks
+passed and the achieved moments agree with five and ten. Read the
+scope along with the three flags before using a fit.
+
+```{r count-only}
+only <- DPprior_fit(J, mu_K = 5, var_K = 10, check_diagnostics = FALSE)
+state(only)
+```
+
+The flags are true for both requests. The second omitted the prior
+diagnostics. A complete, verified and usable A2 fit with scope
+`"fit_only"` can start either weight adjustment below. To use that
+count prior itself in the main analysis, repeat the fit with
+diagnostics, check for scope `"verified"` and three true flags, and
+examine the implied distributions. An incomplete request requires
+attention even if it returned parameter values.
+
+For a saved object, `"blocked"` or `"incomplete"` rules out using
+that fit in a new model. Inspect `trial$computation$termination` and
+`trial$verification` to understand why a fit stopped. Save the full
+object with `saveRDS()` and keep the package version with it.
+
+An A2 count fit needs $3\le J\le500$. With two units the count is either
+one or two. Its mean determines its variance, so it cannot identify
+both Gamma parameters.
+
+```{r two-units}
+tryCatch(DPprior_fit(2, mu_K = 1.5, var_K = 0.25),
+         error = function(e) strwrap(conditionMessage(e), width = 64))
+```
+
+### Save the target for a second analysis {#dpprior_target_k}
+
+Suppose a second investigator specifies a variance of eight.
+[`DPprior_target_K()`](https://joonho112.github.io/DPprior/reference/DPprior_target_K.html) requires a source of uncertainty when supplied
+with a mean. We retain the target and pass it unchanged, with the
+same $J$, in place of the individual target arguments.
+
+```{r save-target}
+target <- DPprior_target_K(J, mu_K = 5, var_K = 8)
+target$used[c("mu_K", "var_K")]
+count <- DPprior_fit(J, target_K = target, M = 160)
+state(count)
+count$parameters[c("a", "b")]
+```
+
+`a` is the Gamma shape and `b` the rate. Their ratio is the mean of
+$\alpha$. We used 160 quadrature nodes for fitting here. The default
+is 80. Use 10 to 256 nodes for either A2 fit. A separate check requires
+at least `max(2 * M, M + 40)` nodes and allows at most 512.
+Specifying `M` also rules out the automatic retry available for some
+low-confidence moment fits. See [`DPprior_fit()`](https://joonho112.github.io/DPprior/reference/DPprior_fit.html) for the conditions.
+
+Another investigator might give a central interval. For a separate
+study of 100 sites we ask for 80% probability on counts three through
+ten. The normal approximation uses the interval width to derive a
+variance. We can check how much probability actually falls there.
+
+```{r check-band}
+band <- list(lower = 3L, upper = 10L, coverage = 0.8,
+             type = "central_mass", family = "normal_proxy")
+goal <- DPprior_target_K(100L, mu_K = 6.5, K_interval = band)
+band_fit <- DPprior_fit(100L, target_K = goal)
+state(band_fit)
+sum(band_fit$diagnostics$K$pmf[3:10])
+```
+
+Here the fitted probability is about 0.87. Matching the implied
+moments leaves the probability of the original interval free to change.
+For a discrete maximum entropy distribution, choose
+`family = "maxent_moments"` to retain its mean and variance or
+`family = "maxent"` to fit its full probability vector. Distinguish a
+condition on the interval mass from two conditions on the tails.
+See the [applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+for examples.
+
+### Enforce a limit in a sensitivity analysis {#dpprior_dual_hard}
+
+Return to the 50 sites and the target variance of eight. Let $S(t)$
+be the prior probability that a randomly drawn site belongs to a
+component with population share greater than $t$. Suppose we want
+$S(0.5)\le0.30$. [`DPprior_dual_hard()`](https://joonho112.github.io/DPprior/reference/DPprior_dual_hard.html) minimizes the discrepancy in
+the count moments subject to this constraint.
+
+```{r hard-limit}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.30)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160)
+state(hard)
+hard$constraint[c("satisfied", "residual", "tolerance")]
+```
+
+The `"boundary"` status here indicates an active constraint. The
+scope is `"sensitivity_only"`. A result marked `"boundary_review"`
+instead requires investigation of a numerical search limit and is
+unusable. An unsuccessful search leaves feasibility unresolved.
+
+### Put a cost on deviations from a target {#dpprior_dual_soft}
+
+[`DPprior_dual_soft()`](https://joonho112.github.io/DPprior/reference/DPprior_dual_soft.html) lets us weigh departures from a population
+probability against departures from the count moments. Start again
+from `count`. Passing a previous adjustment to either function would
+change the starting question and is rejected.
+
+```{r soft-target}
+aim <- list(metric = "wsb_tail", threshold = 0.5,
+            relation = "target", value = 0.30)
+soft <- DPprior_dual_soft(count, target = aim, lambda = 0.7, M_fit = 160)
+state(soft)
+soft$tradeoff[c("lambda", "K_loss", "weight_loss", "total_loss")]
+describe <- function(x) {
+  p <- x$parameters
+  c(mean = x$achieved$K$mean, variance = x$achieved$K$variance,
+    share = prob_wsb_exceeds(0.5, p$a, p$b))
+}
+t(vapply(list(count = count, hard = hard, soft = soft), describe, numeric(3)))
+```
+
+The hard limit raises the mean from 5 to 6.74. The soft fit puts
+weight 0.7 on the count loss and 0.3 on the squared deviation from
+the probability target. It keeps the mean near 5.19, but the probability
+is about 0.459. Its numerical checks passed. If we require a probability
+no greater than 0.30, this candidate fails our criterion.
+
+For a range of coefficients use [`compute_tradeoff_curve()`](https://joonho112.github.io/DPprior/reference/compute_tradeoff_curve.html).
+The [worked example](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+uses variance ten, a different probability rule and a prespecified grid.
+Retrieve the selected fit using its `point_id` in `attr(curve, "fits")`.
+The grid does not choose a prior.
+
+### Earlier fits {#reading-historical-equality-loss-results}
+
+[`DPprior_dual()`](https://joonho112.github.io/DPprior/reference/DPprior_dual.html) reproduces an earlier equality loss, issues a
+deprecation warning and returns a result for historical comparison.
+[`upgrade_DPprior_object()`](https://joonho112.github.io/DPprior/reference/upgrade_DPprior_object.html) helps inspect older records. Keep the
+original binary file and software version. For a new analysis, refit
+from the elicited targets. Some converted records have no parameter
+pair, and some standalone 1.1 diagnostics cannot be converted. A
+`"history_only"` record supplies no verification for a new analysis.
+
+## Hold the concentration fixed or average over it? {#conditional-laws-and-marginal-calculations}
+
+### Reuse one table {#stirling-number-functions}
+
+[]{#compute_log_stirling}
+[`compute_log_stirling()`](https://joonho112.github.io/DPprior/reference/compute_log_stirling.html) stores log unsigned Stirling numbers of the
+first kind. Row $j+1$, column $k+1$ corresponds to $j$ units and
+$k$ clusters. A table through 50 units also covers smaller designs.
+
+```{r table}
+logS <- compute_log_stirling(J)
+exp(logS[4 + 1, 2 + 1])
+```
+
+There are 11 permutations of four objects with exactly two cycles. See the [Stirling recurrence](https://joonho112.github.io/DPprior/articles/theory-stirling.html)
+for the calculation.
+
+### Count probabilities at a given concentration {#conditional-pmf-functions}
+
+[]{#pmf_k_given_alpha}
+[]{#cdf_k_given_alpha}
+[]{#quantile_k_given_alpha}
+For $\alpha=1$, the probability of at most two clusters can be
+found in either of two ways. [`pmf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/pmf_K_given_alpha.html) returns the
+individual probabilities, and [`cdf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/cdf_K_given_alpha.html) their cumulative
+sums. Both vectors include a first entry for zero clusters.
+
+```{r conditional-count}
+mass <- pmf_K_given_alpha(J, alpha = 1, logS = logS)
+cdf <- cdf_K_given_alpha(J, alpha = 1, logS = logS)
+c(sum = sum(mass[2:3]), cumulative = cdf[3])
+quantile_K_given_alpha(0.5, J, 1, logS)
+```
+
+[`quantile_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/quantile_K_given_alpha.html) returns the count itself. Adding one is
+only necessary when using a count to index one of these vectors.
+
+### Conditional moments {#conditional-moment-functions}
+
+[]{#mean_k_given_alpha}
+[]{#var_k_given_alpha}
+[]{#moments_k_given_alpha}
+[`mean_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/mean_K_given_alpha.html) and [`var_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/var_K_given_alpha.html) work without the
+table. Use [`moments_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/moments_K_given_alpha.html) when both are needed.
+
+```{r conditional-moments}
+moments_K_given_alpha(J, alpha = 1)
+c(mean = mean_K_given_alpha(J, 1), variance = var_K_given_alpha(J, 1))
+```
+
+### Marginal moments and probabilities {#marginal-distribution-functions}
+
+[]{#exact_k_moments}
+[]{#pmf_k_marginal}
+[]{#summary_k_marginal}
+At the fixed concentration the probability of at most two clusters
+is about 0.110. We can keep $E(\alpha)=1$ while allowing $\alpha$ to vary across
+prior draws. Use a Gamma shape of two and rate of two. The variance
+from [`exact_K_moments()`](https://joonho112.github.io/DPprior/reference/exact_K_moments.html) includes variation in the conditional mean.
+[`pmf_K_marginal()`](https://joonho112.github.io/DPprior/reference/pmf_K_marginal.html) uses the same indexing as the conditional mass
+function. A diagnostic vector such as `trial$diagnostics$K$pmf`
+starts at **one** cluster.
+
+```{r marginal-count}
+a <- 2
+b <- 2
+m <- exact_K_moments(J, a, b, M_verify = 160, strict = TRUE)
+mix <- pmf_K_marginal(J, a, b, logS, M_verify = 160, strict = TRUE)
+c(mean = m$mean, variance = m$var, at_most_two = sum(mix[2:3]))
+z <- summary_K_marginal(J, a, b, logS, M_verify = 160, strict = TRUE)
+z$quantiles
+```
+
+[`summary_K_marginal()`](https://joonho112.github.io/DPprior/reference/summary_K_marginal.html) also returns the mass function, cumulative
+probabilities and information on the numerical checks. Averaging
+over the Gamma prior raises the probability of at most two clusters
+to about 0.266. We specified
+a second order and required successful verification. At one order,
+a vector summing to one gives little evidence about integration error.
+Use [`K_moments()`](https://joonho112.github.io/DPprior/reference/K_moments.html)
+for a named vector of the mean and variance.
+
+## What did the fit match? {#approximation-functions}
+
+### A1 gives starting values {#dpprior_a1}
+
+[`DPprior_a1()`](https://joonho112.github.io/DPprior/reference/DPprior_a1.html) uses a shifted Poisson approximation to the count
+given $\alpha$. The formula requires $\mu_K>1$ and
+$\sigma_K^2>\mu_K-1$, in addition to the support conditions. By
+default a direct call stops if the target would require projection.
+In `DPprior_fit()`, supply `a1_projection` only for `method = "A1"`.
+If the inputs come from a named vector, extract a single value with
+`[[` or remove its name. In version 3.0.0 a name attached to a number
+can cause a direct call to `DPprior_a1()` to fail.
+
+```{r initial-values}
+y <- c(mean = 5, variance = 8)
+first <- DPprior_a1(J, y[["mean"]], unname(y["variance"]))
+state(first)
+first$achieved$K[c("mean", "variance")]
+initial <- first$parameters
+finite <- exact_K_moments(J, initial$a, initial$b,
+                          M_verify = 160, strict = TRUE)
+c(mean = finite$mean, variance = finite$var)
+```
+
+The recorded five and eight describe the approximation. With these
+same parameters the count among 50 sites has mean 4.46 and variance
+4.78. The scope `"initialization_only"` reflects this distinction.
+
+### A2-MN matches the finite sample moments {#dpprior_a2_newton}
+
+[`DPprior_a2_newton()`](https://joonho112.github.io/DPprior/reference/DPprior_a2_newton.html) works directly on the two moment equations.
+The [Newton example](https://joonho112.github.io/DPprior/articles/theory-newton.html)
+shows how to read its iteration history.
+
+```{r refine}
+refined <- DPprior_a2_newton(J, 5, 8)
+state(refined)
+refined$method
+refined$residuals$K
+refined$verification$passed
+```
+
+`DPprior_fit()` adds the prior diagnostics. When choosing a prior
+for the trial we inspect those as well as the moment residuals.
+
+### A2-KL fits a distribution {#dpprior_a2_kl}
+
+Suppose the investigators can specify probabilities for every count
+among 30 sites. For illustration, take Poisson probabilities with
+parameter five, restricted to counts 1 through 30 and renormalized.
+Omitting `method` now selects A2-KL. With only moment targets the
+default would be A2-MN.
+
+```{r distribution-target}
+p <- dpois(1:30, lambda = 5)
+p <- p / sum(p)
+distribution <- DPprior_fit(30, target_pmf = p)
+state(distribution)
+distribution$method
+q <- distribution$diagnostics$K$pmf
+c(target = sum(p[1:2]), fitted = sum(q[1:2]))
+distribution$residuals$distribution
+```
+
+[`DPprior_a2_kl()`](https://joonho112.github.io/DPprior/reference/DPprior_a2_kl.html) minimizes the Kullback–Leibler divergence from
+the target $p$ to the fitted probabilities $q$,
+$$
+D_{\mathrm{KL}}(p\Vert q)=\sum_{k:p_k>0}p_k\log(p_k/q_k).
+$$
+The fitted probability of one or two clusters is 0.116, compared
+with a target of 0.119.
+
+If you specify `method`, supply one value. Use `"A2-KL"` with
+`DPprior_fit()` for a probability vector and `"pmf"` with
+`DPprior_a2_kl()`. With `method = "chisq"` the latter function
+constructs a distribution from the requested
+moments by discretizing a scaled chi-square variable. Its discrete
+moments can differ from the inputs. Inspect the fitted probabilities
+and the limits on the log shape and rate. A flat objective can
+satisfy a stopping criterion away from a minimum.
+
+## Which population weight? {#weight-distribution-functions}
+
+### The component of a randomly drawn site {#first-size-biased-weight-w_sb-functions}
+
+[]{#mean_w1}
+[]{#var_w1}
+[]{#quantile_w1}
+[]{#prob_wsb_exceeds}
+[]{#cdf_w1-and-density_w1}
+Larger components are more likely to contain the sampled site.
+Its component's share $W_{\mathrm{SB}}$ has the distribution of the
+first stick-breaking weight. We continue with shape and rate both two.
+
+```{r size-biased}
+c(mean = mean_w1(a, b), variance = var_w1(a, b),
+  median = quantile_w1(0.5, a, b), tail = prob_wsb_exceeds(0.5, a, b))
+c(cumulative = cdf_w1(0.5, a, b), density = density_w1(0.5, a, b))
+```
+
+[`prob_wsb_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_wsb_exceeds.html) returns the probability above a cutoff.
+[`cdf_w1()`](https://joonho112.github.io/DPprior/reference/cdf_w1.html) gives the complementary probability at or below it.
+[`prob_w1_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_w1_exceeds.html) uses `t` for the same cutoff as `threshold`
+in `prob_wsb_exceeds()`.
+[`density_w1()`](https://joonho112.github.io/DPprior/reference/density_w1.html) gives a density, which need not lie between zero and
+one. See [`mean_w1()`](https://joonho112.github.io/DPprior/reference/mean_w1.html), [`var_w1()`](https://joonho112.github.io/DPprior/reference/var_w1.html) and [`quantile_w1()`](https://joonho112.github.io/DPprior/reference/quantile_w1.html) for summaries.
+
+### Two sites in the same component {#co-clustering-probability-rho-functions}
+
+[]{#mean_rho-and-var_rho}
+[]{#cv_rho}
+For population weights $w_h$, two independent draws from those
+weights share a component with probability $\rho=\sum_h w_h^2$.
+Its prior mean equals the mean of $W_{\mathrm{SB}}$. Their
+variances generally differ.
+
+```{r pairing}
+c(first = mean_w1(a, b), pair = mean_rho(a, b))
+c(first = var_w1(a, b), pair = var_rho(a, b))
+cv_rho(a, b)
+```
+
+[`mean_rho()`](https://joonho112.github.io/DPprior/reference/mean_rho.html), [`var_rho()`](https://joonho112.github.io/DPprior/reference/var_rho.html) and [`cv_rho()`](https://joonho112.github.io/DPprior/reference/cv_rho.html) average over the concentration
+as well as the random weights.
+
+### If the concentration is known {#conditional-weight-functions}
+
+[]{#mean_rho_given_alpha-and-var_rho_given_alpha}
+At fixed $\alpha$, [`mean_rho_given_alpha()`](https://joonho112.github.io/DPprior/reference/mean_rho_given_alpha.html) and
+[`var_rho_given_alpha()`](https://joonho112.github.io/DPprior/reference/var_rho_given_alpha.html) average over the random weights alone.
+
+```{r fixed-pair}
+c(mean = mean_rho_given_alpha(1), variance = var_rho_given_alpha(1))
+```
+
+### Is any component larger than half the population? {#largest-population-weight}
+
+[`prob_wmax_exceeds()`](https://joonho112.github.io/DPprior/reference/prob_wmax_exceeds.html) concerns the largest weight. To distinguish
+the two probabilities, fix $\alpha=1$. The first size-biased weight
+is then uniform, so its probability above one half is one half.
+For the largest weight the answer is $\log 2$.
+
+```{r largest}
+large <- prob_wmax_exceeds(0.5, alpha = 1)
+stopifnot(large$status == "converged", large$verified,
+          large$estimate_usable)
+c(largest = large$estimate, reference = log(2))
+lower_cut <- prob_wmax_exceeds(0.4, alpha = 1)
+lower_cut[c("estimate", "lower_bound", "upper_bound", "bounds_usable")]
+```
+
+For a cutoff strictly between zero and one half, the automatic
+calculation gives bounds alone. [`wmax_tail_bounds()`](https://joonho112.github.io/DPprior/reference/wmax_tail_bounds.html) requests those
+bounds directly. To average over $\alpha$, specify `a` and `b` by name
+in place of `alpha`. A Monte Carlo result at an interior cutoff
+remains approximate. Neither calculation describes the fraction of
+the observed sites in their largest cluster.
+
+## What do the checks tell us? {#diagnostic-functions}
+
+### Review the fitted prior {#dpprior_diagnostics}
+
+We return to the 50 sites with a target variance of eight.
+[`DPprior_diagnostics()`](https://joonho112.github.io/DPprior/reference/DPprior_diagnostics.html) takes a fitted object and summarizes the
+implied distributions. It reports size-biased probabilities at
+population shares of 0.5 and 0.9.
+
+```{r derived}
+d <- DPprior_diagnostics(count)
+state(d)
+as.data.frame(d)[c("E_K_J", "SD_K_J", "P_W_SB_gt_50", "E_rho")]
+```
+
+A result with scope `"conditional_only"` describes the parameter
+pair supplied to the function. It cannot establish that the original
+fit succeeded. A `"W_max"` warning rule here always gives
+`"indeterminate"`. Use the [separate maximum calculation](#largest-population-weight)
+for that question. For a size-biased rule with `direction = "below"`,
+the warning printed by `DPprior_fit()` in 3.0.0 can reverse the sign
+inside the probability. The probability used is still $P(W_{\mathrm{SB}}>t)$.
+
+### Print, summarize or plot a fit {#s3-methods-for-dpprior_fit}
+
+[]{#print-dpprior_fit}
+[]{#summary-dpprior_fit}
+[]{#plot-dpprior_fit}
+Type [`print(count)`](https://joonho112.github.io/DPprior/reference/print.DPprior_fit.html) for the short report. Use [`summary()`](https://joonho112.github.io/DPprior/reference/summary.DPprior_fit.html) if you
+want the results for later comparison. The following call keeps
+the summary without printing its full contents.
+
+```{r read-fit}
+report <- summary(count, print_output = FALSE)
+report[c("method", "status", "scope")]
+```
+
+[`plot(count)`](https://joonho112.github.io/DPprior/reference/plot.DPprior_fit.html) gives an overview, while `plot(hard)` compares the
+adjustment with the original count fit. Here we ask for a single
+distribution.
+
+```{r plot-count, fig.width=8.6, fig.height=4.8, fig.cap="Prior probabilities for the number of occupied clusters in the 50-site trial with target variance eight. Counts near three or four are more probable than the prior mean of five.", fig.alt="Prior count probabilities peak near three and fall as the count increases past four."}
+count_plot <- plot(count, type = "K")
+```
+
+### Choose a panel {#individual-plot-functions}
+
+| Display | Functions |
+|:---|:---|
+| All three distributions for one prior | [`plot_prior_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_prior_dashboard.html) |
+| Concentration, count or first weight | [`plot_alpha_prior()`](https://joonho112.github.io/DPprior/reference/plot_alpha_prior.html), [`plot_K_prior()`](https://joonho112.github.io/DPprior/reference/plot_K_prior.html), [`plot_w1_prior()`](https://joonho112.github.io/DPprior/reference/plot_w1_prior.html) |
+| A change from the count fit | [`plot_dual_comparison()`](https://joonho112.github.io/DPprior/reference/plot_dual_comparison.html), [`plot_dual_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_dual_dashboard.html) |
+| Results across a grid | [`plot_tradeoff_curve()`](https://joonho112.github.io/DPprior/reference/plot_tradeoff_curve.html), [`plot_tradeoff_dashboard()`](https://joonho112.github.io/DPprior/reference/plot_tradeoff_dashboard.html) |
+
+The interval in the concentration plot is a central prior interval.
+The weight panel concerns the component of a randomly chosen site.
+For a common display style, see [`DPprior_colors()`](https://joonho112.github.io/DPprior/reference/DPprior_colors.html) and [`theme_DPprior()`](https://joonho112.github.io/DPprior/reference/theme_DPprior.html).
+When a plot shows a selected range of counts, use the mass function
+to recover probabilities beyond the displayed range.
+
+### Check the weights without fitting a count target {#weight-diagnostics-and-deprecated-compatibility}
+
+[]{#compute_weight_diagnostics}
+For a given shape and rate, [`compute_weight_diagnostics()`](https://joonho112.github.io/DPprior/reference/compute_weight_diagnostics.html) lets us
+choose cutoffs directly.
+
+```{r weight-checks}
+w <- compute_weight_diagnostics(a, b, thresholds = c(0.5, 0.9))
+w$size_biased[c("verified", "tail_probability")]
+w$maximum[c("requested", "status")]
+```
+
+The maximum was never requested. Its recorded `"failed"` status
+does not indicate a problem with the size-biased calculation.
+
+[]{#deprecated-compatibility-check_dominance_risk}
+Earlier analyses may use [`check_dominance_risk()`](https://joonho112.github.io/DPprior/reference/check_dominance_risk.html). For a new
+analysis, specify which population weight concerns you and compare
+its probability directly with the study criterion.
+
+## Reproduce a calculation {#utility-functions}
+
+### From a confidence rating to a variance {#variance-conversion-functions}
+
+[]{#vif_to_variance}
+[]{#confidence_to_vif}
+[]{#cv_alpha_to_variance}
+[`confidence_to_vif()`](https://joonho112.github.io/DPprior/reference/confidence_to_vif.html) returns the multiplier applied to $\mu_K-1$
+by [`vif_to_variance()`](https://joonho112.github.io/DPprior/reference/vif_to_variance.html). [`cv_alpha_to_variance()`](https://joonho112.github.io/DPprior/reference/cv_alpha_to_variance.html) translates the
+coefficient of variation of the concentration under A1. The argument
+`cv_K` in a count target instead specifies the coefficient of variation
+of the count itself.
+
+Specify the rating when using the conversion function.
+`confidence_to_vif()` alone uses `"low"` and returns five.
+`DPprior_fit(J, mu_K = 5)` uses `"medium"`, so we pass that
+rating explicitly here.
+
+```{r convert}
+multiplier <- confidence_to_vif("medium")
+vif_to_variance(5, multiplier)
+cv_alpha_to_variance(mu_K = 5, cv_alpha = 0.5)
+```
+
+### The scale of the approximation {#scaling-functions}
+
+[]{#compute_scaling_constant}
+[`compute_scaling_constant()`](https://joonho112.github.io/DPprior/reference/compute_scaling_constant.html) gives the factor multiplying $\alpha$
+in the Poisson approximation to $K_J-1$. The default is $\log J$.
+Only the digamma choice requires a target mean. It divides the
+conditional mean of the full count $K_J$ by the concentration
+$\tilde\alpha=(\mu_K-1)/\log J$, with $\tilde\alpha$ bounded below
+by `.Machine$double.eps`. See the
+[comparison of scales](https://joonho112.github.io/DPprior/articles/theory-approximations.html)
+for the effect of this choice.
+
+```{r scale}
+c(default = compute_scaling_constant(J),
+  harmonic = compute_scaling_constant(J, scaling = "harmonic"),
+  digamma = compute_scaling_constant(J, scaling = "digamma", mu_K = 5))
+```
+
+### Integrate over the Gamma prior {#quadrature-functions}
+
+[]{#gauss_laguerre_nodes}
+[]{#build_gamma_quadrature}
+[]{#integrate_gamma}
+[`gauss_laguerre_nodes()`](https://joonho112.github.io/DPprior/reference/gauss_laguerre_nodes.html) gives a quadrature rule with exponent
+`alpha_param`. For a Gamma shape $a$, this exponent is $a-1$.
+[`build_gamma_quadrature()`](https://joonho112.github.io/DPprior/reference/build_gamma_quadrature.html) also accounts for the rate and normalizes
+the weights. [`integrate_gamma()`](https://joonho112.github.io/DPprior/reference/integrate_gamma.html) takes a function of one concentration
+value. The weights already account for the Gamma density.
+
+```{r integrate}
+rule <- build_gamma_quadrature(a, b, M = 80)
+c(nodes = sum(rule$weights_normalized * rule$alpha_nodes),
+  integrated = integrate_gamma(function(x) x, a, b), formula = a / b)
+```
+
+A single quadrature order supplies no check of accuracy for a new
+integrand. Here we knew the answer in advance.
+
+### Add probabilities stored as logs {#log-space-numerical-functions}
+
+[]{#logsumexp}
+[]{#logsumexp_vec}
+[`logsumexp()`](https://joonho112.github.io/DPprior/reference/logsumexp.html) combines values in pairs. [`logsumexp_vec()`](https://joonho112.github.io/DPprior/reference/logsumexp_vec.html) combines
+all the entries in one vector. Both return natural logarithms.
+
+```{r log-sums}
+logsumexp(log(c(0.2, 0.3)), log(0.1))
+logsumexp_vec(log(c(0.2, 0.3, 0.1)))
+```
+
+### Compare two distributions on the same counts {#kl-divergence-functions}
+
+[]{#kl_divergence_pmf}
+[]{#kl_divergence_k}
+[]{#discretize_chisq}
+In the [30-site example](#dpprior_a2_kl), we retained the target
+`p` and fitted probabilities `q`. [`kl_divergence_pmf()`](https://joonho112.github.io/DPprior/reference/kl_divergence_pmf.html) uses both
+vectors as given. [`kl_divergence_K()`](https://joonho112.github.io/DPprior/reference/kl_divergence_K.html) computes the fitted probabilities
+from the shape, rate and sample size.
+
+```{r kl-values}
+pars <- distribution$parameters
+c(from_vectors = kl_divergence_pmf(p, q),
+  from_prior = kl_divergence_K(p, pars$a, pars$b, J = 30))
+```
+
+A positive target probability paired with a zero fitted probability
+gives infinite divergence. For a discretized chi-square target,
+[`discretize_chisq()`](https://joonho112.github.io/DPprior/reference/discretize_chisq.html) returns a vector starting at count one. Check
+the probability lost when restricting the count to the support.
+
+## Check an identity or a derivative {#verification-functions}
+
+### What was checked? {#module-verification-functions}
+
+```{r checks}
+validate_stirling(logS, verbose = FALSE)
+fixed <- verify_underdispersion(J, alpha_values = c(0.5, 1, 2, 5),
+                                verbose = FALSE)
+fixed
+derivatives <- verify_jacobian(J, a, b, verbose = FALSE)
+derivatives$pass
+```
+
+[`validate_stirling()`](https://joonho112.github.io/DPprior/reference/validate_stirling.html) checks selected entries. [`verify_underdispersion()`](https://joonho112.github.io/DPprior/reference/verify_underdispersion.html)
+compares variance with mean at the specified fixed concentrations.
+Averaging over $\alpha$ can change the ordering. [`verify_jacobian()`](https://joonho112.github.io/DPprior/reference/verify_jacobian.html)
+checks the derivatives in [`moments_with_jacobian()`](https://joonho112.github.io/DPprior/reference/moments_with_jacobian.html) against finite
+differences. Agreement of the two moments alone would leave the
+accuracy of the derivatives unresolved. The score functions for the
+shape and rate are [`score_a()`](https://joonho112.github.io/DPprior/reference/score_a.html) and [`score_b()`](https://joonho112.github.io/DPprior/reference/score_b.html).
+
+## Returning to the trial {#function-quick-reference}
+
+### Compare alternatives from the same fit {#compare-two-alternatives-from-one-fit}
+
+```{r comparisons}
+fits <- list(count = count, hard = hard, soft = soft)
+do.call(rbind, lapply(fits, state))
+```
+
+All three have true flags. Only the hard adjustment enforces the
+stated upper limit, and we reserve that fit for sensitivity analysis.
+If the upper limit is essential for the primary analysis, the
+initial count fit and the illustrated soft fit both miss it.
+Reconsider the original judgments or examine other soft candidates.
+
+### Other calculations {#selected-functions}
+
+| Question | Function or example |
+|:---|:---|
+| How do the two stages differ? | [`compare_a1_a2()`](https://joonho112.github.io/DPprior/reference/compare_a1_a2.html), [`a1_moment_error()`](https://joonho112.github.io/DPprior/reference/a1_moment_error.html) |
+| What bounds are available on approximation error? | [`DPprior_error_bounds()`](https://joonho112.github.io/DPprior/reference/DPprior_error_bounds.html), [`compute_error_landscape()`](https://joonho112.github.io/DPprior/reference/compute_error_landscape.html) |
+| What if we need a count quantile? | [`quantile_K_marginal()`](https://joonho112.github.io/DPprior/reference/quantile_K_marginal.html), [`cdf_K_marginal()`](https://joonho112.github.io/DPprior/reference/cdf_K_marginal.html) |
+| Which count is most probable? | [`mode_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/mode_K_given_alpha.html), [`mode_K_marginal()`](https://joonho112.github.io/DPprior/reference/mode_K_marginal.html) |
+| How can we work with small conditional probabilities? | [`log_pmf_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/log_pmf_K_given_alpha.html) |
+| How dispersed is the count at a fixed concentration? | [`cv_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/cv_K_given_alpha.html), [`dispersion_K_given_alpha()`](https://joonho112.github.io/DPprior/reference/dispersion_K_given_alpha.html) |
+| How can we summarize a random site's weight and the chance of sharing? | [`summary_w1()`](https://joonho112.github.io/DPprior/reference/summary_w1.html), [`summary_rho()`](https://joonho112.github.io/DPprior/reference/summary_rho.html) |
+| How do we tabulate a weight distribution or conditional sharing moments? | [`w1_grid()`](https://joonho112.github.io/DPprior/reference/w1_grid.html), [`rho_conditional_grid()`](https://joonho112.github.io/DPprior/reference/rho_conditional_grid.html) |
+| How do we simulate a weight or the chance of sharing? | [`rw1()`](https://joonho112.github.io/DPprior/reference/rw1.html), [`rrho()`](https://joonho112.github.io/DPprior/reference/rrho.html) |
+| How does a soft fit compare with its count fit? | [`dual_anchor_diagnostics()`](https://joonho112.github.io/DPprior/reference/dual_anchor_diagnostics.html) |
+
+## References {#references}
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight
+control. *Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+For the software reference, use `citation("DPprior")`.

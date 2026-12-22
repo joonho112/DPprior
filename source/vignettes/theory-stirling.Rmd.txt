@@ -1,0 +1,674 @@
+---
+title: "Stirling numbers and the Antoniak distribution"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Derive the distribution of the number of occupied clusters at a fixed
+  concentration, compute its probabilities on the log scale, and check
+  them by a second calculation using independent Bernoulli variables.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Stirling numbers and the Antoniak distribution}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 4, out.width = "100%",
+                      dpi = 130)
+options(width = 76)
+```
+
+## How likely are one or two clusters? {#overview}
+
+Suppose we have 50 sites and want to know the prior probability
+that they occupy at most two clusters. If we fix the concentration
+parameter $\alpha$ at 2, this probability is less than 1%. If we
+give $\alpha$ a Gamma prior with mean 2, the probability can be
+much larger. To see why, we first need the count distribution at
+each fixed $\alpha$.
+
+Let $G$ follow a Dirichlet process with concentration $\alpha>0$
+and a nonatomic base distribution $G_0$. Given $G$, draw one set of
+component parameters independently from $G$ for each of $J$ sites.
+Let $K_J$ be the number of distinct sets drawn. In a normal mixture,
+two sites in the same cluster share the component mean and variance.
+Their site effects can differ.
+
+We will derive the probability of each count from 1 to $J$ and
+compute it in two ways. Both calculations average over $G$ and
+the draws from $G$, holding $\alpha$ fixed. In the last example
+we also average over $\alpha$.
+
+## Unsigned Stirling numbers of the first kind {#unsigned-stirling-numbers-of-the-first-kind}
+
+### Counting cycles {#definition-and-combinatorial-interpretation}
+
+Write $c(J,k)=|s(J,k)|$ for the number of permutations of $J$ labels
+with exactly $k$ disjoint cycles. For example, the cycle $(1\,2\,3)$
+sends 1 to 2, 2 to 3 and 3 to 1. Sorting the six permutations of
+three labels by their number of cycles gives the following counts.
+
+| Cycles $k$ | Permutations | $c(3,k)$ |
+|:--|:--|--:|
+| 1 | $(1\,2\,3)$, $(1\,3\,2)$ | 2 |
+| 2 | $(1)(2\,3)$, $(2)(1\,3)$, $(3)(1\,2)$ | 3 |
+| 3 | $(1)(2)(3)$ | 1 |
+
+The two permutations in the first row give the same partition
+of the three labels. Why count both? The probability of a partition
+under a Dirichlet process depends on the sizes of its clusters.
+The cycle counts will supply the corresponding multiplicities.
+
+### Adding one label {#recurrence-relation}
+
+Consider the cycle containing label $J$. If $J$ is alone, removing
+it leaves a permutation with $k-1$ cycles. Otherwise, removing $J$
+leaves $k$ cycles. We can put it back immediately after any one of
+the remaining $J-1$ labels. Summing over the two possibilities gives
+$$
+c(J,k)=c(J-1,k-1)+(J-1)c(J-1,k).
+$$
+For instance, $c(4,2)=2+3(3)=11$. Two permutations have 4 in a
+cycle of its own. The other nine arise by inserting 4 into one of
+the three permutations in the middle row of the table.
+
+### Starting and ending a row {#boundary-conditions}
+
+The empty permutation gives $c(0,0)=1$. For $J\geq 1$, $c(J,0)=0$,
+and $c(J,k)=0$ for $k>J$. Only the identity permutation has $J$
+cycles, so $c(J,J)=1$. At the other end of the row, the recurrence
+gives $c(J,1)=(J-1)!$.
+
+### A polynomial for the counts {#fundamental-identity}
+
+Multiply the recurrence by $x^k$ and sum over $k$. Writing
+$C_J(x)=\sum_{k=0}^J c(J,k)x^k$, we obtain
+$$
+C_J(x)=(x+J-1)C_{J-1}(x),\qquad C_0(x)=1.
+$$
+Thus $C_J(x)=x(x+1)\cdots(x+J-1)$, the rising factorial $(x)_J$.
+Two evaluations of this polynomial will be useful. At $x=1$, the
+coefficients sum to $J!$, the number of permutations. At $x=\alpha$,
+the sum of the weighted counts $c(J,k)\alpha^k$ is $(\alpha)_J$.
+This second identity gives the denominator in the count probabilities.
+
+## When the counts exceed the range of R numbers {#the-computational-challenge}
+
+### The size of a typical row {#explosive-growth-of-stirling-numbers}
+
+For 200 sites, even the first positive coefficient is $199!$.
+Its base-10 logarithm is about 373. The largest finite number in
+the usual double-precision arithmetic has a base-10 logarithm of
+about 308. The table compares the first positive coefficient, a
+coefficient in the middle and the largest in each row.
+
+```{r stirling-growth}
+library(DPprior)
+sizes <- c(10, 20, 50, 100, 200)
+logS <- compute_log_stirling(max(sizes))
+row_sizes <- function(j) {
+  x <- logS[j + 1, 2:(j + 1)] / log(10)
+  c(J = j, first = x[1], middle = x[floor(j / 2)], largest = max(x))
+}
+knitr::kable(t(vapply(sizes, row_sizes, numeric(4))), digits = 2,
+             caption = "Base-10 logarithms of positive Stirling numbers.")
+```
+
+There are two limits here. At $J=100$ all the coefficients fit
+within the numerical range, but we can already lose integer precision.
+Above $2^{53}$, double precision no longer represents every successive
+integer. At $J=200$ some of the counts overflow altogether.
+
+### Why taking logarithms is only part of the solution {#why-naive-log-space-fails}
+
+Let $L_{J,k}=\log c(J,k)$, using natural logarithms from here on.
+We represent $\log 0$ by `-Inf`. The two terms in the recurrence
+have logarithms $u=L_{J-1,k-1}$ and $v=\log(J-1)+L_{J-1,k}$ for
+$1\leq k<J$. To obtain $L_{J,k}$ we must add the counts, which
+means evaluating $\log(e^u+e^v)$. Exponentiating $u$ and $v$ directly
+brings back the original problem.
+
+## Adding counts on the log scale {#the-logsumexp-trick}
+
+### Subtracting the larger logarithm {#mathematical-foundation}
+
+For finite $u$ and $v$, factor the larger exponential out of the sum.
+This gives
+$$
+\log(e^u+e^v)=\max(u,v)+\log\{1+\exp(-|u-v|)\}.
+$$
+The remaining exponential lies between zero and one. DPprior uses
+`log1p()` for the second term to keep accuracy when the smaller
+count contributes very little.
+
+### Comparing the two calculations {#implementation-and-verification}
+
+```{r logsumexp-demo}
+u <- c(1000, -1000, 1000, log(0.3))
+v <- c(1000, -1000, -1000, log(0.7))
+data.frame(u, v, direct = log(exp(u) + exp(v)), stable = logsumexp(u, v))
+```
+
+For equal arguments the answer is $u+\log 2$, even when both
+exponentials overflow or both round to zero. With 1000 and $-1000$
+the smaller term makes no difference at the displayed precision.
+In the last row the two probabilities sum to one, so the result
+should be zero up to rounding.
+
+### Adding a whole row {#vectorized-version}
+
+`logsumexp(u, v)` adds corresponding pairs of terms on the log scale.
+R recycles the shorter input. The function `logsumexp_vec(x)`
+returns one value for a nonempty vector. With $m=\max_i x_i$
+finite, it evaluates
+$$
+\log\left(\sum_i e^{x_i}\right)
+=m+\log\left(\sum_i e^{x_i-m}\right).
+$$
+
+```{r logsumexp-vec}
+logsumexp_vec(100:103)
+103 + log(1 + exp(-1) + exp(-2) + exp(-3))
+logsumexp_vec(c(-Inf, -Inf))
+```
+
+The last call adds two zero counts. Both functions return `-Inf`
+when all the terms in a sum are zero. A missing log value propagates
+to the sum containing it.
+
+## Reading the log Stirling table {#computing-the-log-stirling-matrix}
+
+### From the recurrence to matrix indices {#the-algorithm}
+
+`compute_log_stirling(J_max)` accepts integers from 0 through 500.
+The first row corresponds to $J=0$ and the first column to $k=0$.
+The entry for $c(J,k)$ is therefore `logS[J + 1, k + 1]` on the log
+scale. For the small counts below we can safely exponentiate and
+round to recover the integers.
+
+```{r stirling-fundamentals}
+small <- round(exp(logS[1:5, 1:5]))
+dimnames(small) <- list(J = 0:4, k = 0:4)
+small
+```
+
+The diagonal of `logS` consists of zeros because the corresponding
+counts are one. Above the diagonal, `-Inf` represents an impossible
+cycle count. For an interior entry the calculation is
+$$
+L_{J,k}=\mathrm{logsumexp}\bigl(L_{J-1,k-1},
+                    \log(J-1)+L_{J-1,k}\bigr).
+$$
+For $J=4$ and $k=2$, row 4 contains the two terms from the preceding
+permutation size. Columns 2 and 3 in that row refer to one and two
+cycles, respectively.
+
+```{r log-stirling-computation}
+j <- 4
+k <- 2
+value <- logsumexp(logS[j, k], log(j - 1) + logS[j, k + 1])
+c(recursion = exp(value), stored = exp(logS[j + 1, k + 1]))
+validate_stirling(logS, verbose = FALSE)
+```
+
+The check compares the rounded counts at $(4,2)$, $(5,3)$, $(6,3)$
+and $(10,5)$ with 11, 35, 225 and 269325, respectively. It skips
+positions beyond the table. With `J_max < 4` the function returns
+`TRUE` without checking any entries.
+
+### Checking the row totals {#verification-via-row-sums}
+
+The identity $C_J(1)=J!$ gives a second check. For each positive
+$J$ in our table we compare the logarithm of the sum of the counts
+with $\log\Gamma(J+1)$. Summing the entries of `logS` directly
+would give the logarithm of a product.
+
+```{r verify-row-sums}
+row_error <- function(j) {
+  x <- logS[j + 1, 2:(j + 1)]
+  logsumexp_vec(x) - lgamma(j + 1)
+}
+errors <- vapply(1:200, row_error, numeric(1))
+max(abs(errors))
+stopifnot(max(abs(errors)) < 1e-9)
+```
+
+Agreement of the totals cannot detect an interchange of two entries
+within a row. We next check every probability against a calculation
+that avoids the Stirling table.
+
+## From permutations to the Antoniak distribution {#the-antoniak-distribution}
+
+### The count probabilities at fixed concentration {#exact-pmf-of-k_j-alpha}
+
+Given the previous assignments and $\alpha$, site $i$ starts a new
+cluster with probability $\alpha/(\alpha+i-1)$. It joins an existing
+cluster of size $n$ with probability $n/(\alpha+i-1)$ (Blackwell &
+MacQueen, 1973). Consider a particular partition into $k$ clusters
+of sizes $n_1,\ldots,n_k$. Each cluster contributes $\alpha$ when
+its first site arrives, then $1,2,\ldots,n_h-1$ as the other sites
+join cluster $h$. Multiplying gives the probability of this
+particular partition,
+$$
+\frac{\alpha^k}{(\alpha)_J}\prod_{h=1}^k(n_h-1)!.
+$$
+
+A set of $n_h$ labels can be arranged in a single cycle in
+$(n_h-1)!$ ways. The product therefore counts the permutations
+whose cycles have precisely these sets of sites. Summing over all
+partitions with $k$ clusters counts every permutation with $k$
+cycles once. This gives the Antoniak distribution (Antoniak, 1974),
+$$
+\Pr(K_J=k\mid\alpha)
+= c(J,k)\frac{\alpha^k}{(\alpha)_J},
+\qquad k=1,\ldots,J.
+$$
+Here $(\alpha)_J=\Gamma(\alpha+J)/\Gamma(\alpha)$. The polynomial
+identity above shows that the probabilities sum to one.
+
+With three sites and $\alpha=2$, the counts 2, 3 and 1 in the first
+table receive weights 2, 4 and 8, respectively. This gives unnormalized
+masses 4, 12 and 8 and probabilities $1/6$, $1/2$ and $1/3$.
+
+```{r three-sites}
+p3 <- pmf_K_given_alpha(3, alpha = 2, logS = logS)
+p3
+stopifnot(max(abs(p3 - c(0, 1/6, 1/2, 1/3))) < 1e-12)
+```
+
+The leading zero refers to the impossible count $K_3=0$. In general,
+`pmf_K_given_alpha()` and `pmf_K_marginal()` return `J + 1` entries.
+In a target made by `DPprior_target_K()` or in `fit$diagnostics$K$pmf`,
+the probability vector starts at one occupied cluster.
+
+### Normalizing the log weights {#log-space-computation}
+
+For each possible count define $\ell_k=L_{J,k}+k\log\alpha$.
+Subtracting $\log\{(\alpha)_J\}$ would give the log probability.
+DPprior obtains this common term by summing the weights on the
+log scale,
+$$
+\log \Pr(K_J=k\mid\alpha)
+=\ell_k-\log\left(\sum_{h=1}^J e^{\ell_h}\right).
+$$
+We can check this step separately. With 50 sites and $\alpha=2$,
+we compare the two evaluations of the log denominator and compute
+the mean, variance and mode from the probabilities.
+
+```{r antoniak-pmf}
+J <- 50L
+alpha <- 2
+k <- seq_len(J)
+ell <- logS[J + 1, k + 1] + k * log(alpha)
+c(from_weights = logsumexp_vec(ell),
+  from_gamma = lgamma(alpha + J) - lgamma(alpha))
+
+mass <- pmf_K_given_alpha(J, alpha, logS)
+mu <- sum((0:J) * mass)
+v <- sum(((0:J) - mu)^2 * mass)
+c(total = sum(mass), mean = mu, variance = v, sd = sqrt(v),
+  mode = which.max(mass) - 1, two_or_fewer = sum(mass[2:3]))
+```
+
+The mean is about 7.04 and the mode is 7. The probability of one
+or two clusters is only 0.0078.
+
+### Changing the concentration at 50 sites {#visualization}
+
+The first site always starts a cluster. For each subsequent site,
+the probability of starting a cluster increases with $\alpha$.
+Over the range shown below the most probable count increases from
+3 to 18.
+
+```{r fig-antoniak-pmf, echo=FALSE, fig.height=5.7, fig.cap="Conditional probabilities at 50 sites as the concentration increases from 0.5 to 10. Each panel shows counts 1 through 35 on the same scale. The omitted probability is below one in a million in every panel.", fig.alt="Five distributions for concentration 0.5, 1, 2, 5 and 10. Their modes move from 3 to 4, 7, 12 and 18 occupied clusters."}
+library(ggplot2)
+alphas <- c(0.5, 1, 2, 5, 10)
+by_alpha <- do.call(rbind, lapply(alphas, function(a) {
+  p <- pmf_K_given_alpha(J, a, logS)
+  stopifnot(sum(p[37:51]) < 1e-6)
+  data.frame(k = 1:35, probability = p[2:36], concentration = a)
+}))
+by_alpha$concentration <- factor(by_alpha$concentration, levels = alphas,
+                                 labels = paste("alpha =", alphas))
+ggplot(by_alpha, aes(k, probability)) +
+  geom_col(fill = "#26668A", width = 0.8) +
+  facet_grid(rows = vars(concentration)) +
+  scale_x_continuous(breaks = c(1, seq(5, 35, by = 5))) +
+  scale_y_continuous(breaks = c(0, 0.1, 0.2),
+                     expand = expansion(mult = c(0, 0.1))) +
+  labs(x = "Number of occupied clusters", y = "Conditional probability") +
+  theme_minimal(base_size = 12) +
+  theme(strip.text.y = element_text(angle = 0, hjust = 0),
+        panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+```
+
+### Checking the probabilities with a sum of Bernoulli variables {#comparison-with-the-poisson-binomial-representation}
+
+Write $B_i=1$ if site $i$ starts a cluster and 0 otherwise. The
+conditional probability of this event is the same for every history
+of the first $i-1$ assignments. Consequently, given $\alpha$, the
+indicators are independent and
+$$
+K_J=\sum_{i=1}^J B_i,\qquad
+B_i\mid\alpha\sim\mathrm{Bernoulli}(p_i),\qquad
+p_i=\frac{\alpha}{\alpha+i-1}.
+$$
+This is a Poisson-binomial distribution (Arratia et al., 2003,
+Section 5.2). The first success probability is one.
+
+To compute the distribution directly, start with all the mass at
+zero. When adding site $i$, leave a fraction $1-p_i$ at each count
+and move the remaining fraction $p_i$ one place to the right.
+This calculation requires neither Stirling numbers nor simulation.
+
+```{r verify-poisson-binomial}
+p_open <- alpha / (alpha + 0:(J - 1))
+q <- 1
+for (p in p_open) {
+  q <- (1 - p) * c(q, 0) + p * c(0, q)
+}
+max(abs(q - mass))
+stopifnot(max(abs(q - mass)) < 1e-12)
+```
+
+The two evaluations agree to within $10^{-12}$ at every count.
+Simulation answers a related question. How much discrepancy should
+we expect if we estimate the same probabilities from a finite
+number of independent draws?
+
+```{r simulate-count}
+set.seed(123)
+n_sim <- 100000L
+draws <- integer(n_sim)
+for (p in p_open) draws <- draws + rbinom(n_sim, size = 1, prob = p)
+frequency <- tabulate(draws, nbins = J) / n_sim
+difference <- frequency - mass[-1]
+max(abs(difference))
+```
+
+For a count with probability $p$, the Monte Carlo standard error of
+its observed proportion is $\sqrt{p(1-p)/n}$ for $n$ independent
+draws. Thus the same simulation gives different absolute precision
+at different counts.
+
+```{r simulation-error, echo=FALSE, fig.height=3.6, fig.cap="Simulated proportions minus Antoniak probabilities in 100,000 draws at 50 sites and concentration 2. For counts 1 through 18 the bars extend two Monte Carlo standard errors above and below zero for each count separately. They do not give a simultaneous interval.", fig.alt="Differences fluctuate around zero. The largest absolute discrepancies are near the center of the distribution, where the calculated standard errors are largest."}
+mc <- data.frame(k = k, difference = difference,
+                 se = sqrt(mass[-1] * (1 - mass[-1]) / n_sim))
+ggplot(mc[1:18, ], aes(k, 100 * difference)) +
+  geom_hline(yintercept = 0, color = "grey50") +
+  geom_linerange(aes(ymin = -200 * se, ymax = 200 * se),
+                 color = "#A1BFD1", linewidth = 2.1) +
+  geom_point(color = "#164F74", size = 2.5) +
+  scale_x_continuous(breaks = 1:18) +
+  labs(x = "Number of occupied clusters", y = "Difference (percentage points)") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+```
+
+## What can go wrong numerically? {#numerical-stability-analysis}
+
+### Concentration near either limit {#critical-regions}
+
+For fixed $J$, $K_J$ tends to one in probability as $\alpha$
+decreases to zero. As $\alpha$ increases without bound, $K_J$
+tends to $J$. Does a concentration twice the sample size make it likely
+that all 50 sites will occupy different clusters?
+
+```{r stability-analysis}
+at_alpha <- function(a) {
+  p <- pmf_K_given_alpha(J, a, logS)
+  stopifnot(abs(sum(p) - 1) < 1e-12)
+  c(alpha = a, mean = sum((0:J) * p), mode = which.max(p) - 1,
+    first = p[2], last = p[J + 1])
+}
+extremes <- c(0.01, 0.1, 1, 10, 50, 100)
+tab <- t(vapply(extremes, at_alpha, numeric(5)))
+tab <- as.data.frame(tab)
+tab$first <- formatC(tab$first, format = "e", digits = 2)
+tab$last <- formatC(tab$last, format = "e", digits = 2)
+knitr::kable(tab, digits = 2,
+             col.names = c("Concentration", "Mean", "Mode",
+                           "Pr(1 cluster)", "Pr(50 clusters)"))
+```
+
+At $\alpha=100$ the mean is about 41, yet the probability of all
+50 sites occupying different clusters is only about 0.000025.
+A large mean and appreciable probability at the upper endpoint
+are quite different requirements.
+
+### A computed zero and an impossible outcome {#implementation-guards-in-dpprior}
+
+For $1\leq J\leq 500$, supply a single finite positive $\alpha$
+and a table covering at least $J$ units. DPprior checks the
+dimensions and the finiteness of the requested entries. The
+function `log_pmf_K_given_alpha()` subtracts the log denominator
+before exponentiation. By default, `pmf_K_given_alpha()` also
+divides the positive-count entries by their sum after exponentiation.
+`normalize = FALSE` skips only this last adjustment.
+
+Every count between 1 and $J$ has positive probability. Some of
+these probabilities are too small to represent on the original
+scale. To see the distinction, consider a very small $\alpha$.
+
+```{r log-tails}
+tiny <- 1e-10
+indices <- c(1, J + 1)
+data.frame(count = indices - 1,
+           probability = pmf_K_given_alpha(J, tiny, logS)[indices],
+           log_probability = log_pmf_K_given_alpha(J, tiny, logS)[indices])
+```
+
+The first zero is exact. The second arises from rounding a positive
+number whose logarithm is about $-1273$. Taking logs after computing
+the probabilities would lose this distinction.
+
+### Checking the conditional mean {#digamma-function-stability}
+
+Summing the Bernoulli means gives
+$$
+\kappa_J(\alpha)=E(K_J\mid\alpha)
+=\sum_{r=0}^{J-1}\frac{\alpha}{\alpha+r}
+=\alpha\{\psi(\alpha+J)-\psi(\alpha)\},
+$$
+where $\psi$ is the digamma function. The last equality follows
+by summing $\psi(x+1)-\psi(x)=1/x$. The two digamma values can be
+so close that subtracting them loses precision.
+
+```{r digamma-stability}
+concentrations <- c(0.01, 1, 2, 10, 1e20)
+from_pmf <- function(a) sum((0:J) * pmf_K_given_alpha(J, a, logS))
+data.frame(
+  alpha = concentrations,
+  digamma = concentrations * (digamma(concentrations + J) -
+                              digamma(concentrations)),
+  finite_sum = mean_K_given_alpha(J, concentrations),
+  from_pmf = vapply(concentrations, from_pmf, numeric(1))
+)
+```
+
+At $10^{20}$, adding 50 leaves the floating-point value unchanged
+in double precision. The digamma difference is then zero, although
+the mean is almost 50. DPprior evaluates finite sums in $O(J)$
+operations. For $\alpha>J$ it computes the mean as
+$J-\sum_{r=1}^{J-1}r/(\alpha+r)$. If only the first two moments
+are needed, `moments_K_given_alpha()` computes both without a
+Stirling table.
+
+## How much work does the calculation require? {#computational-performance}
+
+### Building and reusing the table {#pre-computation-strategy}
+
+Building a table through $J_{\max}$ requires $O(J_{\max}^2)$
+operations and storage. Once the table is available, the conditional
+probabilities for a single concentration require just one row.
+Changing $\alpha$ changes the weights on its entries.
+
+DPprior keeps the largest table computed in the current R session.
+A request for a larger size builds a new table, and a request for a
+smaller size returns the corresponding square submatrix. The
+following call increases the largest size used in this article from
+200 to 500.
+
+```{r performance}
+elapsed <- system.time(big <- compute_log_stirling(500))[["elapsed"]]
+c(elapsed_ms = 1000 * elapsed, KiB = as.numeric(object.size(big)) / 1024)
+```
+
+In a fresh session the elapsed time includes construction. If a
+500-unit table is already available, the same code times retrieval.
+The size in kibibytes describes the returned R object, excluding
+temporary storage used during construction.
+
+### Timing repeated probability calculations {#pmf-computation-timing}
+
+Suppose we need probabilities at many values of $\alpha$. We can
+supply the same table each time or ask for a table at every call.
+The latter still reuses stored values but has to extract the
+submatrix. We time both approaches with the 500-unit table already
+available. Each entry is the elapsed time per call, in microseconds.
+
+```{r pmf-timing}
+time_calls <- function(fun, n = 100L) {
+  elapsed <- system.time(for (i in seq_len(n)) fun())[["elapsed"]]
+  1e6 * elapsed / n
+}
+time_pair <- function(j) {
+  reuse <- function() pmf_K_given_alpha(j, 2, big)
+  retrieve <- function() pmf_K_given_alpha(j, 2, compute_log_stirling(j))
+  stopifnot(identical(reuse(), retrieve()))
+  c(J = j, reuse = time_calls(reuse), retrieve = time_calls(retrieve))
+}
+timings <- t(vapply(c(50, 100, 200, 300, 500), time_pair, numeric(3)))
+knitr::kable(timings, digits = 1,
+             col.names = c("Sites", "Reuse table", "Request table each time"),
+             caption = "Microseconds per call at concentration 2, 100 calls.")
+```
+
+These timings are for R `r as.character(getRversion())` on
+`r R.version$platform` with DPprior `r as.character(packageVersion("DPprior"))`.
+Processor load, memory allocation and timer resolution affect the
+comparison. For repeated calculations, passing the existing table
+avoids copying the square submatrix. The probabilities agree in
+both cases.
+
+## What changes as the number of sites increases? {#application-effect-of-j-on-the-distribution}
+
+Holding $\alpha$ fixed, the expected number of additional clusters
+when we add one site is $\alpha/(\alpha+J)$. Thus we expect the count
+to increase with $J$, but each new site contributes less to the
+mean than the one before it. At $\alpha=2$ the mean rises from 5.29
+to 9.77 as we go from 20 to 200 sites.
+
+```{r fig-J-effect, echo=FALSE, fig.height=4.5, fig.cap="Conditional count distributions for four designs at concentration 2. Dashed lines mark the means. Counts above 24 have total probability below 0.00001 for each design.", fig.alt="Four panels for 20, 50, 100 and 200 sites. The means increase from 5.29 to 7.04, 8.39 and 9.77, and the distributions spread out."}
+designs <- c(20, 50, 100, 200)
+counts <- do.call(rbind, lapply(designs, function(j) {
+  p <- pmf_K_given_alpha(j, alpha, big)
+  plotted <- seq_len(min(24, j))
+  stopifnot(sum(p[(0:j) > 24]) < 1e-5)
+  data.frame(J = j, k = plotted, probability = p[plotted + 1])
+}))
+means <- data.frame(J = designs,
+                    mean = vapply(designs, mean_K_given_alpha, 0, alpha = alpha))
+ggplot(counts, aes(k, probability)) +
+  geom_col(fill = "#26668A", width = 0.82) +
+  geom_vline(data = means, aes(xintercept = mean), color = "#B74316",
+             linetype = "dashed", linewidth = 0.9) +
+  facet_wrap(~ J, labeller = label_both, ncol = 2) +
+  scale_x_continuous(breaks = c(1, 5, 10, 15, 20, 24)) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.06))) +
+  labs(x = "Number of occupied clusters", y = "Conditional probability") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+```
+
+## Returning to the 50-site trial {#summary}
+
+So far we have varied $J$ or $\alpha$ while holding the other fixed.
+Now suppose $\alpha$ has a Gamma prior with shape $a$ and rate $b$.
+To find the prior probability of $k$ clusters we average the
+conditional probability over that prior, as in Dorazio (2009) and
+Murugiah and Sweeting (2012). The result is
+$$
+p_{a,b}(k)=\int_0^\infty \Pr(K_J=k\mid\alpha)
+                 \frac{b^a}{\Gamma(a)}\alpha^{a-1}e^{-b\alpha}\,d\alpha.
+$$
+
+Choose $a=1.5$ and $b=0.75$ so that $E(\alpha)=2$. We compare
+the probability of at most two occupied clusters under this prior
+with the probability at the same fixed concentration we used
+earlier. The integral is evaluated numerically and checked at a
+second quadrature order.
+
+```{r gamma-mixture}
+mixed <- pmf_K_marginal(50, a = 1.5, b = 0.75, logS = big,
+                        M = 160, M_verify = 320, strict = TRUE)
+c(fixed = sum(mass[2:3]), mixed = sum(mixed[2:3]))
+```
+
+The probability increases from 0.8% to 14.7%. The Gamma prior
+allows small concentrations, at which one or two clusters are
+quite likely. Evaluating the conditional probability at the mean
+concentration misses this part of the calculation. Also, the
+indicators of new clusters share the same random $\alpha$, so their
+conditional independence need not hold after averaging.
+
+The [mathematical overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+examines the corresponding change in the moments. For moment matching,
+DPprior integrates conditional moments directly. We need the count
+probabilities themselves to report an interval or compare an entire
+distribution with a proposed target (Lee, in press, online supplement,
+Appendix A).
+
+## References {#references}
+
+Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+to Bayesian nonparametric problems. *The Annals of Statistics, 2*(6),
+1152–1174. <https://doi.org/10.1214/aos/1176342871>
+
+Arratia, R., Barbour, A. D., & Tavaré, S. (2003). *Logarithmic combinatorial
+structures: A probabilistic approach*. European Mathematical Society.
+
+Blackwell, D., & MacQueen, J. B. (1973). Ferguson distributions via Pólya
+urn schemes. *The Annals of Statistics, 1*(2), 353–355.
+<https://doi.org/10.1214/aos/1176342372>
+
+Dorazio, R. M. (2009). On selecting a prior for the precision parameter of
+Dirichlet process mixture models. *Journal of Statistical Planning and
+Inference, 139*(9), 3384–3390. <https://doi.org/10.1016/j.jspi.2009.03.009>
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
+
+Murugiah, S., & Sweeting, T. (2012). Selecting the precision parameter
+prior in Dirichlet process mixture models. *Journal of Statistical
+Planning and Inference, 142*(7), 1947–1959.
+<https://doi.org/10.1016/j.jspi.2012.02.013>
+
+For other approaches to specifying the prior on $\alpha$, see
+Vicentini and Jermyn's (2025) [discussion of the population weights](https://arxiv.org/abs/2502.00864)
+and Zito, Rigon, and Dunson's (2026) [Stirling-gamma priors](https://doi.org/10.1214/24-BA1463).
+
+## Appendix. Functions for checking a count distribution {#appendix-key-function-reference}
+
+| Function | What to read |
+|:--|:--|
+| `compute_log_stirling(J_max)` | Log counts, with row and column indices offset by one |
+| `validate_stirling(logS)` | Agreement at up to four known entries |
+| `logsumexp(u, v)` | One log sum per pair |
+| `logsumexp_vec(x)` | One log sum for all entries |
+| `pmf_K_given_alpha(J, alpha, logS)` | Conditional probabilities starting at count zero |
+| `log_pmf_K_given_alpha(J, alpha, logS)` | Conditional log probabilities, including small tails |
+| `moments_K_given_alpha(J, alpha)` | Conditional mean and variance |
+| `pmf_K_marginal(J, a, b, logS)` | Count probabilities averaged over a Gamma prior |
+
+The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+for Lee (in press) use DPprior 2.0.0
+([commit 16919d3](https://github.com/joonho112/DPprior/commit/16919d3a36f97cad1d257c3610d9e022ecf0f0ab)).
+The [quick start](https://joonho112.github.io/DPprior/articles/quick-start.html)
+uses the current package. For an interactive comparison, see the
+[Explorer](https://joonho112.github.io/dpprior-explorer/). Record the
+version of each tool when comparing results. Software issues can be
+reported in the [package repository](https://github.com/joonho112/DPprior).

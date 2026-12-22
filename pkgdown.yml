@@ -1,5 +1,5 @@
-pandoc: 3.8.3
-pkgdown: 2.2.1
+pandoc: '3.9'
+pkgdown: 2.2.0
 pkgdown_sha: ~
 articles:
   api-reference: api-reference.html
@@ -14,7 +14,7 @@ articles:
   theory-overview: theory-overview.html
   theory-stirling: theory-stirling.html
   theory-weights: theory-weights.html
-last_built: 2026-08-22T16:02Z
+last_built: 2026-12-21T23:20Z
 urls:
   reference: https://joonho112.github.io/DPprior/reference
   article: https://joonho112.github.io/DPprior/articles

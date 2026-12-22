@@ -1,0 +1,704 @@
+---
+title: "Dual-Anchor calibration for cluster counts and population weights"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Compare priors for a trial with 50 sites. How much does the expected
+  cluster count change when we reduce the chance that a site belongs
+  to a component with more than half the population weight?
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Dual-Anchor calibration for cluster counts and population weights}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 3.8, out.width = "100%",
+                      dpi = 130)
+options(width = 78)
+```
+
+## Could most sites belong to one group? {#overview}
+
+Five clusters in a trial with 50 sites might bring to mind five
+groups of ten. A group of 46 sites and four groups of one would
+give the same count. How much weight does our prior give to large
+components?
+
+Consider a site drawn at random from the population the trial represents.
+How likely is it to belong to a group accounting for more than half
+the population? Under the prior we fit below, the chance is nearly one
+in two. If this seems too high, how much are we willing to change our
+initial judgment about the count?
+
+We use the example in Lee (in press, *Worked Example, Software, and
+Reporting*). We refit the priors with DPprior 3.0.0. The original
+[replication guide](https://joonho112.github.io/DPprior-paper-replication/)
+uses DPprior 2.0.0
+([commit 16919d3](https://github.com/joonho112/DPprior/commit/16919d3a36f97cad1d257c3610d9e022ecf0f0ab)).
+
+## What follows from the count judgment? {#the-hidden-problem-unintended-weight-priors}
+
+### A prior for 50 sites {#what-k-only-calibration-misses}
+
+Let $K_{50}$ count the mixture components occupied by the 50 sites.
+Sites in the same component can have different treatment effects.
+We specify a mean of five clusters and a variance of ten, the variance
+given by `confidence = "medium"` at this mean. The
+[applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+discusses other ways to express uncertainty.
+
+```{r count-fit}
+library(DPprior)
+target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)
+count <- DPprior_fit(50, target_K = target, method = "A2-MN", M = 160)
+fields <- c("status", "scope", "complete", "verified", "usable")
+state <- function(fit) as.data.frame(fit)[fields]
+state(count)
+```
+
+The fit includes diagnostics. Before considering the prior for the
+main analysis we require scope `"verified"` and three true flags.
+We also compare the implied moments with the ones we specified.
+
+```{r count-comparison}
+checked <- function(fit, scope = "verified") {
+  d <- state(fit)
+  isTRUE(d$scope == scope && d$complete && d$verified && d$usable)
+}
+stopifnot(checked(count))
+moments <- function(x) unlist(x[c("mean", "variance")])
+rbind(target = moments(count$target$K$implied),
+      fitted = moments(count$achieved$K))
+```
+
+Write $W_{\mathrm{SB}}$ for the population share of the component
+containing a randomly drawn site. The subscript denotes a *size-biased*
+draw. A component with twice the population share is twice as likely to
+contain the site. We will use $S(t)=\Pr(W_{\mathrm{SB}}>t)$.
+
+```{r count-tails}
+tail_prob <- function(fit, t) {
+  prob_wsb_exceeds(t, a = fit$parameters$a, b = fit$parameters$b)
+}
+tail_prob(count, c(0.3, 0.5, 0.9))
+```
+
+Both count moments agree with their targets. Yet the probability that
+a randomly drawn site belongs to a component accounting for more than
+half the population is 0.497. Even for a component accounting for more
+than 90% of the population, the probability is 0.200. Neither calculation
+gives the probability that more than 25 of the 50 trial sites fall in
+the same cluster. That question concerns sample cluster sizes.
+
+For comparison, a variance of eight at the same mean gives
+$S(0.5)=0.481$ to three decimal places. We keep the variance at ten
+for the rest of the example.
+
+```{r narrower}
+narrower <- DPprior_fit(50, mu_K = 5, var_K = 8, M = 160)
+stopifnot(checked(narrower))
+tail_prob(narrower, 0.5)
+```
+
+### Why the count and the weights move together {#why-does-this-happen}
+
+In a Dirichlet process mixture, the same concentration parameter
+$\alpha$ affects both quantities. At fixed $\alpha$,
+$$
+E(K_J\mid\alpha) = 1+\sum_{i=1}^{J-1}\frac{\alpha}{\alpha+i},
+\qquad E(W_{\mathrm{SB}}\mid\alpha)=\frac{1}{1+\alpha}.
+$$
+The first site starts a cluster. As $\alpha$ increases, subsequent sites
+are more likely to start new clusters, while the average share of a
+random site's component decreases. At $\alpha=1$ the expected count for
+50 sites is about 4.50 and the expected share is one half.
+
+The approximation $1+\alpha\log J$ to the expected count helps obtain
+starting values. The calibration uses the finite sum and averages over
+a Gamma prior for $\alpha$ with shape $a$ and rate $b$. Substituting the
+mean $a/b$ for $\alpha$ would generally give different answers.
+
+```{r conditional-tails, echo=FALSE, fig.cap="Probability that a randomly drawn site belongs to a component with population share greater than t, at three fixed concentrations.", fig.alt="At a share of one half, the three curves give probabilities of about 0.71, 0.50 and 0.25 for concentrations 0.5, 1 and 2."}
+t <- seq(0, 1, length.out = 301)
+alpha <- c(0.5, 1, 2)
+ink <- c("#145B79", "#AA491D", "#4A466C")
+par(mar = c(4.1, 4.4, 0.7, 0.9), las = 1, mgp = c(2.7, 0.8, 0))
+matplot(t, outer(1 - t, alpha, "^"), type = "l", lty = 1:3,
+        col = ink, lwd = 2.4, xlab = "Population share, t",
+        ylab = "Probability of exceeding t", bty = "l")
+abline(v = 0.5, lty = 3, col = "grey55")
+points(rep(0.5, 3), 0.5^alpha, col = ink, pch = 19)
+legend("topright", legend = paste("Concentration", alpha),
+       col = ink, lty = 1:3, lwd = 2.4, bty = "n", cex = 0.93)
+```
+
+## Which population share matters? {#understanding-weight-distributions}
+
+### The first weight and the largest weight {#stick-breaking-weights-refresher}
+
+In Sethuraman's (1994) construction, the random mixing distribution
+is $G=\sum_h w_h\delta_{\theta_h}$. Given $\alpha$, draw independent
+fractions $v_h$ from a $\mathrm{Beta}(1,\alpha)$ distribution and set
+$$
+w_1=v_1,\qquad w_h=v_h\prod_{\ell<h}(1-v_\ell),\quad h\ge 2.
+$$
+These weights, in size-biased order, have the $\mathrm{GEM}(\alpha)$
+distribution. The first weight $w_1$ has the same distribution as
+$W_{\mathrm{SB}}$. A later component can be larger.
+
+If we ask whether *any* component accounts for more than half the
+population, we need the largest weight, $W_{\max}=\max_h w_h$.
+
+```{r largest}
+a <- count$parameters$a
+b <- count$parameters$b
+largest <- prob_wmax_exceeds(0.5, a = a, b = b)
+stopifnot(largest$status == "converged", largest$verified,
+          largest$estimate_usable)
+c(random_site = tail_prob(count, 0.5), any_component = largest$estimate)
+```
+
+The chance that such a component exists is about 0.642. Even when it
+exists, a randomly chosen site can fall outside it. This accounts for
+the smaller probability of 0.497.
+
+### The share seen by a randomly drawn site {#anchor-2a-the-first-stick-breaking-weight-w_1}
+
+The curves above follow from $\Pr(W_{\mathrm{SB}}>t\mid\alpha) =
+(1-t)^\alpha$. Averaging over the Gamma prior gives, for $0<t<1$,
+$$
+S(t)=\left\{\frac{b}{b-\log(1-t)}\right\}^{a}.
+$$
+The cumulative probability through $t$ is $1-S(t)$. Solving for the
+share below which a fraction $u$ of draws fall gives the quantile
+$Q(u)=1-\exp\{b[1-(1-u)^{-1/a}]\}$ for $0<u<1$. Vicentini and
+Jermyn (2025, Appendix A) derive the marginal distribution.
+
+```{r weight-quantiles}
+quantile_w1(c(0.5, 0.9), a, b)
+```
+
+The median share is close to half. The 90th percentile is about 0.988,
+so a group covering almost the whole population is quite plausible
+under this prior.
+
+### Would two sites share a component? {#related-diagnostic-co-clustering-probability-rho}
+
+Given the population weights, two independent draws share a component
+with probability $\rho=\sum_h w_h^2$. To see the connection, first draw
+one site. The probability that a second site joins it equals the weight
+of the first site's component. Averaging over that first draw gives
+$\rho$. Thus $\rho$ and $W_{\mathrm{SB}}$ have the same mean.
+
+```{r pair}
+rbind(site = c(mean = mean_w1(a, b, M = 160), var = var_w1(a, b, M = 160)),
+      pair = c(mean = mean_rho(a, b, M = 160), var = var_rho(a, b, M = 160)))
+```
+
+Both means are about 0.518. The variances differ because $W_{\mathrm{SB}}$
+also varies with which component the first site occupies. At fixed
+$\alpha$, $E(\rho\mid\alpha)=1/(1+\alpha)$ and
+$\mathrm{Var}(\rho\mid\alpha)=2\alpha/[(1+\alpha)^2(2+\alpha)(3+\alpha)]$.
+The table averages over the prior on $\alpha$. Each marginal variance
+includes the variation in its conditional mean.
+
+## How much should the count change? {#the-dual-anchor-framework}
+
+### A preference or a limit? {#the-core-idea}
+
+Suppose we would prefer a probability of 0.25 that a randomly chosen
+site belongs to a component with more than half the population weight.
+Would we accept 0.35 if it let us retain more of our judgment about the
+count? If so, a *soft* target lets us examine the compromise. If we
+require $S(0.5)\le 0.25$, a *hard* constraint lets us examine the cost
+of meeting that requirement. Lee considers both, using the hard
+constraint for a separate sensitivity analysis.
+
+### What stays fixed across comparisons? {#fixed-input-derived-scaling}
+
+We start with two Gamma parameters and two count moments to match. If
+the moments identify the parameters locally, moving the weight probability
+even a little generally changes at least one moment. Let $m$ and $v$
+denote the fitted mean and variance of $K_{50}$. Here the loss for
+departing from the count judgment is
+$$
+D_K=\left(\frac{m-5}{5}\right)^2+\left(\frac{v-10}{10}\right)^2.
+$$
+An increase of one cluster in the mean contributes as much as a change
+of two in the variance. For other targets, each denominator is the
+larger of one and the absolute value of that target. The denominators
+stay fixed throughout the comparison.
+
+### How much weight to give the count {#the-role-of-lambda-in-soft-mode}
+
+The soft fit seeks to minimize
+$$
+\lambda D_K+(1-\lambda)\{S(0.5)-0.25\}^2,\qquad 0<\lambda\le 1.
+$$
+At $\lambda=0.5$ the two losses have equal coefficients. Larger values
+give more weight to the count and smaller values to the weight target.
+At one, the function checks the original count fit without optimizing
+again. No value guarantees the target probability. The hard fit instead
+seeks the smallest $D_K$ subject to the inequality and takes no
+`lambda` argument.
+
+## Compare adjustments to the same count fit {#using-the-dual-anchor-apis}
+
+Both adjustments start from the original, complete, verified and usable
+A2 count fit. A deliberate `"fit_only"` request can also supply this
+starting point if all three flags are true. A failed diagnostic request
+or a previous adjustment, even one at $\lambda=1$, cannot. Before using
+the count prior itself in a model, repeat a `"fit_only"` fit with
+diagnostics.
+
+We use 160 quadrature nodes for fitting and an independent check at
+320, as in Lee's example. A lower order can fail the check even when
+the optimizer converges.
+
+### Require a probability of at most 0.25 {#basic-usage-verified-probability-inequality}
+
+The default upper limit in `DPprior_dual_hard()` is 0.30. We supply the
+study's limit of 0.25 explicitly.
+
+```{r hard}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.25)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160, M_verify = 320)
+state(hard)
+stopifnot(checked(hard, "sensitivity_only"), hard$constraint$satisfied)
+hard$constraint[c("satisfied", "active", "residual")]
+hard$constraint$tolerance$effective
+```
+
+The residual is the fitted probability minus 0.25. It is essentially
+zero, within the tolerance of $1.25\times 10^{-6}$. The constraint
+is active, so the fit has status `"boundary"`. The Gamma parameters
+are inside the search limits. The scope `"sensitivity_only"` limits
+the use of this fit to examining how the weight restriction changes
+the prior and the results of the analysis.
+
+### Treat 0.25 as a preference {#comparing-hard-and-soft-semantics}
+
+```{r soft}
+goal <- list(metric = "wsb_tail", threshold = 0.5,
+             relation = "target", value = 0.25)
+soft <- DPprior_dual_soft(count, target = goal, lambda = 0.5,
+                          M_fit = 160, M_verify = 320)
+state(soft)
+stopifnot(checked(soft))
+soft$tradeoff[c("K_loss", "weight_loss", "total_loss")]
+```
+
+The soft fit records the two losses and their weighted sum. The scales
+are in `soft$tradeoff$scales` and `soft$computation$scaling`. Only the
+hard fit checks an inequality. For a soft fit, `M` can replace `M_fit`
+if supplied by name. Supply just one of these arguments.
+
+```{r compare}
+describe <- function(fit) {
+  c(shape = fit$parameters$a, rate = fit$parameters$b,
+    moments(fit$achieved$K), S50 = tail_prob(fit, 0.5),
+    S90 = tail_prob(fit, 0.9))
+}
+round(rbind(count = describe(count), soft = describe(soft),
+            hard = describe(hard)), 3)
+```
+
+The soft adjustment lowers $S(0.5)$ from 0.497 to 0.439 and raises
+the expected count by about half a cluster. The hard limit lowers it
+to 0.250 and raises the expected count by nearly two and a half
+clusters. The last column shows how often a randomly drawn site belongs
+to a component with more than 90% of the population weight.
+
+```{r count-weight-comparison, echo=FALSE, fig.height=3.9, fig.cap="Prior probabilities for the occupied count among 50 sites (left) and the share of a random site's component (right). Counts above 20 have total probability below 0.001 for each prior. The vertical line marks a population share of one half.", fig.alt="Under the hard limit the count distribution shifts to the right and the size-biased tail drops. The soft fit at lambda 0.5 falls between the original count fit and the hard fit."}
+fits <- list(Count = count, `Soft (0.5)` = soft, Hard = hard)
+logS <- compute_log_stirling(50)
+count_probs <- function(fit) {
+  p <- pmf_K_marginal(50, fit$parameters$a, fit$parameters$b, logS,
+                      M = 160, M_verify = 320, strict = TRUE)
+  stopifnot(length(p) == 51, p[1] == 0, sum(p[22:51]) < 0.001,
+            abs(sum((0:50) * p) - fit$achieved$K$mean) < 1e-6)
+  p[(1:20) + 1L]
+}
+counts <- sapply(fits, count_probs)
+tails <- sapply(fits, tail_prob, t = t)
+par(mfrow = c(1, 2), mar = c(4.2, 4.2, 1, 0.8), las = 1,
+    mgp = c(2.75, 0.7, 0), cex = 0.91)
+matplot(1:20, counts, type = "o", pch = c(16, 17, 1), lty = 1:3,
+        lwd = 1.6, col = ink, xlab = "Occupied clusters",
+        ylab = "Probability", bty = "l")
+legend("topright", names(fits), col = ink, lty = 1:3, lwd = 1.8,
+       pch = c(16, 17, 1), bty = "n", cex = 0.91)
+matplot(t, tails, type = "l", lty = 1:3, col = ink, lwd = 2.4,
+        xlab = "Population share, t", ylab = "Probability of exceeding t",
+        bty = "l")
+abline(v = 0.5, col = "grey55", lty = 3)
+points(rep(0.5, 3), sapply(fits, tail_prob, t = 0.5),
+       col = ink, pch = c(16, 17, 1))
+```
+
+### Limit the 90th percentile {#alternative-hard-constraint-quantile}
+
+Suppose instead that in nine draws out of ten the site's component
+should account for at most 60% of the population. This places an upper
+limit on a quantile.
+
+```{r quantile}
+q_limit <- list(metric = "wsb_quantile", probability = 0.9,
+                relation = "<=", bound = 0.6)
+q_fit <- DPprior_dual_hard(count, q_limit, M = 160, M_verify = 320)
+stopifnot(checked(q_fit, "sensitivity_only"), q_fit$constraint$satisfied)
+c(quantile = q_fit$achieved$weight$value, mean_K = q_fit$achieved$K$mean)
+```
+
+Meeting this limit would raise the expected count to about 8.57.
+We would need to be comfortable with that change even for a
+sensitivity analysis.
+
+### Specify a mean share {#alternative-soft-target-mean}
+
+Suppose the judgment concerns the average share, with 0.35 as a
+preferred value. For illustration we give the count a coefficient of
+0.6 in the loss.
+
+```{r mean-share}
+mean_goal <- list(metric = "wsb_mean", relation = "target", value = 0.35)
+mean_fit <- DPprior_dual_soft(count, mean_goal, lambda = 0.6,
+                              M_fit = 160, M_verify = 320)
+stopifnot(checked(mean_fit))
+c(share = mean_fit$achieved$weight$value, mean_K = mean_fit$achieved$K$mean)
+```
+
+The expected share moves only from 0.518 to 0.496. The fitted
+mean share remains far above the preferred value of 0.35.
+
+## What judgment can we elicit? {#elicitation-questions-for-weight-anchors}
+
+### Start with one site {#for-w_1-size-biased-weight}
+
+Imagine drawing a site from the population and identifying the component
+it belongs to. What fraction of sites would we expect in that component?
+Would we be surprised if it included more than half the population?
+The first question concerns the mean share. For the second we need a
+probability as well as a cutoff on the share.
+
+### Start with a pair of sites {#for-rho-co-clustering-probability}
+
+An investigator may find it easier to judge how often two independent
+draws would belong to the same component. A probability of 0.20 for
+this event gives a target of 0.20 for $E(W_{\mathrm{SB}})$. The same
+argument would fail for a judgment about the median of $\rho$.
+
+### Translate the statement into a target {#translation-examples}
+
+| Judgment about the population | Specification |
+|:---|:---|
+| The median share of a random site's component is at most 0.25. | Hard `wsb_quantile` with `probability = 0.5`, `relation = "<="` and `bound = 0.25`. |
+| The chance that a random site's component accounts for more than half the population is at most 0.20. | Hard `wsb_tail` with `threshold = 0.5`, `relation = "<="` and `bound = 0.20`. |
+| Two randomly drawn sites have about a 0.20 chance of belonging to the same component. | Soft `wsb_mean` with `relation = "target"` and `value = 0.20`. |
+
+These are alternative judgments. Neither adjustment fits a distribution
+for $\rho$ directly. A soft one-sided target, such as `relation = "at_most"`,
+penalizes only departures on the undesired side. It still allows departures.
+
+## What can a short grid tell us? {#exploring-the-trade-off-lambda-sensitivity}
+
+Lee's example uses 0.40 to decide whether to reconsider the count prior.
+The probability of 0.497 exceeds this threshold. Suppose we first try
+five values of $\lambda$, keeping the soft target at 0.25.
+
+```{r short-grid}
+compare <- function(grid) {
+  compute_tradeoff_curve(
+    J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
+    lambda_seq = grid, M = 160, M_verify = 320,
+    allow_approximate = TRUE, verbose = FALSE
+  )
+}
+short <- compare(c(0.10, 0.20, 0.40, 0.60, 1))
+short[c("lambda", "mu_K", "var_K", "achieved_weight", "verified", "usable")]
+```
+
+Here `mu_K` and `var_K` are the **fitted** count moments, and
+`achieved_weight` is $S(0.5)$. At $\lambda=0.40$ this probability is
+about 0.421. At $\lambda=0.20$ it is 0.369, at the cost of raising the
+expected count to 6.17. Could we get below 0.40 with a smaller change
+to the count? The short grid skips the values in between.
+
+All five fits pass the numerical checks. For example, the fit at
+$\lambda=0.40$ has scope `"verified"` and both flags are true, yet its
+probability exceeds 0.40. We use `allow_approximate = TRUE` to keep
+unsuccessful candidates available for inspection. Below, `interior()`
+checks each stored fit before we apply the study criterion.
+
+The function fits the same count target internally and evaluates
+$\lambda$ from largest to smallest. A verified, usable solution can
+supply starting values for the next fit. The table lists the results
+in increasing order. Changing the grid can change the starting
+values. Fitting $\lambda=0.30$ on its own can do so as well. Here the
+single fit and the fit on the full grid give the same probability
+to four decimal places, but their Gamma shapes differ by about
+0.000009. We retain the fit from the full grid.
+The default grid has ten points from 0.1 through 1. No grid selects
+a prior automatically.
+
+## Which prior would we use? {#practical-recommendations}
+
+### Set the rule before fitting the outcome model {#when-to-use-dual-anchor-calibration}
+
+Lee's rule retains the checked count prior if $S(0.5)\le 0.40$.
+Otherwise it calls for a prespecified grid of 29 soft fits. The choice of 0.40 reflects a judgment about
+this example. Another study might tolerate a higher probability, or
+might have little basis for specifying a weight target. In particular,
+when the data say little about the weights, it is worth examining how
+the conclusions change under several plausible priors.
+
+### Separate the decision from the sensitivity analysis {#choosing-hard-or-soft-mode}
+
+The soft target of 0.25 guides the search. The threshold of 0.40
+determines which solutions we will consider. Among those that qualify,
+the study takes the largest $\lambda$, giving as much weight as the grid
+allows to the original count judgment. The hard fit at 0.25 answers a
+separate question about what enforcing that limit would cost.
+
+### Apply the rule to all 29 candidates {#choosing-lambda-in-soft-mode}
+
+We now refit the full grid from Lee's online supplement, Appendix G.
+The replication code allows $10^{-10}$ for numerical comparisons with
+0.40. We compare unrounded probabilities. The first check below confirms
+that we need the grid in this example.
+
+```{r study-grid}
+cutoff <- 0.40 + 1e-10
+stopifnot(tail_prob(count, 0.5) > cutoff)
+grid <- c((1:20) / 100, 0.25, 0.30, (4:10) / 10)
+path <- compare(grid)
+stopifnot(nrow(path) == 29, !anyDuplicated(path$point_id))
+candidates <- attr(path, "fits")
+```
+
+The study excludes unverified solutions, parameter estimates on a
+search limit and Gamma priors close to a point mass. The last check
+uses the coefficient of variation of $\alpha$, $1/\sqrt{a}$. Values
+below 0.01 are too small under this rule. We look up each fit by its
+`point_id` so the match survives a change in row order.
+
+```{r candidate-checks}
+interior <- function(fit) {
+  if (is.null(fit) || !checked(fit) || fit$status != "converged") {
+    return(FALSE)
+  }
+  theta <- c(fit$parameters$a, fit$parameters$b)
+  if (length(theta) != 2 || any(!is.finite(theta)) || any(theta <= 0)) {
+    return(FALSE)
+  }
+  settings <- fit$computation$request$controls
+  limits <- settings$log_bounds
+  gap <- min(log(theta) - limits[1], limits[2] - log(theta))
+  isTRUE(fit$verification$passed && gap > settings$boundary_tol &&
+         1 / sqrt(theta[1]) >= 0.01)
+}
+ok <- vapply(path$point_id, function(id) interior(candidates[[id]]),
+             logical(1), USE.NAMES = FALSE)
+eligible <- ok & is.finite(path$achieved_weight) &
+  path$achieved_weight <= cutoff
+c(examined = nrow(path), passed_checks = sum(ok), eligible = sum(eligible))
+```
+
+An approximate fit may appear in the table for inspection. Failed
+points also retain their rows. For a failed point, the corresponding
+entry in `attr(path, "conditions")` records the problem. If no candidate
+qualifies, the study rule calls for reporting the conflict and stopping
+before fitting the outcome model.
+
+```{r choose}
+primary <- NULL
+if (!any(eligible)) stop("No prior on the grid met the study criteria.")
+best <- which(eligible & path$lambda == max(path$lambda[eligible]))
+stopifnot(length(best) == 1)
+primary <- candidates[[path$point_id[best]]]
+path[path$lambda %in% c(0.25, 0.30, 0.40),
+     c("lambda", "mu_K", "var_K", "achieved_weight")]
+```
+
+All 29 candidates passed the numerical and boundary checks, and 22 met
+the probability criterion. The largest eligible $\lambda$ was 0.30.
+At this value $S(0.5)=0.398370$ to six decimal places. The next larger
+value, 0.40, gives 0.420639. Including 0.30 in the grid let us retain
+more of the original count judgment. The comparison concerns these
+grid points. A numerical search does not establish a global optimum.
+
+```{r frontier, echo=FALSE, fig.height=4.2, fig.cap="Each point represents one soft fit for the 50 sites. The dashed line marks the study criterion of 0.40. The dotted line marks the soft target of 0.25. The filled circle identifies the selected fit. Labels give the coefficient on the count loss.", fig.alt="Across 29 fitted priors the probability falls as the expected count rises. The probability is just below 0.40 at lambda 0.30 and just above it at lambda 0.40. No candidate reaches 0.25."}
+stopifnot(all(ok), sum(eligible) == 22, path$lambda[best] == 0.30)
+par(mar = c(4.2, 4.7, 0.7, 0.7), las = 1, mgp = c(2.8, 0.8, 0))
+x <- path$mu_K
+y <- path$achieved_weight
+plot(x, y, xlim = c(4.92, 7.6), ylim = c(0.225, 0.525),
+     xlab = "Expected number of clusters among 50 sites",
+     ylab = "Probability of a share above one half", bty = "l", type = "n")
+abline(h = c(0.4, 0.25), lty = c(2, 3), col = "grey45")
+lines(x, y, col = "grey65")
+points(x, y, pch = 21, bg = "white", col = ink[1], lwd = 1.4)
+points(x[best], y[best], pch = 21, bg = ink[2], col = ink[2], cex = 1.5)
+ids <- match(c(1, 0.40, 0.30, 0.01), path$lambda)
+text(x[ids], y[ids], labels = c("1.00", "0.40", "0.30", "0.01"),
+     pos = c(3, 3, 1, 4), offset = 0.55, cex = 0.9)
+```
+
+### Would a limit on the largest weight give the same answer? {#choosing-a-supported-weight-estimand}
+
+The selected fit gives a probability below 0.40 for the site we draw.
+For the probability that *some* component exceeds half the population,
+the analytic bounds are wider.
+
+```{r bounds}
+limits_for <- function(t) {
+  z <- wmax_tail_bounds(t, a = primary$parameters$a, b = primary$parameters$b)
+  c(lower = z$lower_bound, upper = z$upper_bound)
+}
+rbind(half = limits_for(0.5), nine_tenths = limits_for(0.9))
+```
+
+The bounds at one half run from about 0.398 to 0.797. They leave open
+whether the largest weight exceeds one half with probability above 0.40.
+Here a checked numerical estimate resolves the question.
+
+```{r largest-selected}
+any_large <- prob_wmax_exceeds(0.5, a = primary$parameters$a,
+                               b = primary$parameters$b)
+stopifnot(any_large$status == "converged", any_large$verified,
+          any_large$estimate_usable)
+any_large$estimate
+```
+
+The probability is about 0.546. For a requirement on the largest
+weight, `metric = "wmax_tail_upper"` uses the analytic upper bound.
+A hard upper limit met by this bound also holds for the probability.
+If the bound exceeds the limit, the probability might still satisfy it.
+For $0<t<0.5$ the default `prob_wmax_exceeds()` calculation gives
+only bounds.
+
+## When a stricter limit reaches the edge of the search {#checking-a-demanding-constraint}
+
+Suppose the investigators require $S(0.5)\le 0.05$. A small residual
+would tell us little about whether the Gamma prior was well determined.
+
+```{r demanding}
+tight <- limit
+tight$bound <- 0.05
+attempt <- tryCatch(
+  DPprior_dual_hard(count, tight, M = 160, M_verify = 320),
+  dpprior_dual_numerical_error = function(e) {
+    if (is.null(e$result)) stop(e)
+    e$result
+  }
+)
+state(attempt)
+if (!is.null(attempt$parameters)) {
+  c(residual = attempt$constraint$residual,
+    log_shape = log(attempt$parameters$a),
+    cv = 1 / sqrt(attempt$parameters$a))
+}
+```
+
+In this calculation the residual is close to zero, but the log shape
+reaches its upper search limit of 15. The coefficient of variation is
+about 0.00055. The scope is `"boundary_review"` and the fit is unusable.
+This differs from the active constraint at 0.25, where both log
+parameters were inside the limits.
+
+If the search fails to find a solution, that alone leaves feasibility
+unresolved. Check the limits and any result returned with the error
+before repeating the calculation. The investigators might reconsider
+how strongly they hold the count judgment or whether a preference
+would suffice. A change to either judgment needs a substantive reason.
+
+## Reporting the choice for the trial {#summary}
+
+```{r final-comparison}
+round(rbind(count = describe(count), selected = describe(primary),
+            sensitivity = describe(hard)), 4)
+```
+
+How often would the 50 sites occupy at most two clusters? The soft
+fit verifies the count moments and the weight calculation. It does
+not compute the probabilities for each possible count. To answer
+this additional question, we run diagnostics on the selected fit.
+
+```{r selected-count-probability}
+selected_check <- DPprior_diagnostics(primary)
+stopifnot(checked(selected_check), selected_check$diagnostics$K$verified)
+c(original = sum(count$diagnostics$K$pmf[1:2]),
+  selected = sum(selected_check$diagnostics$K$pmf[1:2]))
+```
+
+The first two entries give the probabilities of one and two clusters.
+Their sum falls from about 0.243 to 0.129. We calculated these
+probabilities after choosing the prior. They played no role in the
+choice of $\lambda$.
+
+For this hypothetical trial we could report the comparison in a
+methods section.
+
+> For 50 sites we specified a prior mean of five occupied clusters
+> and a variance of ten. Under the fitted prior a randomly drawn site
+> had probability 0.497 of belonging to a component with more than
+> half the population weight. We therefore applied our prespecified
+> criterion of 0.40. Of 29 fits, 22 met this criterion and passed
+> the numerical checks. We chose the largest eligible coefficient
+> on the count loss, 0.30. The selected Gamma prior for the concentration
+> had shape 2.3158 and rate 1.4204. The probability fell to 0.398,
+> short of the desired reduction to 0.25. The expected count rose to
+> 5.884 and its variance fell to 9.738. In a separate sensitivity
+> analysis, enforcing the limit of 0.25 raised the expected count to
+> 7.488.
+
+We would use `primary$parameters$a` and `primary$parameters$b` at full
+precision in the outcome model. The probability criterion concerns
+the prior. It places no corresponding restriction on posterior weights
+or on the largest cluster observed among the 50 sites.
+
+## Reading an earlier equality-loss fit {#historical-equality-loss-fits}
+
+The deprecated `DPprior_dual()` penalizes departures on both sides of
+a target. The following historical call issues a warning. Its adaptive
+scaling can give a different answer from a current soft fit at the same
+$\lambda$.
+
+```{r historical}
+legacy <- DPprior_dual(
+  count, M = 160, lambda = 0.7, loss_type = "adaptive",
+  w1_target = list(prob = list(threshold = 0.5, value = 0.25))
+)
+state(legacy)
+```
+
+The scope is `"history_only"`. Even a successful optimization under the
+old loss cannot verify an inequality. Retain the original method and
+settings to reproduce an earlier analysis. For new work, return to the
+count fit and specify the intended comparison.
+
+## Related analyses {#whats-next}
+
+The [diagnostics article](https://joonho112.github.io/DPprior/articles/diagnostics.html)
+examines what a fitted prior implies. The
+[case studies](https://joonho112.github.io/DPprior/articles/case-studies.html)
+consider other designs. The
+[theory overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+develops the count calculations.
+
+## References {#references}
+
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
+
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
+*Statistica Sinica*, 4(2), 639–650.
+
+Vicentini, C., & Jermyn, I. H. (2025). Prior selection for the precision
+parameter of Dirichlet process mixtures.
+[arXiv:2502.00864](https://doi.org/10.48550/arXiv.2502.00864).

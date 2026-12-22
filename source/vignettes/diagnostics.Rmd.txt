@@ -1,0 +1,403 @@
+---
+title: "What does the fitted prior imply?"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Check a prior against the investigators' expectations for a 50-site
+  trial. Distinguish a warning about population shares from a failed
+  calculation and examine the cost of imposing a weight constraint.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{What does the fitted prior imply?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.3,
+                      fig.height = 4.4, out.width = "100%", fig.align = "center")
+```
+
+## A prior that passes the numerical checks {#overview}
+
+In a trial with 50 sites, suppose we expect about five clusters of sites
+with similar effects. We have agreed on a variance of eight for the
+number of occupied clusters. We also think it unlikely that a randomly
+drawn site will belong to a component accounting for more than half the
+population of sites. Do these judgments agree?
+
+We use DPprior 3.0.0. The variance of eight is a choice for this example.
+Lee (in press) uses ten in the worked example. For that analysis, see the
+[replication guide for version 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
+
+## What five clusters can mean {#why-diagnostics-matter}
+
+### Two allocations of 50 sites {#the-blind-spot-in-prior-elicitation}
+
+Five groups of ten sites and five groups of sizes 30, 8, 6, 4 and 2
+give the same count. Investigators who expected the first allocation
+might be surprised by the second.
+
+[]{#the-unintended-prior-problem}
+The component weights describe shares of a population from which sites
+are drawn. The observed allocation also depends on which 50 sites happen
+to be drawn. Even with the weights fixed, the observed counts can vary.
+
+[]{#why-this-matters-in-practice}
+A prior on the concentration parameter $\alpha$ has implications for
+both quantities. Checking how closely we matched the count moments
+answers only part of the investigators' question.
+
+## Did we fit the proposed count distribution? {#the-complete-diagnostic-suite}
+
+### Requested and achieved moments {#automatic-diagnostics-during-fitting}
+
+We ask for the first two moments of $K_{50}$, the number of occupied
+clusters. This leaves the individual count probabilities unspecified.
+
+```{r count-fit}
+library(DPprior)
+target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 8)
+fit <- DPprior_fit(J = 50, target_K = target)
+state <- function(x) {
+  as.data.frame(x)[c("status", "scope", "complete", "verified", "usable")]
+}
+state(fit)
+pair <- function(x) unlist(x[c("mean", "variance")])
+rbind(requested = pair(fit$target$K$implied),
+      achieved = pair(fit$achieved$K),
+      difference = pair(fit$residuals$K))
+```
+
+The differences are less than $10^{-10}$ in absolute value. The fitted
+prior gives the desired mean and variance at 50 sites. The status
+describes how fitting ended. The scope tells us what was checked.
+
+### What a separate call checks {#post-hoc-diagnostic-computation}
+
+To see why scope matters, omit the diagnostics and compute them later.
+
+```{r separate-check}
+calibration <- DPprior_fit(50, target_K = target, check_diagnostics = FALSE)
+diagnosis <- DPprior_diagnostics(calibration)
+rbind(count_fit = state(calibration), new_diagnostics = state(diagnosis))
+```
+
+The diagnostics pass their checks. The original object still has
+scope `"fit_only"`. When we intend to use the count prior in a model,
+we keep the original `fit` with its requested diagnostics. A separate
+diagnosis cannot repair a failed fit. In particular, a result marked
+`"conditional_only"` describes the supplied pair of Gamma parameters
+without verifying the choice of that pair.
+
+### Four quantities to inspect {#overview-of-diagnostic-components}
+
+The fitted object includes `fit$diagnostics`. To obtain a fresh
+calculation and its one-row summary we can use the following calls.
+
+```{r summaries}
+d <- DPprior_diagnostics(fit)
+s <- summary(d)
+s[c("E_alpha", "E_K_J", "SD_K_J", "Mode_K_J", "E_W_SB", "E_rho")]
+```
+
+| Component in `d$diagnostics` | Question for the trial |
+|:---|:---|
+| `alpha` | How much variation in the concentration parameter did we allow? |
+| `K` | How often would 50 sites occupy just one or two clusters? |
+| `weights` | What share of the population belongs to a randomly drawn site's component? |
+| `coclustering` | How likely are two independently drawn sites to share a component? |
+
+The count probabilities in `d$diagnostics$K$pmf` start at one. In
+contrast, `pmf_K_marginal()` includes an initial zero for the impossible
+count of zero.
+
+```{r small-count}
+sum(d$diagnostics$K$pmf[1:2])
+```
+
+About one fifth of the prior probability is on one or two clusters.
+
+## Variation in the concentration parameter {#alpha-distribution-diagnostics}
+
+### Read the Gamma prior on its own scale {#accessing-alpha-diagnostics}
+
+The fitted prior has shape $a$ and rate $b$. Its mean is $a/b$ and
+its standard deviation is $\sqrt{a}/b$.
+
+```{r alpha}
+a <- fit$parameters$a
+b <- fit$parameters$b
+c(mean = a/b, sd = sqrt(a)/b, cv = d$diagnostics$alpha$CV)
+qgamma(c(0.025, 0.5, 0.975), shape = a, rate = b)
+```
+
+[]{#interpreting-the-coefficient-of-variation}
+The coefficient of variation, $1/\sqrt{a}$, is about 0.70. The
+standard deviation is thus about 70% of the mean. The quantiles
+describe prior uncertainty about $\alpha$. They give no direct
+answer to the question about population shares.
+
+## Whose component has a large share? {#weight-distribution-diagnostics}
+
+### Draw one site {#understanding-w_sb}
+
+Write $w_h$ for component $h$'s share of the population. A randomly
+drawn site belongs to that component with probability $w_h$. Let
+$W_{\mathrm{SB}}$ be the share of the component containing the site.
+This way of selecting a component gives more weight to larger shares.
+The first weight in the stick-breaking construction has this
+size-biased distribution (Sethuraman, 1994).
+
+[]{#accessing-weight-diagnostics}
+Given the shares, the expected value of $W_{\mathrm{SB}}$ is
+$\sum_h w_h^2$. This is also the probability $\rho$ that two
+independent draws share a component. Their averages over the prior
+agree even though the two random quantities have different distributions.
+
+```{r weight-mean}
+s[c("E_W_SB", "E_rho", "P_W_SB_gt_50", "P_W_SB_gt_90")]
+```
+
+### Calculate the probability above a cutoff {#closed-form-calculations}
+
+Given $\alpha$, the probability that $W_{\mathrm{SB}}$ exceeds $t$
+is $(1-t)^\alpha$. Integrating over the Gamma prior gives, for
+$0<t<1$,
+
+$$
+S(t) = \Pr(W_{\mathrm{SB}}>t)
+     = \left[\frac{b}{b-\log(1-t)}\right]^a.
+$$
+
+```{r check-tail}
+c(from_fit = prob_wsb_exceeds(0.5, a, b),
+  from_formula = (b / (b - log1p(-0.5)))^a)
+```
+
+The probability is about 0.481. Nearly half the time a randomly drawn
+site would belong to a component that accounts for more than half
+the population. This is a fairly common event under the prior we chose.
+
+## When should the calculation prompt a review? {#explicit-estimand-specific-warning-policies}
+
+### Set two thresholds {#separate-the-mass-threshold-from-the-action-threshold}
+
+Suppose the investigators agree to reconsider the prior if $S(0.50)$
+exceeds 0.40. The first number specifies the size of a component.
+The second specifies how much probability the investigators are
+willing to assign to the event. Both numbers are judgments for this
+trial.
+
+```{r warning-rule}
+rule <- list(estimand = "W_SB", direction = "above",
+             weight_threshold = 0.5, action_threshold = 0.40)
+```
+
+### Apply the rule {#enabling-an-explicit-warning-policy}
+
+We expect a warning because 0.481 exceeds 0.40. We can apply the rule
+when fitting with `DPprior_fit()` or when checking an existing fit.
+Here we keep the original fit and ask for a new assessment.
+
+```{r apply-rule}
+review <- DPprior_diagnostics(fit, warning_policy = rule)
+```
+
+[]{#reviewing-the-policy-record}
+The result records the probability used for the comparison. We
+compare the unrounded values. A probability of 0.40024, for example,
+exceeds 0.40 even though both round to 0.40.
+
+```{r inspect-rule}
+record <- review$diagnostics$policy_results[[1]]
+record[c("estimand", "direction", "value", "outcome")]
+```
+
+[]{#interpreting-a-triggered-policy}
+With `direction = "below"` the function checks whether the *same
+upper-tail probability* falls below 0.40. Equality triggers neither
+rule. For this direction, version 3.0.0 of `DPprior_fit()` can print
+the wrong inequality for the weight in the warning. Use the probability
+from `prob_wsb_exceeds()` and the record from `DPprior_diagnostics()`
+to check the comparison.
+
+### If the question concerns the largest share {#responding-to-a-triggered-policy}
+
+Suppose the concern is that *any* component accounts for more than
+half the population, whether or not a particular site belongs to it.
+Now we need $W_{\max}=\max_h w_h$. The warning procedure leaves this
+question open.
+
+```{r largest-rule}
+largest_rule <- rule
+largest_rule$estimand <- "W_max"
+largest <- DPprior_diagnostics(fit, warning_policy = largest_rule)
+largest$diagnostics$policy_results[[1]]$outcome
+```
+
+An `"indeterminate"` result is no evidence that the probability falls
+below the action threshold. For a direct calculation, name both Gamma
+parameters. The second positional argument to `prob_wmax_exceeds()`
+is a fixed concentration.
+
+```{r largest-share}
+half <- prob_wmax_exceeds(0.5, a = a, b = b)
+half[c("estimate", "verified", "estimate_usable")]
+smaller <- prob_wmax_exceeds(0.4, a = a, b = b)
+smaller[c("lower_bound", "upper_bound", "bounds_usable", "estimate_usable")]
+```
+
+The probability of a majority component is about 0.638. The
+probability that a randomly drawn site belongs to one is 0.481.
+The first event can occur without the second. Neither calculation
+gives the probability that more than 25 of the 50 sites are in one
+cluster.
+
+At a cutoff of 0.40 the default calculation gives bounds, approximately
+0.570 to 1. The lower bound alone exceeds our action threshold. A
+different decision rule, say one with a threshold of 0.70, could not
+be settled from those bounds. At a cutoff below one half we can simulate
+the probability of exceeding the cutoff, subject to Monte Carlo error.
+
+## Where do the probabilities differ? {#visualizing-diagnostics}
+
+[]{#the-complete-dashboard}
+The [first example](https://joonho112.github.io/DPprior/articles/quick-start.html)
+shows all four panels of `plot(fit)`. For this question, we can
+compare the two probabilities across a range of cutoffs instead.
+
+[]{#individual-diagnostic-plots}
+The density in `plot_w1_prior(fit)` concerns a random site's
+component. To examine the largest component on the same probability
+scale we calculate both tails directly, using cutoffs at or above
+one half.
+
+```{r tails, fig.cap="At each cutoff the upper curve gives the probability that any component exceeds the cutoff. The lower curve also requires a random site to belong to that component.", fig.alt="Both probabilities fall with the cutoff. At one half they are 0.638 and 0.481, respectively."}
+cutoffs <- seq(0.5, 0.95, by = 0.025)
+largest_tail <- function(t) {
+  ans <- prob_wmax_exceeds(t, a = a, b = b)
+  stopifnot(ans$verified, ans$estimate_usable)
+  ans$estimate
+}
+curves <- cbind(vapply(cutoffs, largest_tail, numeric(1)),
+                vapply(cutoffs, prob_wsb_exceeds, numeric(1), a = a, b = b))
+ink <- c("#17485C", "#AC4A22")
+par(mar = c(4.2, 4.3, 0.6, 0.8), las = 1)
+matplot(cutoffs, curves, type = "l", lwd = 2.5, lty = 1:2, col = ink,
+        xlab = "Population share", ylab = "Prior probability above cutoff",
+        ylim = c(0, 0.75), bty = "l")
+legend("topright", c("Any component", "A random site's component"),
+       col = ink, lty = 1:2, lwd = 2.5, bty = "n")
+```
+
+[]{#comparing-multiple-priors}
+We can compare several priors this way, provided we hold the event
+and the population cutoff fixed. Changing from one curve to the
+other changes the question.
+
+## What would it cost to restrict the share? {#diagnostic-driven-refinement}
+
+[]{#the-refinement-workflow}
+A warning calls for a substantive decision. If we expected a large
+group of similar sites, we might keep the prior. If the investigators
+really did mean to exclude priors with high values of $S(0.5)$,
+we can examine what we would give up by imposing a limit.
+
+### Try a stricter requirement {#complete-example-from-problem-to-solution}
+
+For a sensitivity analysis, suppose we require $S(0.5)\leq 0.25$.
+This proposed limit is stricter than the 0.40 that triggered review.
+We start from the original count fit.
+
+```{r impose-limit}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.25)
+hard <- DPprior_dual_hard(fit, constraint = limit)
+state(hard)
+hard$constraint$satisfied
+prior_summary <- function(x) {
+  p <- x$parameters
+  c(pair(x$achieved$K), probability = prob_wsb_exceeds(0.5, p$a, p$b))
+}
+rbind(original = prior_summary(fit), constrained = prior_summary(hard))
+```
+
+### Interpret a result on the boundary {#summary-of-the-refinement}
+
+The probability falls from 0.481 to 0.250. The expected count rises
+from 5 to 7.33 and its variance falls from 8 to 7.41. The constraint
+is satisfied and active. The status `"boundary"` here is consistent
+with a successful constrained fit. The scope is `"sensitivity_only"`.
+This comparison shows the cost of the restriction. It leaves the
+primary choice open.
+
+If a parameter instead reaches a search limit and the scope is
+`"boundary_review"`, inspect the limit before refitting. If a check
+fails, retain the inputs and examine the error. A failed search alone
+does not establish that the constraint is impossible. Start any other
+adjustment from `fit`.
+
+## Could a change in the variance suffice? {#comparative-diagnostics}
+
+### Hold the mean at five {#comparing-multiple-priors-1}
+
+We return to the unconstrained count model. For three proposed count
+variances we compare the probability that a random site belongs to a
+component holding over half the population. A fourth fit, with mean
+two and variance two, illustrates how the calculation changes if we
+revise the expected count as well.
+
+```{r alternatives}
+options_K <- list(v6 = c(5, 6), v10 = c(5, 10), v20 = c(5, 20),
+                  two_clusters = c(2, 2))
+compare <- function(x) {
+  f <- DPprior_fit(50, mu_K = x[1], var_K = x[2], M = 160)
+  z <- state(f)
+  stopifnot(z$scope == "verified", z$complete, z$verified, z$usable)
+  prior_summary(f)
+}
+others <- t(vapply(options_K, compare, numeric(3)))
+round(others, 3)
+```
+
+### Compare the results with the two criteria {#visualizing-the-comparison}
+
+```{r alternative-plot, fig.cap="Prior probability that a random site's component accounts for more than half the population. The dashed line marks the review threshold. The triangle marks the constrained sensitivity analysis.", fig.alt="At mean five all four count priors exceed 0.40. The hard fit reaches 0.25 with a mean count of 7.33. The mean-two example is near 0.85."}
+values <- c(others[1, 3], prior_summary(fit)[3], others[2:3, 3],
+            prior_summary(hard)[3], others[4, 3])
+labs <- c("Mean 5, variance 6", "Mean 5, variance 8", "Mean 5, variance 10",
+          "Mean 5, variance 20", "Hard limit", "Mean 2, variance 2")
+par(mar = c(4.2, 10.5, 0.6, 0.8), las = 1)
+plot(values, 6:1, xlim = c(0, 1), ylim = c(0.6, 6.4), yaxt = "n",
+     xlab = "Prior probability above a share of one half", ylab = "",
+     bty = "n", type = "n")
+axis(2, at = 6:1, labels = labs, tick = FALSE, cex.axis = 0.85)
+abline(h = 1:6, col = "grey90")
+abline(v = 0.40, col = "grey40", lty = 2)
+points(values, 6:1, pch = c(16, 16, 16, 16, 17, 16),
+       col = ink[c(1, 1, 1, 1, 2, 1)], cex = 1.4)
+```
+
+[]{#summary}
+For a mean count of five, even the smallest variance we tried leaves
+a probability of about 0.465. None of the four count priors clears
+the 0.40 threshold. The hard fit clears it by allowing a substantial
+change in the mean. Whether two additional clusters on average are
+acceptable is a question for the investigators.
+
+## Other comparisons {#whats-next}
+
+The [weight guide](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+examines a soft adjustment that allows departures from both goals.
+The [case studies](https://joonho112.github.io/DPprior/articles/case-studies.html)
+show how the choice of units and the study design affect the comparison.
+
+## References {#references}
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
+*Statistica Sinica*, 4(2), 639–650.

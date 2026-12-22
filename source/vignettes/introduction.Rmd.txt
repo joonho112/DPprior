@@ -1,0 +1,534 @@
+---
+title: "DPprior: Why Prior Elicitation Matters"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Consider a trial with 50 sites. Examine what a prior on the number of
+  clusters implies for the population of sites and how much two noisy
+  estimates can tell us about clustering.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{DPprior: Why Prior Elicitation Matters}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, out.width = "100%", dpi = 135)
+ink <- "#263F56"
+teal <- "#08776F"
+rust <- "#A33F20"
+```
+
+## Five clusters among 50 sites {#introduction}
+
+One site in an evaluation of a reading program enrolls very few
+students. Its estimated effect may tell us little about which of the
+other 49 sites it resembles. Which sites should contribute information
+to its estimate?
+
+<span id="the-core-problem"></span>
+In a Dirichlet process mixture, the prior influences which sites we
+group together. Suppose we expect about five groups of sites with
+similar effects. Would we be surprised if one group accounted for
+most of the population of sites? We can examine these implications
+before we observe the outcomes.
+
+<span id="which-version-should-i-use"></span>
+We use DPprior 3.0.0 here. The
+[replication guide for Lee (in press)](https://joonho112.github.io/DPprior-paper-replication/)
+uses a separate installation of version 2.0.0.
+
+```{r load-package}
+library(DPprior)
+packageVersion("DPprior")
+```
+
+## How the concentration affects clustering {#the-core-challenge-why-alpha-matters}
+
+### Which quantities do sites share? {#the-dirichlet-process-mixture-model}
+
+Let $\theta_j$ be the mean effect for the component to which site $j$
+belongs. The sites draw their component means from a common random distribution
+$G$ with a Dirichlet process prior (Ferguson, 1973),
+
+$$
+G \mid \alpha \sim \mathrm{DP}(\alpha,G_0), \qquad
+\theta_j \mid G \sim G,\quad j=1,\ldots,J.
+$$
+
+The draws are independent given $G$. We take the base distribution
+$G_0$ to be continuous. The random distribution $G$ is discrete, so
+several sites can draw the same component mean. We count the number
+of occupied components, $K_J$. A site's true effect can still differ
+from the mean for its component.
+
+### Population shares {#what-does-alpha-control}
+
+Write $w_h$ for the share of the population in component $h$.
+In Sethuraman's (1994) construction, each successive component
+receives a fraction $V_h$ of the remaining population mass.
+Given the concentration $\alpha>0$, these fractions are independent
+$\mathrm{Beta}(1,\alpha)$ draws. Thus
+$w_h=V_h\prod_{\ell<h}(1-V_\ell)$.
+
+```{r alpha-visual-demo, echo=FALSE, fig.height=2.8, fig.cap="One simulated set of population shares at each concentration. The first 15 bars are in stick-breaking order. The gray bar combines all later components.", fig.alt="At concentration 0.5 the first two shares are close to one half each. At 2 the first share exceeds 0.6. At 10 roughly 29 percent remains after the first 15 shares."}
+set.seed(123)
+op <- par(mfrow = c(1, 3), mar = c(2.1, 2.6, 2.1, 0.5),
+          oma = c(1.2, 1, 0, 0), mgp = c(1.65, 0.45, 0), tcl = -0.2,
+          cex = 0.89, las = 1, fg = ink, col.axis = ink, col.main = ink)
+for (a in c(0.5, 2, 10)) {
+  v <- rbeta(15, 1, a)
+  remaining <- c(1, cumprod(1 - v))
+  shares <- c(v * remaining[1:15], remaining[16])
+  plot(NA, xlim = c(0.3, 17.65), ylim = c(0, 0.7), xaxs = "i", yaxs = "i",
+       axes = FALSE, xlab = "", ylab = "", main = bquote(alpha == .(a)))
+  abline(h = seq(0, 0.6, 0.2), col = "#D6DFE2")
+  rect(1:16 - 0.39, 0, 1:16 + 0.39, shares, border = NA,
+       col = c(rep(teal, 15), "#757B84"))
+  axis(1, at = c(1, 5, 10, 16), labels = c("1", "5", "10", "Rest"))
+  axis(2, at = seq(0, 0.6, 0.2))
+}
+mtext("Component", 1, outer = TRUE, line = 0, cex = 0.86)
+mtext("Population share", 2, outer = TRUE, line = 0, las = 0, cex = 0.86)
+par(op)
+```
+
+The components appear in the order in which we drew their weights.
+For example, in the first panel the second component is slightly
+larger than the first. Small values of $\alpha$ tend to put much of
+the mass on the first few components. No particular draw has to follow
+this pattern.
+
+### How many components will the sites occupy? {#the-distribution-of-k_j}
+
+The first site starts a cluster. Given $\alpha$, the probability that
+site $i$ starts a new cluster is $\alpha/(\alpha+i-1)$. Adding these
+probabilities gives the expected count. Its distribution is known
+as the Antoniak distribution (Antoniak, 1974),
+
+$$
+E(K_J\mid\alpha)=\sum_{i=1}^J\frac{\alpha}{\alpha+i-1},\qquad
+P(K_J=k\mid\alpha)=\frac{|s(J,k)|\,\alpha^k}{(\alpha)_J}.
+$$
+
+Here $k$ runs from 1 to $J$, $|s(J,k)|$ is an unsigned Stirling
+number of the first kind and $(\alpha)_J=\alpha(\alpha+1)\cdots
+(\alpha+J-1)$. At fixed $\alpha$, each additional site increases
+the expected count. What concentration gives an expected count of
+five for each of three trial sizes?
+
+```{r k-vs-alpha, echo=FALSE, fig.height=3.65, fig.cap="Expected number of occupied clusters at fixed concentration. The dots mark an expected count of five for each trial size.", fig.alt="Larger J requires smaller values of alpha for the same expected count. At 100 sites the curve crosses five at 0.948. For 50 sites the crossing is 1.179 and for 25 sites it is 1.590."}
+J_values <- c(25, 50, 100)
+for_five <- function(J) {
+  uniroot(function(a) mean_K_given_alpha(J, a) - 5,
+          interval = c(0.1, 5), tol = 1e-12)$root
+}
+crossings <- data.frame(J = paste0("J = ", J_values),
+                        alpha = vapply(J_values, for_five, numeric(1)),
+                        E_K = 5)
+a <- seq(0.05, 5, length.out = 250)
+curves <- vapply(J_values, mean_K_given_alpha, numeric(length(a)), alpha = a)
+cols <- c(ink, rust, teal)
+labels <- paste(J_values, "sites")
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  values <- data.frame(J = rep(crossings$J, each = length(a)),
+                       alpha = a, E_K = as.vector(curves))
+  ends <- data.frame(J = crossings$J, alpha = 5.06, E_K = curves[nrow(curves), ],
+                     label = labels)
+  ggplot2::ggplot(values, ggplot2::aes(alpha, E_K, color = J)) +
+    ggplot2::geom_hline(yintercept = 5, linetype = 2, color = ink) +
+    ggplot2::geom_line(linewidth = 1) +
+    ggplot2::geom_point(data = crossings, size = 3) +
+    ggplot2::geom_text(data = ends, ggplot2::aes(label = label), hjust = 0) +
+    ggplot2::scale_color_manual(values = setNames(cols, crossings$J)) +
+    ggplot2::scale_x_continuous(breaks = 0:5, limits = c(0, 6.1)) +
+    ggplot2::scale_y_continuous(breaks = seq(0, 15, 5), limits = c(0, 16.5)) +
+    ggplot2::labs(x = expression(Concentration~~alpha), y = "Expected clusters") +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(legend.position = "none",
+                   panel.grid.minor = ggplot2::element_blank())
+} else {
+  op <- par(mar = c(3.5, 3.6, 0.6, 0.5), mgp = c(2.15, 0.6, 0),
+            tcl = -0.25, las = 1, fg = ink, col.axis = ink, col.lab = ink)
+  plot(NA, xlim = c(0, 6.1), ylim = c(0, 16.5), axes = FALSE, xaxs = "i",
+       yaxs = "i", xlab = expression(Concentration~~alpha),
+       ylab = "Expected clusters")
+  at <- seq(0, 15, 5)
+  abline(h = at, col = "#DFE6E9")
+  abline(h = 5, lty = 2, col = ink)
+  axis(1, at = 0:5)
+  axis(2, at = at)
+  cols <- c(ink, rust, teal)
+  matlines(a, curves, col = cols, lty = 1, lwd = 2.5)
+  points(crossings$alpha, crossings$E_K, pch = 21, bg = cols, col = "white", cex = 1.4)
+  text(5.06, curves[nrow(curves), ], labels,
+       adj = 0, col = cols, cex = 0.9)
+  par(op)
+}
+```
+
+Doubling the number of sites from 25 to 50 lowers the required
+concentration from about 1.59 to 1.18. At 100 sites it falls to 0.95.
+Each calculation holds $\alpha$ fixed. To allow uncertainty about $\alpha$, we will put a
+Gamma prior on it and average the count probabilities over that prior.
+
+## What can noisy site estimates tell us? {#the-low-information-problem}
+
+### Information about site effects {#when-does-the-prior-matter}
+
+Let $s_j$ be the standard error of the estimated effect for site $j$
+and $\sigma^2$ the between-site variance of true effects. Lee et al.
+(2025, equation 4 in the preprint) summarize the precision of the site
+estimates relative to the spread of the effects by
+
+$$
+I=\frac{\sigma^2}{\sigma^2+\exp\{J^{-1}\sum_{j=1}^J\log(s_j^2)\}}.
+$$
+
+The second term in the denominator is the geometric mean of the
+sampling variances. If the standard error at every site is twice the
+between-site standard deviation, $I=0.2$. The estimates then give us
+little information about differences among the sites. This index alone
+does not tell us how much the data will change our beliefs about
+$\alpha$.
+
+### A comparison using two sites {#characteristics-of-low-information-settings}
+
+Suppose two sites' estimated effects differ by 0.40 standard deviation
+units. How much evidence does that difference provide that the sites
+belong to different clusters? To isolate the role of precision, we
+consider just this pair and vary the common standard error $s$.
+
+For this illustration, let the component means be normal with mean
+zero and standard deviation 0.20. True site effects vary normally
+around their component mean with standard deviation 0.04. Assume
+independent site deviations and independent normal sampling errors.
+If the sites share a component, its mean cancels in the difference.
+If they occupy different components, two independent component means
+also contribute to the variation.
+
+```{r difference-model}
+se <- c(0.40, 0.20, 0.05)
+same <- dnorm(0.40, sd = sqrt(2 * (se^2 + 0.04^2)))
+different <- dnorm(0.40, sd = sqrt(2 * (se^2 + 0.04^2 + 0.20^2)))
+```
+
+These are the two densities of the observed difference. The prior
+probability of sharing a component is $1/(1+\alpha)$ at fixed
+$\alpha$. We average it over a Gamma prior with shape 1.5 and rate
+0.8. Bayes' rule then gives the probability of sharing a component
+given the difference.
+
+```{r probability-same}
+p <- mean_rho(a = 1.5, b = 0.8)
+evidence <- p * same + (1 - p) * different
+data.frame(se, prior = round(p, 4), posterior = round(p * same / evidence, 4))
+```
+
+With a standard error of 0.40, the probability changes little, from
+0.438 to 0.453. With a standard error of 0.05, it falls below 0.001.
+Even then, learning that two sites probably differ gives only limited
+information about how many groups we might see among 50 sites.
+
+The figure shows how the same difference updates the prior for
+$\alpha$. For each value of $s$, we multiply the Gamma density by the
+likelihood `(same + alpha * different) / (1 + alpha)` and divide by
+the corresponding value of `evidence`.
+
+```{r informativeness-demo, echo=FALSE, fig.height=3.0, fig.cap="Prior (dashed) and posterior (solid) densities of the concentration given a hypothetical difference of 0.40 between two estimates. Only their common standard error changes.", fig.alt="The posterior nearly coincides with the prior at a standard error of 0.40 and shifts toward larger concentrations as the standard error falls to 0.05."}
+a <- seq(0, 8, length.out = 501)
+prior <- dgamma(a, shape = 1.5, rate = 0.8)
+op <- par(mfrow = c(1, 3), mar = c(2.2, 2.55, 2.0, 0.35),
+          oma = c(1.25, 1.1, 0, 0), mgp = c(1.65, 0.5, 0), tcl = -0.2,
+          cex = 0.89, las = 1, fg = ink, col.axis = ink, col.main = ink)
+for (i in seq_along(se)) {
+  likelihood <- (same[i] + a * different[i]) / (1 + a)
+  posterior <- prior * likelihood / evidence[i]
+  plot(a, posterior, type = "n", axes = FALSE, xlim = c(0, 8),
+       ylim = c(0, 0.42), xaxs = "i", yaxs = "i", xlab = "", ylab = "",
+       main = sprintf("SE = %.2f", se[i]))
+  abline(h = c(0.1, 0.2, 0.3, 0.4), col = "#DFE6E9")
+  axis(1, at = seq(0, 8, 2))
+  axis(2, at = seq(0, 0.4, 0.1))
+  lines(a, posterior, col = teal, lwd = 3.2)
+  lines(a, prior, col = rust, lwd = 1.8, lty = 2)
+}
+mtext(expression(Concentration~~alpha), 1, outer = TRUE, line = 0, cex = 0.86)
+mtext("Density", 2, outer = TRUE, line = 0, las = 0, cex = 0.86)
+par(op)
+```
+
+Zito, Rigon, and Dunson (2024, Figure 1) give a different illustration.
+In their simulated sample of 800 observations from four normal
+components, the posterior mode of the occupied count was four when
+they fixed $\alpha$ at 1 and eight when they fixed it at 5. The two
+random concentration priors they examined gave more similar posterior
+count distributions. Whether this happens in another study depends on
+both the model and the data.
+
+## What prior would we choose for the trial? {#the-k-based-elicitation-philosophy}
+
+### Uncertainty about the count {#speaking-the-researchers-language}
+
+Return to the 50 sites. Suppose we agree on an expected count of five.
+Would we put the probability of only one or two clusters closer to
+one chance in six or two chances in five? Our answer helps distinguish
+priors with the same mean.
+
+In their 50-site example, Lee et al. (2025, Appendix B of the preprint)
+used a chi-square distribution with five degrees of freedom as a
+reference and searched for a Gamma prior by minimizing a divergence.
+The chi-square distribution is continuous, whereas $K_{50}$ takes
+integer values from 1 to 50. Here we borrow just the mean and variance
+of that reference distribution, five and ten. Other count distributions
+can have these same moments.
+
+### How large could one component be? {#beyond-cluster-counts-the-weight-dimension}
+
+Consider two ways of asking about a majority. We could draw one site
+and ask whether its component contains more than half the population.
+Or we could ask whether *any* component contains more than half the
+population. In the first case the site has to land in the large
+component. In the second, that component need only exist.
+
+Write $W_{\mathrm{SB}}$ for the population share of a randomly drawn site's
+component and $W_{\max}$ for the largest share. We will examine both
+probabilities. Whether more than 25 of the 50 trial sites fall into a
+single cluster is a third question, about the realized sample sizes.
+
+### From counts to a Gamma prior {#from-moments-to-gamma-hyperparameters}
+
+We put a Gamma prior with shape $a$ and rate $b$ on $\alpha$. How do
+we find values of $a$ and $b$ that give the desired count moments?
+
+First, A1 approximates the count beyond the first by a Poisson variable
+with mean $\alpha\log J$. Averaging over the Gamma prior gives a
+negative binomial approximation for $K_J-1$. When the target variance
+exceeds the target mean minus one, the approximation gives starting
+values in closed form. The related limiting result in Zito et al.
+(2024, Theorem S6) lets the Gamma rate grow with $\log J$.
+
+Next, A2-MN adjusts the shape and rate using the count moments for
+the specified number of sites. DPprior checks the fitted moments at a
+higher quadrature order and compares them with the original targets.
+At $J=2$ the count has only two possible values, so its moments cannot
+identify both parameters. Even in larger designs the requested
+variance has to lie between the fixed-concentration lower limit and
+the upper limit imposed by the range of the count. A numerical failure
+alone cannot establish that the targets are impossible.
+
+## Comparing priors for the same 50 sites {#what-this-package-does}
+
+### Keep the expected count at five {#k-based-elicitation}
+
+The three confidence ratings multiply the expected count beyond the
+first by 5, 2.5 or 1.5 to set the variance. With a mean of five,
+the default, `"medium"`, gives $2.5(5-1)=10$. We use 160 quadrature
+nodes for all three fits to accommodate the more diffuse low-confidence
+prior.
+
+```{r elicitation-demo}
+ratings <- c("low", "medium", "high")
+fits <- lapply(ratings, function(rating) {
+  DPprior_fit(J = 50, mu_K = 5, confidence = rating, M = 160)
+})
+names(fits) <- ratings
+count_summary <- function(fit) {
+  z <- as.data.frame(fit)
+  stopifnot(z$scope == "verified", z$complete, z$verified, z$usable)
+  c(target_var = fit$target$K$implied$variance,
+    mean = fit$achieved$K$mean, variance = fit$achieved$K$variance,
+    at_most_two = sum(fit$diagnostics$K$pmf[1:2]),
+    shape = fit$parameters$a, rate = fit$parameters$b)
+}
+round(t(vapply(fits, count_summary, numeric(6))), 3)
+```
+
+The diagnostic vector starts at one occupied cluster. Its first two
+probabilities sum to about 0.40 under low confidence and 0.15 under
+high confidence. Each fit reproduces the requested moments to the
+precision shown. The checks also establish that the calculations are
+complete, verified and usable for this purpose.
+
+### Compare the implications for population weights {#dual-anchor-control}
+
+Suppose we judge the chance of one or two clusters to be about 0.20.
+We try a variance of eight, between the high and medium specifications.
+
+```{r narrower}
+count <- DPprior_fit(J = 50, mu_K = 5, var_K = 8, M = 160)
+round(count_summary(count), 3)
+a <- count$parameters$a
+b <- count$parameters$b
+largest <- prob_wmax_exceeds(0.5, a = a, b = b)
+stopifnot(largest$status == "converged", largest$verified,
+          largest$estimate_usable)
+c(random_site = prob_wsb_exceeds(0.5, a, b), any_component = largest$estimate)
+```
+
+A randomly chosen site has about a 48% chance of belonging to a
+component with a majority of the population. The probability that
+such a component exists is about 64%.
+
+If the first probability seems high, how much would we give up in
+the count fit to reduce it? We try two adjustments, each starting
+from the same prior with count variance eight. For a sensitivity
+analysis, we impose an upper limit of 0.45. We also examine a
+compromise that penalizes departures from 0.30. These are illustrative
+choices for the random-site probability.
+
+```{r adjustments}
+hard <- DPprior_dual_hard(
+  count, M = 160, M_verify = 320,
+  constraint = list(metric = "wsb_tail", threshold = 0.5,
+                    relation = "<=", bound = 0.45)
+)
+soft <- DPprior_dual_soft(
+  count, lambda = 0.5, M_fit = 160, M_verify = 320,
+  target = list(metric = "wsb_tail", threshold = 0.5,
+                relation = "target", value = 0.30)
+)
+choices <- list(original = count, limit = hard, compromise = soft)
+state <- function(x) {
+  as.data.frame(x)[c("scope", "status", "complete", "verified", "usable")]
+}
+do.call(rbind, lapply(choices, state))
+hard$constraint[c("satisfied", "residual")]
+```
+
+### What changed? {#comprehensive-diagnostics}
+
+The hard fit lies at the probability limit. The residual is within
+tolerance, and the scope `"sensitivity_only"` limits its use even
+though all three indicators are true. A soft fit can pass every
+numerical check while missing its target.
+
+```{r adjustment-effects}
+implications <- function(x) {
+  c(mean = x$achieved$K$mean, variance = x$achieved$K$variance,
+    random_site = prob_wsb_exceeds(0.5, x$parameters$a, x$parameters$b))
+}
+round(t(vapply(choices, implications, numeric(3))), 3)
+```
+
+The upper limit reduces the probability from 0.481 to 0.450 and
+increases the expected count from 5 to 5.27. The compromise moves
+the probability a little further, to 0.438, with an expected count of
+5.38. If we require a probability of at most 0.30, neither adjustment
+meets that requirement. The worked example in Lee (in press) starts
+with variance ten and applies a separate rule to 29 candidates.
+
+<span id="package-architecture"></span>
+The plot below uses the same diagnostic probabilities we examined
+above. For a closer look at a single prior, `plot(count)` displays
+its Gamma density, count distribution, size-biased weight distribution
+and numerical summaries. The [Quick Start](https://joonho112.github.io/DPprior/articles/quick-start.html)
+walks through those panels.
+
+```{r confidence-counts, echo=FALSE, fig.height=3.6, fig.cap="Prior probabilities of the occupied count among 50 sites. Each distribution has mean five. The final group of bars combines counts of 16 through 50.", fig.alt="The low-confidence prior assigns the greatest probability to one cluster. With high confidence the mass is concentrated around four or five clusters."}
+mass <- vapply(fits, function(x) {
+  p <- x$diagnostics$K$pmf
+  c(p[1:15], sum(p[16:50]))
+}, numeric(16))
+op <- par(mar = c(3.4, 3.7, 0.6, 0.8), mgp = c(2.15, 0.55, 0),
+          tcl = -0.25, las = 1, fg = ink, col.axis = ink, col.lab = ink)
+plot(NA, xlim = c(0.3, 16.7), ylim = c(0, max(mass) * 1.04),
+     axes = FALSE, yaxs = "i", xlab = "Occupied clusters", ylab = "Probability")
+abline(h = seq(0, 0.3, 0.05), col = "#DFE6E9")
+axis(1, at = 1:15, cex.axis = 0.88)
+axis(1, at = 16, labels = "16+", cex.axis = 0.88)
+axis(2)
+for (i in 1:3) {
+  x <- 1:16 + (i - 2) * 0.24
+  segments(x, 0, x, mass[, i], col = cols[i], lwd = 4.5, lend = "butt")
+}
+legend("topright", legend = c("Low", "Medium", "High"), title = "Confidence",
+       col = cols, lwd = 4.5, bty = "o", bg = "white", box.col = NA, cex = 0.9)
+par(op)
+```
+
+## When is the count a useful starting point? {#when-to-use-dpprior}
+
+### A specified set of units {#recommended-use-cases}
+
+A count judgment makes sense when we know which units can share a
+component. In a meta-analysis these might be studies, even if some
+studies contribute several estimates. In a multilevel model they might
+be schools. For density estimation we would specify the sample size
+at which we expect a given number of occupied components.
+
+### A changing sample size {#when-other-approaches-may-be-more-appropriate}
+
+If studies accrue over time or several data sets share $\alpha$, a
+judgment about population weights may travel better across designs
+(Vicentini and Jermyn, 2025). The count calculations here support at
+most 500 units. If prediction is the goal, compare the implications
+of the candidate priors for predictions as well as for clustering.
+
+### Which prior goes into the model? {#summary}
+For the trial, we would keep the unadjusted variance-eight prior only
+if we could defend both the count probabilities and the population
+shares. In that case we would pass `count$parameters$a` and
+`count$parameters$b` to the model as the Gamma shape and rate, with
+their full precision. If a weight requirement rules it out, we would
+revisit the judgments before fitting the outcome model. Keeping the
+original requests, saved fits and package version makes it possible
+to review that choice later.
+
+## Further reading {#road-map-to-the-vignettes}
+
+<span id="recommended-reading-paths"></span>
+<span id="applied-researchers-track"></span>
+Both this introduction and the Quick Start are installed with DPprior.
+Use `vignette("quick-start", package = "DPprior")` for the latter.
+The online [Applied Guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+starts with prior judgments. The articles on
+[weight targets](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+and [diagnostics](https://joonho112.github.io/DPprior/articles/diagnostics.html)
+develop the comparison above. The
+[case studies](https://joonho112.github.io/DPprior/articles/case-studies.html)
+apply the methods to other designs.
+
+<span id="methodological-researchers-track"></span>
+For the calculations, the
+[theory overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+connects the [count probabilities](https://joonho112.github.io/DPprior/articles/theory-stirling.html)
+with the [starting approximation](https://joonho112.github.io/DPprior/articles/theory-approximations.html)
+and [numerical fit](https://joonho112.github.io/DPprior/articles/theory-newton.html).
+The [weight distributions](https://joonho112.github.io/DPprior/articles/theory-weights.html)
+and [function guide](https://joonho112.github.io/DPprior/articles/api-reference.html)
+give further details.
+
+For the version used in a particular analysis, see `citation("DPprior")`.
+
+## References {#references}
+
+Antoniak, C. E. (1974). Mixtures of Dirichlet processes with applications
+to Bayesian nonparametric problems. *The Annals of Statistics*, 2(6),
+1152–1174.
+
+Ferguson, T. S. (1973). A Bayesian analysis of some nonparametric problems.
+*The Annals of Statistics*, 1(2), 209–230.
+
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+
+Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025).
+[Improving the estimation of site-specific effects and their distribution
+in multisite trials](https://doi.org/10.3102/10769986241254286).
+*Journal of Educational and Behavioral Statistics*, 50(5), 731–764.
+[Author preprint](https://arxiv.org/abs/2308.06913v2).
+
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
+*Statistica Sinica*, 4(2), 639–650.
+
+Vicentini, C., & Jermyn, I. H. (2025).
+[Prior selection for the precision parameter of Dirichlet process mixtures](https://arxiv.org/abs/2502.00864v2).
+arXiv preprint.
+
+Zito, A., Rigon, T., & Dunson, D. B. (2024).
+[Bayesian nonparametric modeling of latent partitions via Stirling-gamma priors](https://arxiv.org/abs/2306.02360v2).
+arXiv preprint.

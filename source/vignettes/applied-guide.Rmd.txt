@@ -1,0 +1,716 @@
+---
+title: "The Applied Researcher's Guide to Cluster-Count Elicitation"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Choose a prior for a trial with 50 sites. Compare the probabilities of
+  small and large cluster counts, check an elicited interval, and assess
+  how the choice affects the population weights.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{The Applied Researcher's Guide to Cluster-Count Elicitation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 3.7, fig.align = "center",
+                      out.width = "100%", dpi = 130)
+options(width = 76)
+```
+
+## How often would we expect just one or two clusters? {#overview}
+
+Suppose we are planning a trial of a reading program in 50 schools.
+We expect about five clusters of schools with similar treatment
+effects. A colleague agrees with that assessment
+but adds that she would be surprised if all 50 schools fell into just
+one or two clusters. When we ask how surprised, she puts the chance
+at about one in five.
+
+These two judgments give us a way to evaluate a proposed prior. Does
+it give us five clusters on average? How often does it give us two
+or fewer? We will use the second judgment to choose between priors
+that agree on the first.
+
+The trial is hypothetical. We use the starting values for the count
+mean and variance in Lee's (in press) worked example and introduce
+our own judgments about the tails. The calculations here use
+DPprior 3.0.0. The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+for the paper use version 2.0.0.
+
+## A prior for a trial of a given size {#the-elicitation-framework}
+
+In a Dirichlet process mixture, the concentration parameter $\alpha$
+affects how readily sites form new clusters. We place a Gamma prior
+on $\alpha$ with shape $a$ and rate $b$. To choose the two parameters,
+we specify the mean and variance of $K_J$, the number of clusters
+occupied by the $J$ sites. Both moments average over the prior for
+$\alpha$ and over the assignments of sites to clusters.
+
+### Two questions about the proposed prior {#two-questions-for-a-fixed-design}
+
+We start with a mean of five. Supplying just the mean to `DPprior_fit()`
+selects `confidence = "medium"`, giving a variance of 10 and a standard
+deviation of about 3.2 clusters.
+
+```{r first-fit}
+library(DPprior)
+fit <- DPprior_fit(J = 50, mu_K = 5)
+fields <- c("status", "scope", "complete", "verified", "usable")
+as.data.frame(fit)[fields]
+moments <- c("mean", "variance")
+rbind(requested = unlist(fit$target$K$implied[moments]),
+      fitted = unlist(fit$achieved$K[moments]))
+```
+
+The algorithm converged, and the moments agree to the precision
+shown. The `scope` is `"verified"` and all three flags are true.
+The requested fit and diagnostics passed the numerical checks.
+We use the following function to require the same checks before
+comparing other count priors.
+
+```{r check-fit}
+check_count <- function(x) {
+  z <- as.data.frame(x)
+  stopifnot(z$mode %in% c("a2_moment", "a2_kl"),
+            z$scope == "verified", z$complete, z$verified, z$usable)
+  x
+}
+fit <- check_count(fit)
+```
+
+With `check_diagnostics = FALSE` all three flags can still be true
+for a fit with scope `"fit_only"`. That result allows us to inspect
+the calibration. We would repeat the fit with diagnostics before
+using it in the model.
+
+The first two probabilities in `fit$diagnostics$K$pmf` refer to one
+and two occupied clusters. We add them and repeat the calculation
+with a somewhat smaller variance, keeping the mean at five.
+
+```{r two-or-fewer}
+narrower <- check_count(DPprior_fit(J = 50, mu_K = 5, var_K = 8))
+few <- function(x) sum(x$diagnostics$K$pmf[1:2])
+c(variance_10 = few(fit), variance_8 = few(narrower))
+```
+
+With variance 10, we would see one or two clusters in about 24% of
+trials under the prior. Reducing the variance to 8 lowers that
+probability to about 20%. The second prior comes closer to our
+colleague's judgment. The change also makes large counts less likely.
+
+```{r two-question-visual, echo=FALSE, fig.cap="Prior probabilities for 50 sites at a mean of five clusters. Reducing the variance moves probability from both tails toward the middle. Counts above 16 account for less than 0.4% under either prior.", fig.alt="Side-by-side bars for counts 1 through 16. At one cluster the probability falls from about 11% to 7% as the variance decreases from 10 to 8."}
+library(ggplot2)
+keep <- 1:16
+counts <- data.frame(
+  k = rep(keep, 2),
+  probability = c(fit$diagnostics$K$pmf[keep],
+                  narrower$diagnostics$K$pmf[keep]),
+  variance = rep(c("Variance 10", "Variance 8"), each = length(keep))
+)
+ggplot(counts, aes(k, probability, fill = variance)) +
+  geom_col(position = "dodge", width = 0.84) +
+  scale_fill_manual(values = c("#27618A", "#C66029")) +
+  scale_x_continuous(breaks = keep) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.06))) +
+  labs(x = "Number of occupied clusters", y = "Prior probability", fill = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank())
+```
+
+## What goes into the mean of five? {#eliciting-the-mean-how-many-clusters}
+
+### Which sites share a cluster? {#understanding-what-k_j-represents}
+
+Suppose site effects within a component follow a normal distribution.
+Two schools in the same cluster share the component mean and variance.
+Their true effects can differ. Conversely, two components can have
+such similar effect distributions that we would have trouble telling
+them apart even with fairly precise estimates. Sampling error in the
+school estimates adds another difficulty (Lee et al., 2025).
+
+Thus $K_{50}$ counts the components represented among the schools.
+It can exceed the number of peaks in the effect distribution, and
+it says little by itself about how far apart the effects are.
+
+### Imagining another trial {#strategy-1-the-oracle-question}
+
+Imagine that we could see which component each school belonged to.
+If we drew 50 schools from the same population again, would we expect
+to see all the same components? A component common enough to appear
+in most trials and one that turns up only occasionally contribute
+differently to the expected count. Five is our average over such
+trials. Individual trials could easily give other counts.
+
+### Drawing on earlier studies {#strategy-2-prior-research}
+
+An earlier study may have grouped several estimates from each school.
+For our question, a school counts once, however many grades supplied
+estimates. We would also ask how many schools the earlier study
+included. A rare component has more chances to appear in a trial of
+100 schools than in one of 50. We would reconsider the target and
+repeat the calibration if the number of sites changed.
+
+### Relating the count to implementation {#strategy-3-theoretical-mechanisms}
+
+Schools might differ in how often students receive tutoring and in
+how closely tutors follow the curriculum. Even if we classify each
+practice as high or low, the four combinations need not give four
+effect distributions. We might expect two combinations to have
+similar effects, or substantial differences among schools within one
+combination. If the practices are observed and we adjust for them,
+we should elicit the count for the variation that remains.
+
+### Limits on the mean {#boundary-checks}
+
+For $J>1$ and a Gamma prior with finite positive shape and rate,
+$1<E(K_J)<J$. At $J=2$ the count is either one or two. Its mean
+determines its variance, leaving too little information to identify
+both Gamma parameters. DPprior fits the two parameters for designs
+with 3 through 500 units.
+
+## How much variation in the count? {#eliciting-the-variance-how-certain-are-you}
+
+Our colleague had a judgment about a tail probability. Other
+researchers may be more comfortable specifying a standard deviation
+or a range of plausible counts. We use one source of uncertainty
+per request.
+
+### Starting from a confidence level {#method-1--confidence-levels}
+
+The first site always occupies a cluster. The expected number of
+additional clusters is therefore $\mu_K-1$, where $\mu_K=E(K_J)$.
+The confidence labels multiply this quantity by 1.5, 2.5 or 5 to
+set the variance. They express how much variation we allow in the
+count. None of the labels gives a probability that an interval
+contains the count.
+
+```{r confidence-levels}
+choices <- c("high", "medium", "low")
+by_level <- function(level) {
+  target <- DPprior_target_K(50, mu_K = 5, confidence = level)
+  check_count(DPprior_fit(50, target_K = target))
+}
+priors <- setNames(lapply(choices, by_level), choices)
+level_table <- data.frame(
+  confidence = choices,
+  variance = vapply(priors, function(x) x$target$K$implied$variance, 0),
+  two_or_fewer = vapply(priors, few, 0)
+)
+knitr::kable(level_table, row.names = FALSE, digits = 3,
+             col.names = c("Confidence", "Variance", "Pr(2 or fewer)"))
+```
+
+Under low confidence, a trial with one or two clusters has a prior
+probability of about 40%, twice our colleague's assessment. The
+`DPprior_target_K()` call makes the choice explicit. Unlike the
+shorter call to `DPprior_fit()`, it requires a source of uncertainty
+when given a mean alone.
+
+### Specifying the variance directly {#method-2-direct-variance-specification}
+
+The variance of 8 we tried earlier corresponds to a standard
+deviation of about 2.83 clusters. If the judgment is easier to
+express relative to the mean, `cv_K` takes the standard deviation
+divided by the mean. These two targets give the same moments.
+
+```{r direct-variance}
+direct <- DPprior_target_K(50, mu_K = 5, var_K = 8)
+relative <- DPprior_target_K(50, mu_K = 5, cv_K = sqrt(8) / 5)
+rbind(variance = unlist(direct$implied), cv = unlist(relative$implied))
+```
+
+### Starting from an interval {#method-3-quantile-based-elicitation}
+
+Suppose instead that we expect a count between two and eight,
+inclusive, with probability 0.80. One way to proceed is to treat
+these limits as the 10th and 90th percentiles of a normal variable.
+With `family = "normal_proxy"`, the midpoint supplies the mean when
+none is given. Dividing the width by twice the corresponding normal
+quantile gives the standard deviation. Here the implied variance is
+$[6/(2\Phi^{-1}(0.90))]^2$, or about 5.48.
+
+To see what this conversion does, we also consider a separate design
+with 100 sites and a proposed 90% interval from 8 to 25 clusters.
+
+```{r quantile-elicitation}
+interval_fit <- function(J, lo, hi, mass) {
+  band <- list(lower = lo, upper = hi, coverage = mass,
+               type = "central_mass", family = "normal_proxy")
+  target <- DPprior_target_K(J, K_interval = band)
+  x <- check_count(DPprior_fit(J, target_K = target))
+  p <- x$diagnostics$K$pmf
+  data.frame(J, counts = paste(lo, hi, sep = " to "),
+             mean = target$implied$mean, variance = target$implied$variance,
+             requested = mass, fitted = sum(p[lo:hi]))
+}
+intervals <- rbind(interval_fit(50, 2, 8, 0.80),
+                   interval_fit(100, 8, 25, 0.90))
+knitr::kable(intervals, digits = 3,
+             col.names = c("Sites", "Counts", "Mean", "Variance",
+                           "Requested", "Fitted"),
+             caption = "Requested and fitted probabilities inside the interval.")
+```
+
+In the first design the fitted mass is 88.3%, about eight percentage
+points higher than requested. In the second it is 92.3%, about two
+points higher. The conversion uses the interval width without a
+continuity correction. The fit matches the resulting moments, and
+the count is discrete and can be skewed. Both considerations matter
+when we sum the probabilities from one endpoint through the other.
+For `pmf_K_marginal()` the first entry is for zero clusters, so the
+same sum uses indices `(lo:hi) + 1L`.
+
+For the 50 schools we already have another candidate. The prior with
+variance 8 puts `r round(100 * sum(narrower$diagnostics$K$pmf[2:8]), 1)`%
+of its mass between two and eight. If the interval and the chance of
+two or fewer are both important, this prior comes close on both counts.
+
+### Expressing the variance as a multiple {#method-4-vif-based-specification}
+
+The variance inflation factor (VIF) is the ratio of the count variance
+to $\mu_K-1$, the variance under a Poisson approximation to $K_J-1$.
+For our mean of five, a factor of two gives the variance of 8. The
+middle confidence label uses 2.5.
+
+```{r vif-specification}
+vif_to_variance(mu_K = 5, vif = c(1.5, 2, 2.5, 5))
+```
+
+The conversion accepts factors of one or more. Whether a variance
+can be attained also depends on the number of sites.
+
+## What should the fit reproduce? {#the-three-calibration-methods}
+
+Suppose we gave two analysts the mean of five and variance of 10 we
+started with. One uses these as the two moments to reproduce. The
+other uses them to construct an entire distribution of counts and
+then tries to reproduce its shape. How closely will the two priors
+agree? We first look at the approximation used to start the moment
+calculation.
+
+### A1 gives starting values {#a1--an-initial-approximation}
+
+Conditional on $\alpha$, A1 approximates the number of clusters
+beyond the first by a Poisson variable with mean $\alpha\log J$.
+Averaging over the Gamma prior gives a negative binomial approximation
+for $K_J-1$. Matching the moments of this approximation gives starting
+values for the Gamma shape and rate (Lee, in press).
+
+```{r method-a1}
+target <- DPprior_target_K(50, mu_K = 5, var_K = 10)
+initial <- DPprior_fit(50, target_K = target, method = "A1")
+as.data.frame(initial)[fields]
+stopifnot(initial$diagnostics$K$verified)
+rbind(approximation = unlist(initial$achieved$K[moments]),
+      at_50_sites = unlist(initial$diagnostics$K[moments]))
+```
+
+The approximation gives exactly the requested 5 and 10. With the
+same Gamma parameters the actual mean and variance for 50 schools
+are about 4.41 and 5.62. The numerical check on those two moments
+passed. The status of the A1 fit is still `"approximate"`, with scope
+`"initialization_only"`.
+
+### A2-MN matches two moments {#a2-mn--match-the-count-moments}
+
+For the first analyst, A2-MN is the natural choice. It refines the
+starting values by solving the two moment equations at $J=50$ and
+checks the solution at a higher quadrature order. This is the default
+method for our original fit. Its residuals give the fitted moments
+minus their targets.
+
+```{r method-a2-mn}
+unlist(fit$residuals$K[moments])
+```
+
+Both discrepancies are smaller than $10^{-9}$. The same method
+can use an alternative numerical search, indicated by `"A2-MN+NM"`
+or `"A2-MN+profile"`. These searches retain the original moment
+targets. To examine derivatives at a particular shape and rate, use
+`moments_with_jacobian()`. A derivative check at an intermediate
+step says little about the final fit.
+
+### A2-KL fits a distribution {#a2-kl--approximate-a-count-distribution}
+
+If we can specify probabilities for all the possible counts, we can
+give `DPprior_target_K()` a `target_pmf` in order from 1 through
+`J`. The probabilities must sum to one. For this target,
+`DPprior_fit()` uses A2-KL. Following Dorazio (2009), the method
+minimizes the Kullback–Leibler divergence from the target distribution
+$p^*$ to the count distribution $p_{a,b}$ implied by the Gamma prior,
+$$
+\sum_{k: \,p^*(k)>0}p^*(k)\log\frac{p^*(k)}{p_{a,b}(k)}.
+$$
+The target probabilities supply the weights. In particular, a count
+assigned little probability in the target receives little weight in
+this sum.
+
+The second analyst has only the two moments. Choosing `"A2-KL"`
+explicitly adds an assumption about the shape of the target. The
+package starts with a scaled chi-squared variable with those moments,
+rounds to the nearest integer and conditions on counts from 1 to 50.
+The resulting target can have slightly different moments. Here the
+degrees of freedom are $2(5^2)/10=5$ and the scale is $10/(2\times5)=1$.
+
+```{r method-a2-kl}
+p_star <- discretize_chisq(50, df = 5, scale = 1)
+k <- seq_along(p_star)
+m <- sum(k * p_star)
+c(mean = m, variance = sum((k - m)^2 * p_star))
+
+kl_fit <- check_count(DPprior_fit(50, target_K = target, method = "A2-KL"))
+unlist(kl_fit$residuals$distribution[c("kl", "l1")])
+```
+
+The discrete target has mean 5.04 and variance 9.96. In addition to
+the divergence, we report `l1`, the sum of the absolute differences
+between target and fitted probabilities. The optimizer can stop where
+the objective is nearly flat. Convergence alone cannot establish a
+global minimum. Compare the fitted probabilities of interest and
+check how close the log shape and log rate are to the search limits
+in `kl_fit$computation$used$controls$log_bounds`.
+
+## How much does the choice of method matter? {#comparing-methods}
+
+```{r method-comparison}
+count_row <- function(x) {
+  p <- x$diagnostics$K$pmf
+  c(mean = x$diagnostics$K$mean, variance = x$diagnostics$K$variance,
+    two_or_fewer = sum(p[1:2]), two_to_eight = sum(p[2:8]))
+}
+comparison <- rbind("A1 starting values" = count_row(initial),
+                    "A2-MN" = count_row(fit),
+                    "A2-KL" = count_row(kl_fit))
+knitr::kable(comparison, digits = 3,
+             col.names = c("Mean", "Variance", "Pr(2 or fewer)", "Pr(2 to 8)"),
+             caption = "Prior implications at 50 sites for a mean of 5 and
+                        variance of 10.")
+```
+
+The two A2 fits are close in mean. A2-KL gives a smaller variance and
+puts about 22% of the probability on one or two clusters, compared
+with 24% for A2-MN. Our colleague had no particular reason to favor a
+chi-squared shape. We can address her judgment directly by changing
+the variance and checking the resulting probabilities.
+
+There is another way to see the cost of adding assumptions about
+shape. Take the 80% interval from two to eight and specify a mean of
+five. Of the distributions on 1 through 50 satisfying these conditions,
+`family = "maxent"` selects the one with maximum entropy.
+`"maxent_moments"` uses only its mean and variance for fitting.
+
+```{r interval-families}
+band_target <- function(family) {
+  band <- list(lower = 2L, upper = 8L, coverage = 0.80,
+               type = "central_mass", family = family)
+  DPprior_target_K(50, mu_K = 5, K_interval = band)
+}
+distribution <- band_target("maxent")
+two_moments <- band_target("maxent_moments")
+by_moments <- check_count(DPprior_fit(50, target_K = two_moments))
+c(variance = two_moments$implied$variance,
+  target_mass = sum(distribution$pmf[2:8]),
+  fitted_mass = sum(by_moments$diagnostics$K$pmf[2:8]))
+```
+
+This conversion gives variance 16.04, nearly three times the 5.48
+from the normal approximation. The fit reproduces those moments
+but puts only 61.8% of its probability in the interval. A statement
+about the mean and one interval leaves considerable latitude in how
+the remaining probability is distributed.
+
+What happens if we ask A2-KL to fit the entire maximum-entropy
+distribution? Here we retain the result of an unsuccessful fit to
+examine the discrepancy.
+
+```{r inadequate-distribution}
+attempt <- tryCatch(
+  DPprior_fit(50, target_K = distribution),
+  dpprior_calibration_unusable = function(e) {
+    if (is.null(e$result)) stop(e)
+    e$result
+  }
+)
+as.data.frame(attempt)[fields]
+unlist(attempt$residuals$distribution[c("kl", "l1")])
+```
+
+The divergence of about 0.080 exceeds the default tolerance of 0.015.
+The request is incomplete. We would use this result to explain why
+the candidate was rejected and keep its parameters out of the model.
+If the two tail probabilities outside an interval should be equal,
+`type = "equal_tail"` expresses that additional judgment for the
+maximum-entropy families. Even restricting the target to the interval
+with `type = "hard_bounds"` and `family = "maxent"` allows the fitted
+prior to put probability outside the interval.
+
+## When is the requested variance impossible? {#feasibility-constraints}
+
+A poor approximation to a target distribution raises a different
+question from whether the two moments themselves can be attained.
+Consider a variance of 3 at our original mean of five.
+
+```{r infeasibility-handling}
+rejection <- tryCatch(
+  DPprior_fit(J = 50, mu_K = 5, var_K = 3),
+  dpprior_infeasible_error = identity
+)
+stopifnot(inherits(rejection, "dpprior_infeasible_error"),
+          rejection$code == "variance_below_floor")
+c(requested = 3, lower_limit = rejection$domain$lower)
+```
+
+Even if we fix $\alpha$ at the value giving a mean count of five,
+random assignments of schools to components produce a variance of
+about 3.22. With finite positive Gamma parameters, the variance must
+lie above that lower limit and below $(\mu_K-1)(J-\mu_K)$, here
+180. If the proposed variance is 3, increasing the iteration limit
+cannot resolve the problem. We would ask whether the count really
+should vary so little and, if so, reconsider the model for clustering.
+
+A1 has a separate restriction. Its formula needs variance greater
+than $\mu_K-1$, here 4. A variance of 3.5 falls between the two
+lower limits and is attainable by A2-MN.
+
+```{r near-the-floor}
+tight <- check_count(DPprior_fit(50, mu_K = 5, var_K = 3.5))
+unlist(tight$achieved$K[moments])
+```
+
+A2-MN can adjust its starting values while retaining the requested
+moments. For a stand-alone A1 calculation with a directly specified
+variance, `a1_projection = "nearest"` allows the target to change.
+Report both values if using that option.
+
+Near a feasibility limit, numerical checks can be inconclusive.
+Failure to find a solution within the search limits alone cannot
+establish infeasibility. Inspect the error and, when available, its
+`result`. A low-confidence A2-MN fit with `M` omitted can retry
+once if the moment fit passes but a subsequent diagnostic fails its
+numerical approximation check. The retry increases the quadrature
+orders from 80 and 160 to 160 and 320, keeping the target and
+tolerances fixed. The first attempt is in `fit$request_state$previous`
+for a result named `fit`. An explicit `M` disables this retry. A
+change of integration method within one attempt is a separate event.
+
+## Would we use this prior in the trial? {#a-complete-elicitation-workflow}
+
+For the reading program we are inclined to use the prior with mean
+five and variance 8. Under that prior, one or two clusters are about
+as likely as our colleague expected, and about four fifths of the
+probability falls between two and eight. We have yet to ask about
+the relative sizes of the components.
+
+### How large a share of schools might one component account for? {#visualizing-the-result}
+
+First draw one school from the population. Let $W_{\mathrm{SB}}$
+be the population share of its component. A large component is
+more likely to contain the sampled school, hence the term
+*size-biased weight*. A second question concerns $W_{\max}$, the
+largest population share, whichever school we happen to draw.
+
+```{r complete-workflow}
+a <- narrower$parameters$a
+b <- narrower$parameters$b
+weight_tails <- function(t) {
+  largest <- prob_wmax_exceeds(t, a = a, b = b)
+  stopifnot(largest$verified, largest$estimate_usable)
+  c(sampled = prob_wsb_exceeds(t, a = a, b = b), any = largest$estimate)
+}
+weight_tails(0.5)
+```
+
+There is a 48% prior chance that a randomly selected school belongs
+to a component accounting for over half the population of schools.
+There is a 64% chance that some component accounts for that much.
+On some draws a majority component exists and the selected school
+is in a different component. To find the probability that more than
+25 of the 50 trial schools share a cluster, we would need the
+distribution of sample cluster sizes.
+
+```{r complete-workflow-viz, echo=FALSE, fig.cap="Prior chances of exceeding each population share, with a count mean of five and variance of 8. At 90%, the two probabilities differ by less than one percentage point.", fig.alt="Paired bars at thresholds 50% through 90%. The probability for any component falls from 64% to 17%. For the sampled school's component it falls from 48% to 16%."}
+cutoffs <- seq(0.5, 0.9, by = 0.1)
+pairs <- vapply(cutoffs, weight_tails, numeric(2))
+tails <- data.frame(
+  threshold = rep(cutoffs, each = 2),
+  chance = as.vector(pairs),
+  event = rep(c("Sampled school's component", "Any component"),
+              length(cutoffs))
+)
+ggplot(tails, aes(factor(threshold), chance, fill = event)) +
+  geom_col(position = "dodge", width = 0.65) +
+  scale_x_discrete(labels = paste0(5:9 * 10, "%")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.06))) +
+  scale_fill_manual(values = c("#27618A", "#C66029")) +
+  labs(x = "Population share", y = "Probability of exceeding share",
+       fill = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+```
+
+At thresholds below 0.5 the default calculation for $W_{\max}$
+returns bounds. Report the bounds when `bounds_usable` is true.
+A bound cannot be read as a point estimate.
+
+If the 48% probability is acceptable, we can take the count prior
+forward. If it seems too high, reducing it may require accepting
+a different expected count. The
+[dual-anchor analysis](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+starts each adjustment from the original count fit. For example,
+Lee (in press) started from variance 10. The selected compromise lowered the size-biased
+probability from 0.497 to 0.398 and raised the mean count from 5 to
+5.884. The study used a cutoff of 0.40 to select among candidates,
+with 0.25 as a separate target. The choice of either number in a new
+study requires justification.
+
+### Taking the prior into the outcome model {#extracting-results-for-use-in-bayesian-software}
+
+For illustration, suppose we accept the weight implications of the
+variance-8 prior. We transfer its full-precision shape and rate and
+examine the middle 95% of the prior for $\alpha$.
+
+```{r complete-workflow-usage}
+model_data <- NULL
+chosen <- check_count(narrower)
+model_data <- list(J = chosen$J, prior_shape = chosen$parameters$a,
+                   prior_rate = chosen$parameters$b)
+with(model_data, qgamma(c(0.025, 0.50, 0.975),
+                        shape = prior_shape, rate = prior_rate))
+```
+
+The shape is about 2.0361 and the rate is 1.6051. The prior median
+is about 1.07. The central interval extends from
+about 0.16 to 3.51. In Stan the prior statement is
+`alpha ~ gamma(prior_shape, prior_rate);`. In JAGS it is
+`alpha ~ dgamma(prior_shape, prior_rate)`. The second argument
+is the rate in both. For software that takes a scale, use its
+reciprocal, `1 / prior_rate`.
+
+Save the fit in binary form with `saveRDS()`. Record the original
+request and `packageVersion("DPprior")`. For an older fit with
+scope `"history_only"`, retain the original file and repeat the
+calibration from its inputs before using the prior in a new analysis.
+
+## Which judgments make a difference? {#sensitivity-analysis}
+
+### Varying the mean alone {#sensitivity-to-μ_k}
+
+Our expectation of five clusters was tentative. Suppose four and
+six are also plausible. Holding the variance at 10 separates the
+effect of changing the mean from a simultaneous change in variance.
+
+```{r sensitivity-mu-K}
+summarize_prior <- function(x) {
+  a <- x$parameters$a
+  b <- x$parameters$b
+  c(mean = x$achieved$K$mean, variance = x$achieved$K$variance,
+    shape = a, rate = b, two_or_fewer = few(x),
+    majority = prob_wsb_exceeds(0.5, a = a, b = b))
+}
+at_mean <- function(mu) check_count(DPprior_fit(50, mu_K = mu, var_K = 10))
+fixed <- lapply(4:6, at_mean)
+knitr::kable(do.call(rbind, lapply(fixed, summarize_prior)), digits = 3,
+             col.names = c("Mean", "Variance", "Shape", "Rate",
+                           "Pr(2 or fewer)", "Majority"))
+```
+
+The last column gives the size-biased majority probability. Changing
+the expected count from four to six reduces this probability from
+about 62% to 39%. The chance of at most two clusters falls from 42%
+to 12%. This is a considerably larger change than we saw when we
+reduced the variance from 10 to 8 at a mean of five.
+
+### Varying uncertainty at a fixed mean {#sensitivity-to-confidence-level}
+
+Changing the variance can also change the probability of a very
+small concentration parameter. With a mean count of five, we can
+compare the Gamma priors by asking how often $\alpha$ falls below
+each value on the horizontal axis.
+
+```{r sensitivity-confidence, echo=FALSE, fig.cap="Cumulative prior probabilities for the concentration parameter at a mean of five occupied clusters among 50 sites. Low confidence assigns the most probability to very small values of alpha.", fig.alt="The low-confidence cumulative distribution rises most steeply near zero. At larger concentrations it crosses the medium- and high-confidence curves."}
+alpha_grid <- seq(0, 5, length.out = 400)
+curves <- do.call(rbind, lapply(choices, function(nm) {
+  pars <- priors[[nm]]$parameters
+  data.frame(alpha = alpha_grid, level = nm,
+             probability = pgamma(alpha_grid, shape = pars$a, rate = pars$b))
+}))
+curves$level <- factor(curves$level, levels = choices,
+                       labels = c("High (6)", "Medium (10)", "Low (20)"))
+ggplot(curves, aes(alpha, probability, color = level, linetype = level)) +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = c("#27618A", "#008578", "#C66029")) +
+  scale_y_continuous(breaks = (0:4) / 4) +
+  labs(x = expression(alpha), y = "Cumulative probability",
+       color = "Confidence (variance)", linetype = "Confidence (variance)") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top", panel.grid.minor = element_blank())
+```
+
+### Varying both judgments {#comprehensive-sensitivity-analysis}
+
+If we hold a confidence label fixed and change the mean, the
+variance changes as well. We therefore record the actual variance
+for each combination.
+
+```{r comprehensive-sensitivity}
+grid <- expand.grid(mu = 4:6, level = choices, stringsAsFactors = FALSE)
+one_row <- function(mu, level) {
+  x <- check_count(DPprior_fit(50, mu_K = mu, confidence = level))
+  summarize_prior(x)[c("variance", "two_or_fewer", "majority")]
+}
+values <- mapply(one_row, grid$mu, grid$level)
+knitr::kable(cbind(grid, t(values)), row.names = FALSE, digits = 3,
+             col.names = c("Mean", "Confidence", "Variance",
+                           "Pr(2 or fewer)", "Majority"))
+```
+
+At a mean of five, changing from high to low confidence increases
+the size-biased majority probability from 47% to 56%. The chance
+of one or two clusters increases from 15% to 40%. Allowing greater
+uncertainty in the count can strengthen the prior expectation that
+a single component accounts for a large share of the population.
+
+### Reporting the sensitivity analysis {#reporting-sensitivity-results}
+
+In reporting the reading trial we would explain why we centered the
+count at five and what led us to choose variance 8. We would give
+the two probabilities that informed that choice, the fitted Gamma
+parameters and the implications for the weights. To learn whether
+these choices affect conclusions about the reading program, we
+would fit the outcome model under the plausible alternatives and
+compare the same quantities, for instance the estimated proportion
+of schools with positive effects. The calculations here describe
+prior sensitivity only.
+
+## Further analyses {#whats-next}
+
+The [dual-anchor analysis](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+compares a bound on a weight probability with a compromise between
+two targets. The [diagnostics guide](https://joonho112.github.io/DPprior/articles/diagnostics.html)
+examines what the checks establish. For other designs see the
+[case studies](https://joonho112.github.io/DPprior/articles/case-studies.html).
+The [mathematical foundations](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+give the count and weight calculations. The
+[quick start](https://joonho112.github.io/DPprior/articles/quick-start.html)
+provides a shorter example. Report software issues in the
+[package repository](https://github.com/joonho112/DPprior).
+
+## References {#references}
+
+Dorazio, R. M. (2009). On selecting a prior for the precision parameter of
+Dirichlet process mixture models. *Journal of Statistical Planning and
+Inference, 139*(9), 3384–3390. <https://doi.org/10.1016/j.jspi.2009.03.009>
+
+Lee, J. (in press). Design-Conditional Prior Elicitation for Dirichlet
+Process Mixtures: A Unified Framework for Cluster Counts and Weight Control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
+
+Lee, J., Che, J., Rabe-Hesketh, S., Feller, A., & Miratrix, L. (2025).
+Improving the estimation of site-specific effects and their distribution in
+multisite trials. *Journal of Educational and Behavioral Statistics, 50*(5),
+731–764. <https://doi.org/10.3102/10769986241254286>

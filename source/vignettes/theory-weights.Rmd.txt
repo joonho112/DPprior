@@ -1,0 +1,646 @@
+---
+title: "Population weights and the probability of sharing a component"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Derive the distribution of a size-biased weight, compare it with
+  the largest weight and the probability of sharing a component, and
+  examine what a limit on large weights costs in expected clusters.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Population weights and the probability of sharing a component}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 3.7, fig.align = "center", out.width = "100%")
+```
+
+## How likely is a majority? {#overview}
+
+Suppose a multisite trial includes $J=50$ sites. We model site effects
+with a Dirichlet process mixture. Before observing any outcomes, we
+would like to know how likely it is that one component accounts for
+more than half the population of sites.
+
+Consider a population in which one component accounts for 60% of the
+sites. There is a majority component. A site drawn from this population
+has probability 0.60 of belonging to it. Across possible populations,
+both the presence of a majority component and its size can vary. So
+we distinguish the chance that such a component exists from the chance
+that a random site belongs to one. A third question concerns the trial
+itself. What is the chance that more than 25 of the 50 sites fall in
+the same component?
+
+We derive the first two probabilities and examine how they change
+when we choose a prior for the number $K_J$ of components occupied by
+the $J$ sites. The third question concerns the sizes of the occupied
+clusters. Neither population probability answers it.
+
+### Which results enter the calculation? {#attribution-summary}
+
+We use Sethuraman's (1994) representation of the Dirichlet process and
+the size-biased ordering of its weights (Pitman, 1996). Vicentini and
+Jermyn (2025, Appendix A) derive the distribution of the first weight
+under a Gamma prior on the concentration. Lee (in press, online
+supplement, Appendix E) uses this distribution to examine a prior
+calibrated to cluster counts and to adjust it when the implied
+probability of a large component is hard to justify.
+
+## Drawing a component with probability proportional to its size {#stick-breaking-weights-review-and-interpretation}
+
+### The GEM distribution {#the-gemalpha-construction}
+
+Let $G$ have a Dirichlet process prior with concentration $\alpha>0$
+and nonatomic base probability measure $G_0$. Write
+$$
+ G=\sum_{h=1}^\infty w_h\,\delta_{\theta_h},
+ \qquad w_h=V_h\prod_{\ell<h}(1-V_\ell).
+$$
+Given $\alpha$, the fractions $V_h$ are independent
+$\mathrm{Beta}(1,\alpha)$ draws. Independently, the component parameters
+$\theta_h$ are drawn from $G_0$. Each $\delta_{\theta_h}$ puts unit
+mass at $\theta_h$. With a nonatomic base, the parameters are distinct
+with probability one. Sites assigned to the same component can still
+have different effects in a mixture model.
+
+The sequence $(w_1,w_2,\ldots)$ has the $\mathrm{GEM}(\alpha)$
+distribution. Its order is size biased. To see what this means for
+the first weight, let $p_1\ge p_2\ge\cdots$ denote the same masses
+arranged by size. Draw a site, writing $H$ for its component in this
+ordering. Then
+$$
+ \Pr(H=h\mid p)=p_h,\qquad
+ W_{\mathrm{SB}}=p_H,\qquad W_{\max}=p_1 .
+$$
+Given $\alpha$, $w_1=V_1$ and the fresh draw $W_{\mathrm{SB}}$ have the
+same distribution. Once we observe the weights in stick-breaking order,
+$w_1$ is fixed. A fresh draw can pick any of them.
+
+### When does a large component contain the site we draw? {#critical-interpretability-caveat}
+
+For $0<t<1$, the probability of drawing a site in a component of
+weight greater than $t$, given $p$, is
+$$
+ A(t)=\sum_h p_h\,\mathbf{1}\{p_h>t\}.
+$$
+If no weight exceeds $t$, $A(t)=0$. Otherwise the combined mass lies
+between $t$ and one. Taking expectations and writing
+$S(t)=\Pr(W_{\mathrm{SB}}>t)$ gives
+$$
+ S(t)\le\Pr(W_{\max}>t)\le\min\{1,S(t)/t\}.
+$$
+The bounds hold at a fixed $\alpha$ and after averaging over $\alpha$.
+
+For $t\ge 1/2$, at most one weight can exceed $t$. Dividing out the
+probability of picking it gives a more precise result. If the
+size-biased draw has density $f_{\mathrm{SB}}$, then for $1/2\le t<1$,
+$$
+ \Pr(W_{\max}>t)
+ =E\left[\frac{\mathbf{1}\{W_{\mathrm{SB}}>t\}}{W_{\mathrm{SB}}}\right]
+ =\int_t^1 \frac{f_{\mathrm{SB}}(w)}{w}\,dw .
+$$
+Indeed, conditioning on $p$ in the middle expression gives the number
+of weights exceeding $t$. Below one half, this number can exceed one.
+
+For fixed concentration, integrating the density of the largest
+weight in Pitman and Yor (1997, Proposition 19, pp. 867–868) gives
+the same result. Lee (in press, online supplement, equation E.5)
+uses the size-biased density to make this calculation both at a fixed
+concentration and under a Gamma prior.
+
+For $\alpha=1$, the first weight is uniform. At one half, the two
+probabilities are therefore $1/2$ and $\int_{1/2}^1 dw/w=\log 2$.
+
+```{r largest-weight}
+library(DPprior)
+half <- prob_wmax_exceeds(0.5, alpha = 1)
+stopifnot(half$status == "converged", half$verified, half$estimate_usable)
+c(random_site = half$size_biased_tail, any_component = half$estimate)
+
+below <- prob_wmax_exceeds(0.4, alpha = 1)
+stopifnot(below$bounds_usable)
+c(lower = below$lower_bound, upper = below$upper_bound,
+  estimate = below$estimate)
+```
+
+At 0.4 the default calculation gives bounds alone. Even at or above
+one half a numerical estimate can fail its checks. In that case report
+the bounds if `bounds_usable` is true. At zero and one the probabilities
+are exactly one and zero, respectively. The optional Monte Carlo method
+at an interior threshold gives an exploratory estimate with sampling
+error. Its `verified` field concerns the sampling check, and
+`estimate_usable` remains false.
+
+## The weight of a random site's component {#distribution-of-w_1}
+
+### Holding the concentration fixed {#conditional-distribution}
+
+The $\mathrm{Beta}(1,\alpha)$ law gives, for $0<t<1$,
+$$
+ f_{\mathrm{SB}}(t\mid\alpha)=\alpha(1-t)^{\alpha-1},\qquad
+ \Pr(W_{\mathrm{SB}}>t\mid\alpha)=(1-t)^\alpha .
+$$
+Thus the mean and second moment are
+$$
+ E(W_{\mathrm{SB}}\mid\alpha)=\frac{1}{1+\alpha},
+ \qquad E(W_{\mathrm{SB}}^2\mid\alpha)
+ =\frac{2}{(1+\alpha)(2+\alpha)} .
+$$
+Increasing $\alpha$ lowers the probability of exceeding any fixed
+interior threshold. For example, increasing $\alpha$ from one to two
+cuts the probability of exceeding one half from 0.50 to 0.25.
+
+### Averaging over a Gamma prior {#marginal-distribution-under-gamma-hyperprior}
+
+Suppose $\alpha$ has a Gamma distribution with shape $a>0$ and rate
+$b>0$. Its mean is $a/b$. Put $c_t=-\log(1-t)$. The conditional tail
+is $e^{-c_t\alpha}$, so averaging it over $\alpha$ gives the Gamma
+Laplace transform,
+$$
+ S(t)=\left(\frac{b}{b+c_t}\right)^a,\qquad F(t)=1-S(t).
+$$
+Differentiating $F$ gives the density. Solving $F(t)=u$ for $t$
+gives the quantile for $0<u<1$,
+$$
+ f_{\mathrm{SB}}(t)=\frac{a b^a}{(1-t)(b+c_t)^{a+1}},
+ \qquad Q(u)=1-\exp\left[b\{1-(1-u)^{-1/a}\}\right].
+$$
+
+```{r marginal-w1-functions}
+a <- 2
+b <- 1
+c(median = quantile_w1(0.5, a, b),
+  below_half = cdf_w1(0.5, a, b),
+  above_half = prob_wsb_exceeds(0.5, a, b))
+```
+
+### Does it matter whether we fix or average the concentration? {#visualization-of-the-marginal-distribution}
+
+Under $\mathrm{Gamma}(2,1)$ the probability of exceeding one half
+is about 0.349. Fixing $\alpha$ at its mean of two gave 0.25. For any
+interior threshold, $e^{-c_t\alpha}$ is strictly convex in $\alpha$.
+Jensen's inequality therefore gives a larger tail probability when we
+average over a nondegenerate prior than when we use its mean.
+
+```{r marginal-w1-viz, echo=FALSE, fig.cap="Prior probability that a randomly drawn site belongs to a component of weight greater than t. All three specifications have mean concentration two. The vertical line marks a majority.", fig.alt="At a population share of one half the probability is 0.25 for a fixed concentration of two, 0.35 for Gamma(2, 1), and 0.42 for Gamma(1, 0.5)."}
+library(ggplot2)
+t <- seq(0, 1, length.out = 501)
+tails <- data.frame(
+  share = rep(t, 3),
+  prob = c((1 - t)^2, prob_wsb_exceeds(t, 2, 1),
+           prob_wsb_exceeds(t, 1, 0.5)),
+  prior = rep(c("Fixed at 2", "Gamma(2, 1)", "Gamma(1, 0.5)"), each = length(t))
+)
+ggplot(tails, aes(share, prob, color = prior, linetype = prior)) +
+  geom_vline(xintercept = 0.5, color = "grey65") +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c("#253959", "#A54726", "#087871")) +
+  labs(x = "Population share, t", y = "Probability of exceeding t",
+       color = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+```
+
+## The probability that two sites share a component {#the-co-clustering-probability-rho}
+
+### Conditioning on the weights {#definition-and-interpretation}
+
+Draw two sites independently given $p$. If the first falls in component
+$h$, the second has probability $p_h$ of joining it. Averaging over
+the first site gives
+$$
+ \rho=\Pr(H_1=H_2\mid p)=\sum_h p_h^2
+      =E(W_{\mathrm{SB}}\mid p).
+$$
+The sum is unchanged by reordering the weights. As the population
+varies under the prior, $\rho$ varies too. Its mean is the prior
+probability that the two sites share a component.
+
+### Conditioning on the concentration {#conditional-moments-of-rho}
+
+Averaging over the weights at a fixed $\alpha$ gives
+$E(\rho\mid\alpha)=E(W_{\mathrm{SB}}\mid\alpha)=1/(1+\alpha)$.
+We can also sum the squared stick weights directly. Independence of
+the fractions gives
+$$
+ E(w_h^2\mid\alpha)=
+ \frac{2}{(1+\alpha)(2+\alpha)}
+ \left(\frac{\alpha}{2+\alpha}\right)^{h-1}.
+$$
+The geometric series sums to the same mean.
+
+To obtain $E(\rho^2\mid\alpha)$, draw four sites. Given the weights,
+the probability that sites 1 and 2 share a component and sites 3 and 4
+share a component is $\rho^2$. Either all four share one component or
+the two pairs occupy distinct components. Under the Dirichlet process
+predictive rule (Blackwell & MacQueen, 1973), all four join the first
+component with probability
+$1\cdot2\cdot3/[(1+\alpha)(2+\alpha)(3+\alpha)]$. For two distinct
+pairs the third site starts a new component and the fourth joins it,
+giving numerator $1\cdot\alpha\cdot1$ with the same denominator. Hence
+$$
+ E(\rho^2\mid\alpha)=\frac{\alpha+6}{(1+\alpha)(2+\alpha)(3+\alpha)},
+ \qquad
+ \mathrm{Var}(\rho\mid\alpha)
+ =\frac{2\alpha}{(1+\alpha)^2(2+\alpha)(3+\alpha)} .
+$$
+
+## Moments under a Gamma prior {#the-i_c-functional-closed-form-moments}
+
+### An integral for each denominator {#definition-and-analytical-expression}
+
+Each moment above involves reciprocals of $\alpha+c$. For $c>0$ write
+$I_c=E\{1/(\alpha+c)\}$ under the Gamma prior. Integrating
+$e^{-(\alpha+c)s}$ over $s>0$ gives the reciprocal. Since the integrand
+is nonnegative, we can first average over $\alpha$, obtaining
+$$
+ I_c=\int_0^\infty e^{-cs}\left(\frac{b}{b+s}\right)^a\,ds
+     =b^a c^{a-1}e^{bc}\Gamma(1-a,bc).
+$$
+The second equality follows by setting $x=c(b+s)$. Here
+$\Gamma(r,z)=\int_z^\infty x^{r-1}e^{-x}\,dx$ is the upper incomplete
+gamma function. The lower limit $bc$ is positive, so the integral
+exists even for $1-a\le 0$. Substituting this shape into a Gamma
+distribution function can fail.
+
+### The common mean {#key-identities}
+
+Both means equal $I_1$. The following calculation compares the
+integral with the two package functions at $a=2$, $b=1$.
+
+```{r I-c-verification}
+Ic <- function(k, a, b) {
+  integrand <- function(s) exp(-k * s) * (b / (b + s))^a
+  integrate(integrand, 0, Inf, rel.tol = 1e-10)$value
+}
+I <- vapply(1:3, Ic, numeric(1), a = a, b = b)
+c(integral = I[1], site = mean_w1(a, b), pair = mean_rho(a, b))
+```
+
+The functions check Gauss–Laguerre quadrature against a calculation
+using this Laplace transform. If the two disagree, replacing the
+quadrature result requires agreement with another integral on the
+log concentration scale. Thus our evaluation of $I_1$ illustrates the
+identity but shares a calculation with the software.
+
+### Different second moments {#second-moments-and-variance-of-rho}
+
+Partial fractions give
+$$
+ \frac{\alpha+6}{(\alpha+1)(\alpha+2)(\alpha+3)}
+ =\frac{5}{2(\alpha+1)}-\frac{4}{\alpha+2}+\frac{3}{2(\alpha+3)} .
+$$
+It follows that $E(\rho^2)=5I_1/2-4I_2+3I_3/2$. The same calculation
+for $W_{\mathrm{SB}}$ gives $2(I_1-I_2)$. Subtracting $I_1^2$ from
+each yields the two variances.
+
+```{r rho-moments}
+rbind(
+  integrals = c(site = 2 * (I[1] - I[2]), pair = sum(I * c(2.5, -4, 1.5))) -
+    I[1]^2,
+  package = c(site = var_w1(a, b), pair = var_rho(a, b))
+)
+```
+
+In the column labeled `pair`, the variance describes variation in the probability $\rho$
+across populations. For a single pair the indicator of sharing a
+component has variance $I_1(1-I_1)$.
+
+## What does a limit on large weights cost in clusters? {#the-dual-anchor-optimization-framework}
+
+### The count judgment for 50 sites {#motivation-why-k-only-calibration-is-insufficient}
+
+Holding $\alpha$ fixed gives
+$$
+ E(K_J\mid\alpha)=1+\sum_{i=1}^{J-1}\frac{\alpha}{\alpha+i}.
+$$
+Each summand is the probability that the next site starts a new
+cluster. Adding sites raises the expected count but leaves the
+distribution of the population weights unchanged. Conversely, if we
+change $J$ and refit the concentration prior to keep the count moments
+fixed, we can change the implied weights.
+
+For the 50 sites, we specify a prior mean count of five and variance
+of ten, as in Lee (in press). We fit at 160 quadrature nodes and check
+the result at 320. We will compare two adjustments to this same fit.
+
+```{r count-fit}
+count <- DPprior_fit(50, mu_K = 5, var_K = 10, M = 160)
+state <- function(fit) {
+  as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
+}
+checked <- function(fit, scope = "verified") {
+  s <- state(fit)
+  isTRUE(s$scope == scope && s$complete && s$verified && s$usable)
+}
+state(count)
+stopifnot(checked(count))
+```
+
+The fit includes diagnostics. The checks above establish that the
+requested calculations finished, passed verification and are usable
+within the stated scope. We still have to decide whether the implied
+prior makes sense for the trial. Here `site` refers to the component
+containing a randomly drawn site, `any` to the largest component, and
+`pair` to the probability two sites share a component.
+
+```{r compare-events}
+implications <- function(fit) {
+  p <- fit$parameters
+  largest <- prob_wmax_exceeds(0.5, a = p$a, b = p$b)
+  stopifnot(largest$status == "converged", largest$verified,
+            largest$estimate_usable)
+  c(mean_K = fit$achieved$K$mean, var_K = fit$achieved$K$variance,
+    site = prob_wsb_exceeds(0.5, p$a, p$b), any = largest$estimate,
+    pair = mean_rho(p$a, p$b))
+}
+implications(count)
+```
+
+Despite the expected count of five, a randomly drawn site has a
+probability of 0.497 of belonging to a majority component. The
+probability that such a component exists is 0.642. Suppose the first
+of these probabilities seems high, and we would prefer a value near
+0.25. How far would the count move?
+
+### A penalty for missing the preferred probability {#the-dual-anchor-objective}
+
+Let $m$ and $v$ denote the mean and variance of $K_{50}$ under a
+candidate $\mathrm{Gamma}(a,b)$ prior on $\alpha$. With a soft target
+of 0.25 for $S(0.5)$, the two discrepancies are
+$$
+ D_K=\left(\frac{m-5}{5}\right)^2+
+     \left(\frac{v-10}{10}\right)^2,\qquad
+ D_w=\{S(0.5)-0.25\}^2.
+$$
+The count denominators are fixed across candidates. In general each
+is the larger of one and the absolute value of its target. A change
+of one in the mean here contributes as much to $D_K$ as a change of
+two in the variance.
+
+The soft adjustment minimizes $\lambda D_K+(1-\lambda)D_w$, with
+$0<\lambda\le 1$. At one, the procedure rechecks the original count
+fit. At smaller values a reduction in the weight discrepancy can
+offset a larger count discrepancy. We evaluate one candidate at
+$\lambda=0.30$ to see the two contributions.
+
+```{r soft-adjustment}
+goal <- list(metric = "wsb_tail", threshold = 0.5,
+             relation = "target", value = 0.25)
+soft <- DPprior_dual_soft(count, target = goal, lambda = 0.30,
+                          M_fit = 160, M_verify = 320)
+state(soft)
+stopifnot(checked(soft))
+unlist(soft$tradeoff[c("K_loss", "weight_loss", "total_loss")])
+```
+
+The losses are about 0.032 and 0.022. Their weighted sum is 0.025.
+The positive weight loss tells us that the adjusted probability still
+differs from the target.
+
+### A separate upper bound for sensitivity analysis {#hard-constraints}
+
+Now minimize $D_K$ subject to $S(0.5)\le 0.25$. This calculation has
+no $\lambda$. We supply the bound explicitly because the default is
+0.30. Both adjustments start from `count`.
+
+```{r hard-adjustment}
+limit <- list(metric = "wsb_tail", threshold = 0.5,
+              relation = "<=", bound = 0.25)
+hard <- DPprior_dual_hard(count, constraint = limit, M = 160, M_verify = 320)
+state(hard)
+stopifnot(checked(hard, "sensitivity_only"), hard$constraint$satisfied)
+as.data.frame(hard$constraint[c("active", "residual")])
+```
+
+The residual is the fitted probability minus the bound. Here it is
+zero to numerical tolerance. The status `"boundary"` reflects an
+active constraint. The fitted Gamma parameters lie inside the search
+region. A fit with scope `"boundary_review"` needs separate review and
+cannot be used as a verified sensitivity fit.
+
+```{r compare-priors}
+rbind(count = implications(count), soft = implications(soft),
+      hard = implications(hard))
+```
+
+The soft adjustment adds about 0.88 expected clusters. Imposing the
+bound adds about 2.49. Under the hard fit, the probability that *some*
+component holds a majority is still 0.373. Indeed, the analytic upper
+bound for this probability is $0.25/0.5=0.50$. If the judgment concerns
+the largest component, `metric = "wmax_tail_upper"` can constrain that
+upper bound. Satisfying such a constraint is sufficient to limit the
+probability. If the upper bound exceeds the chosen limit, the actual
+probability may still meet it.
+
+### Comparing several penalties {#the-trade-off-curve}
+
+For illustration we evaluate eight values of $\lambda$. We retain
+the status of every attempt and require all eight calculations to
+pass before plotting them. If one fails, inspect its status and
+`condition_message` before drawing conclusions from the other points.
+
+```{r compare-penalties}
+path <- compute_tradeoff_curve(
+  J = 50, K_target = list(mu_K = 5, var_K = 10), target = goal,
+  lambda_seq = c(0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9, 1),
+  M = 160, M_verify = 320, allow_approximate = TRUE, verbose = FALSE
+)
+path[c("lambda", "status", "converged", "verified", "usable")]
+stopifnot(nrow(path) == 8, all(path$converged & path$verified & path$usable))
+```
+
+```{r tradeoff-curve, echo=FALSE, fig.cap="Each point gives the size-biased majority probability and expected count for one soft fit at 50 sites. Labels give the coefficient on the count loss. The dashed line marks the study criterion of 0.40 and the dotted line marks the target of 0.25.", fig.alt="Decreasing lambda from 1 to 0.1 raises the expected count from five to about 6.6 and reduces the majority probability from 0.497 to 0.328. The point at 0.3 falls just below the 0.40 line."}
+ggplot(path, aes(mu_K, achieved_weight)) +
+  geom_hline(yintercept = 0.40, linetype = 2, color = "#55677A") +
+  geom_hline(yintercept = 0.25, linetype = 3, color = "#A54726") +
+  geom_point(size = 2.7, color = "#087871") +
+  geom_text(aes(label = sprintf("%.1f", lambda)), nudge_y = 0.022,
+            size = 3.6) +
+  scale_y_continuous(breaks = seq(0.25, 0.5, 0.05), limits = c(0.24, 0.54)) +
+  labs(x = "Expected number of occupied components among 50 sites",
+       y = "Probability of a majority\nfor a random site") +
+  theme_minimal(base_size = 12)
+```
+
+Lee (in press) specified a trigger of 0.40 and a soft target of 0.25
+before fitting. Because 0.497 exceeded the trigger, the study evaluated
+29 candidates. Among verified finite interior solutions away from
+the point-mass limit with $S(0.5)\le 0.40$, the study took the largest
+$\lambda$. Had none qualified, the rule would have left the choice
+unresolved. The selected value of 0.30 gave $S(0.5)=0.398$ and a mean
+count of 5.884. The trigger criterion was met. The target of 0.25 was
+missed.
+
+The [dual-anchor analysis](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+applies the rule to the full grid. The shorter grid here illustrates
+the loss, and `compute_tradeoff_curve()` makes no selection. Fitting
+a single candidate and starting it from a nearby grid solution can
+give slightly different results at full precision.
+
+## What can one weight tell us about a pair of sites? {#relationship-between-w_1-and-rho}
+
+### A common mean gives one equation {#when-are-they-equivalent}
+
+A judgment that two randomly drawn sites have probability 0.30 of
+sharing a component gives $E(\rho)=0.30$. By the mean identity, we
+can express this judgment as a target of 0.30 for `wsb_mean`.
+Specifying both means would supply the same equation twice. It would
+leave the probability of a majority unspecified.
+
+### How much variation is lost by averaging over the first site? {#when-are-they-different}
+
+Subtracting the squared conditional mean from the second moment
+of $W_{\mathrm{SB}}$ gives $\alpha/[(1+\alpha)^2(2+\alpha)]$.
+Comparing this with the conditional variance of $\rho$ gives
+$$
+ \frac{\mathrm{Var}(\rho\mid\alpha)}
+      {\mathrm{Var}(W_{\mathrm{SB}}\mid\alpha)}=\frac{2}{\alpha+3}.
+$$
+At $\alpha=1$, the variance of $\rho$ is half that of the size-biased
+draw. Averaging over $\alpha$ adds the same between-concentration
+variance to the average conditional variance of each quantity, since
+their conditional means agree. The ordering of variances persists,
+even though the ratio changes.
+
+```{r w1-rho-comparison, echo=FALSE, fig.cap="Conditional variances across populations at each fixed concentration. Drawing a site adds variability to the population's probability of sharing a component.", fig.alt="The variance of the random site's component share exceeds the variance of the probability of sharing a component throughout the plotted range of concentrations."}
+alpha <- seq(0.01, 6, length.out = 401)
+variance <- data.frame(
+  alpha = rep(alpha, 2),
+  value = c(alpha / ((1 + alpha)^2 * (2 + alpha)),
+            vapply(alpha, var_rho_given_alpha, numeric(1))),
+  quantity = rep(c("Share for a random site", "Probability for a pair"),
+                 each = length(alpha))
+)
+ggplot(variance, aes(alpha, value, color = quantity, linetype = quantity)) +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c("#A54726", "#087871")) +
+  labs(x = "Concentration", y = "Conditional variance",
+       color = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+```
+
+### Matching the calculation to the question {#practical-guidance-choosing-between-w_1-and-rho}
+
+Use `wsb_tail` for the chance a randomly selected site belongs to a
+large component. A judgment about how often $\rho$ itself exceeds a
+threshold concerns variation *across populations*. It requires a
+separate calculation. The current hard and soft adjustments do not
+accept a direct target for the distribution of $\rho$.
+
+## Computing and checking the probabilities {#computational-details}
+
+### Which functions average over concentration? {#key-functions-in-the-dpprior-package}
+
+| Quantity | Function |
+|:--|:--|
+| Mean and variance of $\rho$ at fixed $\alpha$ | `mean_rho_given_alpha()`, `var_rho_given_alpha()` |
+| Mean and variance of $\rho$ under a Gamma prior | `mean_rho()`, `var_rho()` |
+| Corresponding moments of the size-biased weight under a Gamma prior | `mean_w1()`, `var_w1()` |
+| Its density, CDF and quantiles | `density_w1()`, `cdf_w1()`, `quantile_w1()` |
+| Its upper tail under a Gamma prior | `prob_wsb_exceeds()` |
+| Largest-weight tail at fixed or random concentration | `wmax_tail_bounds()`, `prob_wmax_exceeds()` |
+
+For the last row, supply either `alpha` or both `a` and `b` by name.
+When using fitted parameters, retain their full precision.
+
+### A simulation check on the integral {#numerical-verification}
+
+We can check $I_1$ by simulating populations. After $H$ weights the
+remaining mass is $R_H=1-\sum_{h=1}^H w_h$. The omitted sum of squares
+lies between zero and $R_H^2$. This gives an error bound for each
+draw of $\rho$.
+
+```{r numerical-verification}
+set.seed(3201)
+draws <- rrho(4000, a = 2, b = 1, n_sticks = 100)
+info <- attr(draws, "rrho_diagnostics")
+stopifnot(info$status == "converged")
+c(simulated = mean(draws), mcse = sd(draws) / sqrt(length(draws)),
+  integral = mean_rho(2, 1), max_bound = info$max_remainder_bound)
+```
+
+Here `rrho()` uses at least 100 weights per draw and adds more as
+needed. The largest truncation bound is below $10^{-10}$. The Monte
+Carlo standard error of the average is about 0.004. Generating more
+weights per draw would do little to reduce this second source of
+error. For that we would need more independent populations.
+
+### Reading an earlier analysis {#reading-earlier-analyses}
+
+`DPprior_dual()` remains available to interpret earlier analyses
+that penalized deviations from equality. Refit the count prior before
+using `DPprior_dual_soft()` or `DPprior_dual_hard()`. An older penalty can put the two
+losses on different scales, even at the same $\lambda$.
+
+## Reporting the implication of the weight judgment {#summary}
+
+For the 50 sites, requiring a randomly drawn site's chance of belonging
+to a majority component to be at most 0.25 raised the expected count
+from 5.00 to 7.49. Reporting both numbers makes the cost of the
+restriction explicit. Even then a majority component existed with
+prior probability 0.373. The restriction imposes no corresponding
+limit on the largest observed cluster or on posterior probabilities.
+
+## References {#references}
+
+Blackwell, D., & MacQueen, J. B. (1973). Ferguson distributions via Pólya
+urn schemes. *The Annals of Statistics, 1*(2), 353–355.
+<https://doi.org/10.1214/aos/1176342372>
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight control.
+*Journal of Educational and Behavioral Statistics*.
+[Preprint, arXiv:2602.06301v3](https://arxiv.org/abs/2602.06301v3).
+The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+use DPprior 2.0.0 (commit `16919d3`). The calculations here use DPprior
+`r as.character(packageVersion("DPprior"))`.
+
+Pitman, J. (1996). Random discrete distributions invariant under
+size-biased permutation. *Advances in Applied Probability, 28*(2), 525–539.
+
+Pitman, J., & Yor, M. (1997). The two-parameter Poisson–Dirichlet
+distribution derived from a stable subordinator.
+*The Annals of Probability, 25*(2), 855–900.
+<https://doi.org/10.1214/aop/1024404422>
+
+Sethuraman, J. (1994). A constructive definition of Dirichlet priors.
+*Statistica Sinica, 4*(2), 639–650.
+
+Vicentini, C., & Jermyn, I. H. (2025). Prior selection for the precision
+parameter of Dirichlet process mixtures.
+[arXiv:2502.00864](https://doi.org/10.48550/arXiv.2502.00864).
+
+## Formulas by conditioning set {#appendix-key-formulas-reference}
+
+### Fixed concentration {#a-1-conditional-distributions}
+
+| Quantity given $\alpha>0$ | Formula |
+|:--|:--|
+| Law of $W_{\mathrm{SB}}$ | $\mathrm{Beta}(1,\alpha)$ |
+| Mean of $W_{\mathrm{SB}}$ or $\rho$ | $1/(1+\alpha)$ |
+| Variance of $W_{\mathrm{SB}}$ | $\alpha/[(1+\alpha)^2(2+\alpha)]$ |
+| Variance of $\rho$ | $2\alpha/[(1+\alpha)^2(2+\alpha)(3+\alpha)]$ |
+
+### Gamma concentration with shape $a$ and rate $b$ {#a-2-marginal-distributions-under-alpha-sim-textgammaa-b}
+
+| Quantity | Formula |
+|:--|:--|
+| $S(t)$ for $0<t<1$ | $[b/\{b-\log(1-t)\}]^a$ |
+| CDF of $W_{\mathrm{SB}}$ | $1-S(t)$ |
+| Quantile at $0<u<1$ | $1-\exp[b\{1-(1-u)^{-1/a}\}]$ |
+| Mean of $W_{\mathrm{SB}}$ or $\rho$ | $I_1$ |
+| Second moment of $W_{\mathrm{SB}}$ | $2(I_1-I_2)$ |
+| Second moment of $\rho$ | $5I_1/2-4I_2+3I_3/2$ |
+
+### Evaluating the reciprocal moments {#a-3-the-i_c-functional}
+
+For $a,b,c>0$, either expression gives the same integral,
+$$
+ I_c=E\left(\frac{1}{\alpha+c}\right)
+    =\int_0^\infty e^{-cs}\left(\frac{b}{b+s}\right)^a ds
+    =b^a c^{a-1}e^{bc}\Gamma(1-a,bc).
+$$

@@ -1,0 +1,485 @@
+---
+title: "Matching the mean and variance of the cluster count with Newton's method"
+author: "JoonHo Lee (jlee296@ua.edu)"
+description: >
+  Derive the derivatives of the two moments, follow a Newton step, and
+  examine a case where the moments pass verification but the derivatives
+  remain uncertain.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Matching the mean and variance of the cluster count with Newton's method}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+library(DPprior)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7.1, fig.height = 4.1, out.width = "100%")
+options(width = 74)
+```
+
+## How far off are the starting values? {#overview}
+
+Suppose we expect five occupied clusters among 50 sites and give the
+count a prior variance of ten. The first stage of two-stage moment
+matching gives a Gamma shape and rate that reproduce both numbers
+under a [count approximation](https://joonho112.github.io/DPprior/articles/theory-approximations.html).
+How well do these parameters work for the count we actually have in mind?
+
+```{r first-stage}
+J <- 50L
+target <- c(mean = 5, variance = 10)
+start <- DPprior_a1(J, mu_K = 5, var_K = 10)
+a0 <- start$parameters$a
+b0 <- start$parameters$b
+at_start <- exact_K_moments(J, a0, b0, M = 80, M_verify = 160, strict = TRUE)
+rbind(target, initial = c(at_start$mean, at_start$var))
+```
+
+We are short by about 0.59 clusters in the mean and 4.38 in the
+variance. Changing either Gamma parameter will generally change both
+moments. In the second stage, A2-MN, we use these joint changes to
+choose a direction in which to move.
+
+## Two equations for the Gamma prior {#problem-formulation}
+
+### Which quantities vary? {#the-inverse-problem}
+
+Let $K_J$ count occupied components among $J$ draws, with concentration
+$\alpha$ and a continuous base distribution. Conditional on $\alpha$,
+the indicators for starting new clusters are independent with
+probabilities $p_i=\alpha/(\alpha+i-1)$ for $i=1,\ldots,J$. Write
+$\kappa=\sum_i p_i$ and $v=\sum_i p_i(1-p_i)$ for the conditional mean
+and variance. The [theory overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+derives this representation.
+
+We give $\alpha$ a Gamma distribution with shape $a>0$ and rate
+$b>0$. All expectations below integrate over this distribution. Then
+$$
+ M_1=E(\kappa),\qquad V=E(v+\kappa^2)-M_1^2.
+$$
+For fixed $J$ and targets $\mu_K$ and $\sigma_K^2$, define
+$$
+ F(a,b)=(M_1-\mu_K,\ V-\sigma_K^2)^\mathsf{T}.
+$$
+We seek a pair for which $F(a,b)=0$. The equations use the finite
+sample moments. Their numerical evaluation involves integration.
+
+### A step on the log scale {#newton-raphson-iteration}
+
+Let $H$ be the derivative of $F$ with respect to $(a,b)$. We work
+in coordinates $\eta=(\log a,\log b)^\mathsf{T}$. By the chain rule,
+the derivative of $G(\eta)=F(\exp\eta_1,\exp\eta_2)$ is
+$H_{\log}=H\,\mathrm{diag}(a,b)$. Newton's method solves
+$$
+ H_{\log}\Delta=-G(\eta).
+$$
+This chooses a change $\Delta$ in the log parameters for which the
+*linear approximation* to each residual is zero. We then evaluate the
+two moments again.
+
+## How sensitive are the moments to shape and rate? {#the-jacobian-score-based-derivation}
+
+### Differentiating the Gamma density {#score-function-identities}
+
+Write $p$ for the density of $\alpha$ and $\psi$ for the derivative
+of the log Gamma function. Differentiating $\log p$ with respect to
+shape and rate gives the scores
+$$
+ s_a=\log b-\psi(a)+\log\alpha,\qquad s_b=a/b-\alpha.
+$$
+For $\theta$ equal to $a$ or $b$, $\partial_\theta p=p\,s_\theta$.
+Thus for a bounded function $h(\alpha)$ that has no other dependence
+on $a$ or $b$,
+$$
+ \partial_\theta E\{h(\alpha)\}=E\{h(\alpha)s_\theta\}.
+$$
+For fixed $J$ the conditional count moments are bounded. On a small
+closed neighborhood of any positive shape and rate, the density and
+its derivatives admit an integrable bound. Near zero the extra
+factor $|\log\alpha|$ is integrable against a positive-shape Gamma
+density. In the upper tail exponential decay dominates the factor
+$\alpha$. These facts justify differentiating inside the integral.
+
+```{r score-curves, echo=FALSE, fig.cap="Gamma scores at the A1 starting values. Increasing the shape shifts probability toward larger concentrations. Increasing the rate shifts probability toward smaller concentrations. The horizontal line marks a zero score.", fig.alt="The shape score rises with concentration. The rate score is a decreasing straight line that crosses zero at the prior mean."}
+alpha <- seq(0.05, 3.5, length.out = 250)
+cols <- c("#14496F", "#AF421B")
+par(mar = c(4.1, 4.4, 0.5, 0.5), las = 1)
+matplot(alpha, cbind(score_a(alpha, a0, b0), score_b(alpha, a0, b0)),
+        col = cols, type = "l", lwd = 2, lty = 1:2, bty = "l",
+        xlab = "Concentration", ylab = "Derivative of the log density")
+abline(h = 0, lty = 3)
+legend("bottom", c("Shape", "Rate"), col = cols, lty = 1:2, lwd = 2,
+       horiz = TRUE, bty = "n")
+```
+
+### The two rows of the Jacobian {#jacobian-formulas-corollary-1}
+
+Taking $h=1$ gives $E(s_\theta)=0$. Subtracting a constant from $h$
+therefore leaves the derivative unchanged. As $\alpha$ approaches
+zero, the first site starts a cluster and further clusters become
+unlikely. Both $\kappa$ and $v+\kappa^2$ approach one. Subtracting
+one from each reduces the influence of the log term near zero.
+Following Lee (in press, online supplement C), we obtain
+$$
+ \partial_\theta M_1=E\{(\kappa-1)s_\theta\},
+$$
+$$
+ \partial_\theta V=E\{(v+\kappa^2-1)s_\theta\}
+                    -2M_1\partial_\theta M_1.
+$$
+The final term accounts for the change in the squared marginal mean.
+
+```{r jacobian}
+initial <- moments_with_jacobian(J, a0, b0)
+stopifnot(initial$derivative_diagnostics$status == "converged")
+H <- initial$jacobian
+H
+H_log <- H %*% diag(c(a0, b0))
+delta <- solve(H_log, target - c(initial$mean, initial$var))
+rbind(start = c(shape = a0, rate = b0), full_step = c(a0, b0) * exp(delta))
+```
+
+For example, at this starting point an increase of 0.1 in shape,
+holding rate fixed, would raise the mean by about 0.108 to first
+order. The proposed step changes both parameters. The two effects
+on the mean partly offset one another.
+
+### Two checks on differentiation {#numerical-verification}
+
+`moments_with_jacobian()` first compares the score derivatives at
+two orders of Gauss–Laguerre quadrature. At the default `M = 80` it
+uses 80 and 160 nodes. It also checks the moments. If these checks
+pass, the function compares both matrices with five-point differences
+of moments computed by Gauss–Legendre quadrature at two step sizes
+in the log parameters.
+
+For $J\ge3$, all three calculations must give a negative slope for
+the variance as log shape increases at fixed mean. The function also
+checks whether the assessment of conditioning holds up across the
+estimated range of numerical error. A small error in a matrix entry
+can matter when the slope is near zero.
+
+```{r compare-derivatives}
+check <- verify_jacobian(J, a0, b0, verbose = FALSE)
+check$analytic
+check$numeric
+check$reference_M
+check$component_status
+check$pass
+```
+
+By default, `verify_jacobian()` calls `moments_with_jacobian()` with
+`M = 200` and reports its result under `order_refinement`. It then
+perturbs shape and rate on their original scales, using 400
+Gauss–Laguerre nodes for each evaluation here. This second check
+appears under `finite_difference`. Both must pass for `pass` to be
+true. Agreement between calculations gives no bound on the error
+in either derivative.
+
+### Which point did we check? {#what-a-newton-trace-can-tell-you}
+
+In the Newton trace, `derivative_status` records only the comparison
+of the two Gauss–Laguerre orders at that iteration. Even if Newton
+returns that very pair, we still need to run `moments_with_jacobian()`
+there before interpreting the derivatives. A different search may
+also supply the final parameters, as we see [below](#when-newton-steps-fail).
+
+## When can we expect rapid convergence? {#convergence-analysis}
+
+### A local result {#local-quadratic-convergence}
+
+Suppose $G$ has a root $\eta_*$, its Jacobian is nonsingular there
+and the Jacobian is Lipschitz continuous in a neighborhood of the
+root. For a sufficiently close starting point, the full Newton
+iteration with exact function values and derivatives satisfies
+$$
+ \|\eta_{r+1}-\eta_*\| \le C\|\eta_r-\eta_*\|^2
+$$
+for some finite $C$. To see why, expand $G(\eta_*)$ about $\eta_r$.
+The constant and linear terms cancel in a full step, the remainder
+is of second order, and the inverse Jacobian is bounded locally.
+This result concerns parameter error near a regular root. It gives
+no iteration count for a distant start or for inexact derivatives.
+
+### Starting the search {#the-role-of-a1}
+
+For fixed $\alpha$ the conditional mean minus one is
+$$
+ \alpha\{\psi(J+\alpha)-\psi(1+\alpha)\}
+ =\alpha\log J-\alpha\psi(1+\alpha)+O_\alpha(J^{-1}).
+$$
+The equality on the left follows by summing the new-cluster
+probabilities after the first draw. The leading term motivates the
+usual A1 scale. A constant correction remains in general, even at
+large $J$. This expansion alone cannot tell us how far the starting
+pair lies from the root.
+
+A1 supplies starting values when available. If the variance has to
+be adjusted to obtain those values, A2-MN still uses the original
+variance target. Where no suitable pair is available, the solver
+tries a fixed grid of log parameters. A useful starting point can
+save iterations without satisfying the conditions of the local result.
+
+### What happened in our trial? {#typical-convergence-behavior}
+
+```{r follow-fit}
+fit <- DPprior_a2_newton(J, 5, 10)
+path <- fit$computation$trace
+round(path[c("iter", "a", "b", "M1", "V", "step")], 5)
+```
+
+The first full step raises the variance from 5.62 to 13.55. It
+overshoots the target, but reduces the absolute error. Each row
+reports the moments before the indicated step. The final row
+records that the residuals already meet the stopping criterion.
+
+### How much error remains? {#residual-convergence-rate}
+
+```{r trajectory, echo=FALSE, fig.height=3.6, fig.cap="Five accepted steps for a target mean of five and variance of ten. The left panel follows the Gamma parameters. On the right, each absolute error is divided by its own tolerance. Both ratios must fall to one or below.", fig.alt="The shape and rate both decrease at first and then partly recover. Both moment errors finish below their tolerances at the sixth evaluation."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.6, 0.8, 0.6), las = 1, cex = 0.9)
+plot(path$a, path$b, type = "o", pch = 16, col = cols[1],
+     xlab = "Shape", ylab = "Rate", bty = "l", ylim = c(0.4, 3))
+text(path$a[1], path$b[1], "Start", pos = 2)
+text(tail(path$a, 1), tail(path$b, 1), "End", pos = 4)
+ratios <- abs(cbind(path$residual_mean / 6e-8,
+                    path$residual_variance / 1.1e-7))
+matplot(path$iter, ratios, type = "o", pch = c(16, 17), lty = 1:2,
+        log = "y", col = cols, xlab = "Evaluation", bty = "l",
+        ylab = "Absolute error / tolerance", yaxt = "n")
+axis(2, 10^seq(-4, 8, 3), labels = parse(text = paste0("10^", seq(-4, 8, 3))))
+abline(h = 1, lty = 3)
+legend("bottomleft", c("Mean", "Variance"), col = cols,
+       pch = c(16, 17), lty = 1:2, bty = "n")
+```
+
+The decline is rapid near the solution. Six evaluations of residuals
+cannot establish the order of convergence, and the local result is
+about distances to the root, which we generally do not know.
+
+## What can stop a Newton iteration? {#numerical-safeguards}
+
+### The search region and the residuals {#log-parameterization-for-positivity}
+
+The package restricts each log parameter to $[-15,15]$. A finite
+trial inside this region gives a positive shape and rate. To compare
+errors on the two moments it uses a separate tolerance for each
+target $y_i$. At the defaults these are
+$$
+ d_i=10^{-8}+10^{-8}\max(1,|y_i|).
+$$
+In our example they are $6\times10^{-8}$ and $1.1\times10^{-7}$.
+Dividing each equation and its derivative row by $d_i$ preserves
+the exact Newton step and changes how we assess conditioning.
+
+### Why shorten a step? {#damped-newton-with-backtracking}
+
+The solver first tries the full step. For a candidate inside the
+search region, the sum of squared residuals in units of their
+tolerances must decrease. With `damping = TRUE` the solver halves the
+step after each unsuccessful trial, trying up to 20 lengths. We can
+see this by starting the same calculation at a much smaller shape.
+
+```{r half-step}
+other <- DPprior_a2_newton(J, 5, 10, a0 = 0.2, b0 = 1)
+head(other$computation$trace[c("iter", "step", "line_search_iterations")], 3)
+```
+
+The solver tried two lengths at the first iteration and accepted
+half a step. Neither a very short step nor exhaustion of the iteration
+budget establishes that the two moments are close enough.
+
+### Another way to reach the targets {#when-newton-steps-fail}
+
+If the scaled Jacobian is ill-conditioned, Newton iteration can
+stop before matching the moments. With `use_fallback = TRUE` the
+package can try Nelder–Mead on the log scale. Version 3 can also
+search over shapes, solving for the rate that gives the target mean
+at each shape. This profile search requires `max_iter` of at least 20.
+
+We can test the distinction between checking moments and checking
+derivatives by constructing targets from known priors. The second
+prior is highly concentrated near $\alpha=100$. With only three units,
+nearly every draw then starts a cluster.
+
+```{r derivative-scope}
+inspect <- function(J, a, b) {
+  y <- exact_K_moments(J, a, b, M = 80, M_verify = 160, strict = TRUE)
+  x <- DPprior_a2_newton(J, y$mean, y$var)
+  last <- tail(x$computation$trace, 1)
+  at_last <- moments_with_jacobian(J, last$a, last$b)
+  p <- x$parameters
+  dx <- moments_with_jacobian(J, p$a, p$b)
+  test <- verify_jacobian(J, p$a, p$b, verbose = FALSE)
+  data.frame(J, method = x$method, moments = x$verified,
+             trial = last$derivative_status,
+             rechecked = at_last$derivative_diagnostics$status,
+             final = dx$derivative_diagnostics$status,
+             conditioning = dx$conditioning$status, pass = test$pass)
+}
+inspection <- rbind(inspect(50, 2, 1), inspect(3, 2.75e6, 27500))
+inspection[c("J", "method", "moments", "trial", "rechecked")]
+inspection[c("J", "final", "conditioning", "pass")]
+```
+
+For three units the last Newton row says `"converged"` for the
+derivatives. Applying the additional checks at that same pair gives
+`"approximate"` (the `rechecked` column). On this run, Nelder–Mead
+then supplied a different pair whose moments passed verification.
+Its derivatives were also `"approximate"`. We would refrain from
+using that matrix to describe how precisely the moments determine
+shape and rate. Near a numerical limit, the search path can depend
+on the computing platform.
+
+### Which targets could the prior attain? {#domain-of-the-inverse-problem}
+
+With two units $K_2-1$ is Bernoulli. Its mean fixes its variance,
+leaving one probability with which to determine two Gamma parameters.
+For $3\le J\le500$ and $1<\mu_K<J$, let $\alpha_*$ be the fixed
+concentration giving the requested mean. For a nondegenerate Gamma
+prior the variance must satisfy
+$$
+ v(\alpha_*)<\sigma_K^2<(\mu_K-1)(J-\mu_K).
+$$
+The [overview](https://joonho112.github.io/DPprior/articles/theory-overview.html)
+discusses these restrictions. A search can fail because of a numerical
+limit even for targets that meet them.
+
+## How much did the second stage change? {#a1-vs--a2-comparison}
+
+### Comparing a set of targets {#systematic-error-analysis}
+
+For three sample sizes and two target means we use variance
+multipliers of 1.5 and 2.5 on the mean minus one. To keep the two
+units of measurement separate, we compute the signed error in each
+moment. Each row of the table gives the range across all 12 targets.
+
+```{r comparison-grid}
+design <- expand.grid(J = c(25, 50, 100), mean = c(5, 10),
+                      multiplier = c(1.5, 2.5))
+errors <- function(J, mean, multiplier) {
+  variance <- multiplier * (mean - 1)
+  z <- compare_a1_a2(J, mean, variance, verbose = FALSE)
+  c(A1_mean = z$a1$mean - mean, A1_variance = z$a1$var - variance,
+    A2_mean = z$a2$mean - mean, A2_variance = z$a2$var - variance)
+}
+err <- with(design, mapply(errors, J, mean, multiplier))
+ranges <- t(apply(err, 1, range))
+colnames(ranges) <- c("Min", "Max")
+signif(ranges, 3)
+```
+
+A1 understates the mean throughout this grid. This is a comparison
+at specific targets. A1 estimates here use a single quadrature order,
+and the ranges provide no error bound for other designs.
+
+### Holding the count mean at five {#representative-comparison}
+
+If the investigators instead give the count a variance of eight,
+what changes in the distribution? We use both shape and rate from
+each fit and check its moments directly.
+
+```{r another-variance}
+pair <- list(A1 = DPprior_a1(J, 5, 8), A2 = DPprior_a2_newton(J, 5, 8))
+moments <- function(x) {
+  p <- x$parameters
+  z <- exact_K_moments(J, p$a, p$b, M_verify = 160, strict = TRUE)
+  c(mean = z$mean, variance = z$var)
+}
+t(vapply(pair, moments, numeric(2)))
+```
+
+The starting pair implies a variance of 4.78. Matching eight requires
+considerably more dispersion.
+
+### Where does the probability move? {#visualizing-the-improvement}
+
+```{r masses, fig.cap="Probabilities for 50 sites under the initial and refined priors, with target mean five and variance eight. The last point combines all counts from 16 to 50.", fig.alt="A2 lowers the peak at counts of three to five and places more mass in the upper tail and at one cluster."}
+logS <- compute_log_stirling(J)
+mass <- function(x) {
+  p <- x$parameters
+  z <- pmf_K_marginal(J, p$a, p$b, logS, M_verify = 160, strict = TRUE)
+  c(z[2:16], sum(z[17:(J + 1)]))
+}
+probs <- vapply(pair, mass, numeric(16))
+par(mar = c(4.1, 4.5, 0.5, 0.6), las = 1)
+matplot(1:16, probs, type = "o", lty = 1:2, lwd = 2, pch = c(16, 17),
+        col = cols, xaxt = "n", xlab = "Occupied clusters",
+        ylab = "Prior probability", bty = "l", ylim = c(0, 0.2))
+axis(1, 1:16, c(1:15, "16+"))
+legend("topright", c("A1", "A2"), col = cols, pch = c(16, 17),
+       lty = 1:2, lwd = 2, bty = "n")
+colSums(probs[10:16, ])
+```
+
+The probability of at least ten clusters rises from 0.024 to 0.074.
+The investigators can judge that change directly, even if they find it difficult to
+assess a difference of three units in the count variance.
+
+### What work did the refinement require? {#computational-cost}
+
+The starting formula needs no Newton iteration. In the variance-ten
+example the solver evaluated six points, and the selected pair
+underwent further checks. For local timings, use `system.time()`
+around repeated calls to `DPprior_a1()` and `DPprior_a2_newton()` on
+the same target. Include the number of calls and integration orders
+when reporting elapsed time.
+
+## Checking the result before using the prior {#summary}
+
+### Reading the residuals {#key-functions}
+
+```{r verification}
+fit$residuals$K
+fit$verification$passed
+fit$verification$components$order_stability$value
+```
+
+For the Newton and Nelder–Mead routes, each moment must meet its
+target at both orders. The two calculations at the same shape and
+rate must also agree within a separate tolerance. The package
+checks them against an independent integral. The profile search
+has its own integration checks. The default fitting order is 80.
+Use at most 256 nodes for fitting so the second order, at least
+$\max(2M,M+40)$ for fitting order $M$, is at most 512. Lee's
+study used 160 and 320.
+
+### A prior for the trial {#when-to-use-a2}
+
+```{r with-diagnostics}
+trial <- DPprior_fit(J, mu_K = 5, var_K = 10, method = "A2-MN")
+fields <- c("status", "scope", "complete", "verified", "usable")
+as.data.frame(trial)[fields]
+trial$achieved$K[c("mean", "variance")]
+```
+
+Use `DPprior_fit()` for the additional prior diagnostics. Here the
+scope is `"verified"` and all three flags are true. An approximate
+pair can also have finite parameters, so inspecting the parameters
+alone would be insufficient.
+
+## Do the implied weights make sense? {#whats-next}
+
+The [first example](https://joonho112.github.io/DPprior/articles/quick-start.html)
+examines the weights under this same count prior. The
+[Dual-Anchor example](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
+asks how much we would give up on the two count moments to reduce
+the probability that a randomly drawn site belongs to a very large
+component. The [applied guide](https://joonho112.github.io/DPprior/articles/applied-guide.html)
+considers other ways to express uncertainty about the count.
+
+## References {#references}
+
+Lee, J. (in press). Design-conditional prior elicitation for Dirichlet
+process mixtures: A unified framework for cluster counts and weight
+control. *Journal of Educational and Behavioral Statistics*.
+[Preprint](https://arxiv.org/abs/2602.06301v3).
+Online supplement C gives the moment equations, scores and Algorithm C.1.
+The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+use DPprior 2.0.0. We used DPprior `r as.character(packageVersion("DPprior"))`
+here.
+
+For the local quadratic convergence result, see
+[Nonlinear equations, Newton method](https://math.umd.edu/~petersd/666/Kantorovich.pdf#page=5),
+University of Maryland.
