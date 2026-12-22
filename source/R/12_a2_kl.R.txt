@@ -1992,24 +1992,24 @@ construct_target_pmf <- function(J, target) {
 #'     compatibility.
 #'
 #' @examples
-#' # Compare two ways of using the same judgments about 50 sites.
-#' fit <- DPprior_a2_kl(50, list(mu_K = 5, var_K = 8), method = "chisq")
+#' # Compare two ways of using the same judgments about 10 sites.
+#' fit <- DPprior_a2_kl(10, list(mu_K = 3, var_K = 2), method = "chisq", M = 40)
 #' as.data.frame(fit)[c("status", "scope", "complete", "verified", "usable")]
-#' mn <- DPprior_a2_newton(50, mu_K = 5, var_K = 8)
+#' mn <- DPprior_a2_newton(10, mu_K = 3, var_K = 2, M = 40)
 #' info <- fit$target$K$derivation$request_to_normalized$evidence
 #' p <- info$A2_KL_objective$pmf
-#' m <- sum((1:50) * p)
+#' m <- sum((1:10) * p)
 #' moments <- function(x) unlist(x$achieved$K[c("mean", "variance")])
-#' rbind(requested = c(mean = 5, variance = 8),
-#'       discrete = c(m, sum(((1:50) - m)^2 * p)),
+#' rbind(requested = c(mean = 3, variance = 2),
+#'       discrete = c(m, sum(((1:10) - m)^2 * p)),
 #'       A2_KL = moments(fit), A2_MN = moments(mn))
 #' fit$residuals$distribution
 #' rbind(A2_KL = unlist(fit$parameters[c("a", "b")]),
 #'       A2_MN = unlist(mn$parameters[c("a", "b")]))
 #'
 #' # A binomial target conditional on at least one occupied cluster.
-#' w <- stats::dbinom(1:50, size = 50, prob = 0.1)
-#' custom <- DPprior_a2_kl(50, w / sum(w))
+#' w <- stats::dbinom(1:10, size = 10, prob = 0.3)
+#' custom <- DPprior_a2_kl(10, w / sum(w), M = 40)
 #' as.data.frame(custom)[c("status", "scope", "complete", "verified", "usable")]
 #' c(target = sum(w[1:3]) / sum(w), fitted = sum(custom$achieved$K$pmf[1:3]))
 #'

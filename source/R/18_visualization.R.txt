@@ -2082,6 +2082,23 @@ plot_w1_prior <- function(fit = NULL, a = NULL, b = NULL,
 }
 
 
+# Measuring labels can start the default device, even without drawing a plot.
+.dpprior_assemble_dashboard <- function(show, ...) {
+  if (!isTRUE(show) && grDevices::dev.cur() == 1L) {
+    grDevices::pdf(NULL)
+    device <- grDevices::dev.cur()
+    on.exit(grDevices::dev.off(device), add = TRUE)
+  }
+  .dpprior_dashboard_gtable(...)
+}
+
+.dpprior_restore_dashboard_par <- function(op) {
+  graphics::par(op)
+  # Setting the panel layout resets these two scales.
+  graphics::par(cex = op$cex, mex = op$mex)
+}
+
+
 #' View the implications of a Gamma prior for one study
 #'
 #' Compare the prior on the concentration parameter with the distributions
@@ -2146,7 +2163,7 @@ plot_prior_dashboard <- function(fit,
       return(invisible(NULL))
     }
     op <- graphics::par(no.readonly = TRUE)
-    on.exit(graphics::par(op), add = TRUE)
+    on.exit(.dpprior_restore_dashboard_par(op), add = TRUE)
 
     if (!is.null(title) && nzchar(title)) {
       graphics::par(mfrow = c(2, 2), mar = c(5.2, 4, 4.5, 1), mgp = c(1.9, 0.55, 0), oma = c(0, 0, 2, 0))
@@ -2176,7 +2193,7 @@ plot_prior_dashboard <- function(fit,
   p_tbl <- .dpprior_summary_table_plot(fit, base_size = base_size, ci_level = ci_level)
 
   # Try gtable dashboard
-  g <- .dpprior_dashboard_gtable(p_alpha, p_K, p_w1, p_tbl, title = title)
+  g <- .dpprior_assemble_dashboard(show, p_alpha, p_K, p_w1, p_tbl, title = title)
 
   if (is.null(g)) {
     # Fallback: return list
@@ -2407,7 +2424,7 @@ plot_dual_comparison <- function(fit_dual,
   # Combine into dashboard
   if (is.null(title)) title <- mode_title
 
-  g <- .dpprior_dashboard_gtable(p_alpha, p_K, p_w1, p_tbl, title = title)
+  g <- .dpprior_assemble_dashboard(show, p_alpha, p_K, p_w1, p_tbl, title = title)
 
   if (is.null(g)) {
     if (isTRUE(show)) {
@@ -2616,8 +2633,8 @@ plot_dual_comparison <- function(fit_dual,
 #' goal <- list(metric = "wsb_tail", threshold = 0.5,
 #'              relation = "target", value = 0.30)
 #' path <- compute_tradeoff_curve(
-#'   J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
-#'   lambda_seq = c(0.25, 0.5, 0.75, 1)
+#'   J = 20, K_target = list(mu_K = 5, var_K = 8), target = goal,
+#'   lambda_seq = c(0.25, 0.5, 1)
 #' )
 #' path[c("lambda", "status", "verified", "usable", "mu_K", "achieved_weight")]
 #' p <- plot_tradeoff_curve(path, target_value = 0.30, base_size = 10)
@@ -2780,11 +2797,11 @@ plot_tradeoff_curve <- function(tradeoff_data,
 #' goal <- list(metric = "wsb_tail", threshold = 0.5,
 #'              relation = "target", value = 0.30)
 #' path <- compute_tradeoff_curve(
-#'   J = 50, K_target = list(mu_K = 5, var_K = 8), target = goal,
-#'   lambda_seq = c(0.25, 0.5, 0.75, 1)
+#'   J = 20, K_target = list(mu_K = 5, var_K = 8), target = goal,
+#'   lambda_seq = c(0.25, 0.5, 1)
 #' )
-#' board <- plot_tradeoff_dashboard(path, w1_target_prob = 0.30, show = FALSE)
-#' class(board)
+#' # Compare the fitted probabilities with a study limit of 0.35.
+#' plot_tradeoff_dashboard(path, w1_target_prob = 0.35, engine = "base")
 #'
 #' @seealso [plot.DPprior_fit()]
 #'
@@ -2807,7 +2824,7 @@ plot_tradeoff_dashboard <- function(tradeoff_data,
       return(invisible(NULL))
     }
     op <- graphics::par(no.readonly = TRUE)
-    on.exit(graphics::par(op), add = TRUE)
+    on.exit(.dpprior_restore_dashboard_par(op), add = TRUE)
     graphics::par(mfrow = c(2, 2), mar = c(5, 4, 2, 1), mgp = c(2, 0.6, 0))
 
     plot_tradeoff_curve(tradeoff_data, "w1_prob_gt_50", w1_target_prob,
@@ -2845,7 +2862,7 @@ plot_tradeoff_dashboard <- function(tradeoff_data,
     title <- "Dual-Anchor Trade-off Analysis"
   }
 
-  g <- .dpprior_dashboard_gtable(p1, p2, p3, p4, title = title)
+  g <- .dpprior_assemble_dashboard(show, p1, p2, p3, p4, title = title)
 
   if (is.null(g)) {
     if (isTRUE(show)) {
@@ -2971,7 +2988,7 @@ plot_dual_dashboard <- function(fit_dual,
   b_dual <- current_parameters[["b", exact = TRUE]]
   J <- current[["core", exact = TRUE]][["J", exact = TRUE]]
   op <- graphics::par(no.readonly = TRUE)
-  on.exit(graphics::par(op), add = TRUE)
+  on.exit(.dpprior_restore_dashboard_par(op), add = TRUE)
 
   if (!is.null(title) && nzchar(title)) {
     graphics::par(mfrow = c(2, 2), mar = c(4, 4, 3, 1), oma = c(0, 0, 2, 0))

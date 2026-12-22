@@ -708,10 +708,7 @@ vif_to_variance_fit <- function(mu_K, vif) {
   )
   warning_message <- if (triggered) {
     sprintf(
-      "Explicit W_SB policy triggered: P(W_SB %s %.6g) is %.6g against action threshold %.6g.",
-      if (identical(
-        warning_policy[["direction", exact = TRUE]], "above"
-      )) ">" else "<",
+      "Explicit W_SB policy triggered: P(W_SB > %.6g) is %.6g against action threshold %.6g.",
       warning_policy[["weight_threshold", exact = TRUE]],
       policy_results[[1L]][["value", exact = TRUE]],
       warning_policy[["action_threshold", exact = TRUE]]
@@ -956,11 +953,10 @@ vif_to_variance_fit <- function(mu_K, vif) {
 #' @section Interpreting warnings:
 #' For `estimand = "W_SB"` the probability is always that the weight
 #' **exceeds** `weight_threshold`. The direction compares this probability
-#' with `action_threshold`. With `direction = "below"`, the warning from
-#' this function in version 3.0.0 prints the wrong sign inside the
-#' probability. For example, at `J = 50`, `mu_K = 5` and `var_K = 8`,
+#' with `action_threshold`. For example, at `J = 50`, `mu_K = 5` and `var_K = 8`,
 #' the probability of exceeding 0.5 is about 0.4815. A warning at an
-#' action threshold of 0.5 means that 0.4815 is below 0.5.
+#' action threshold of 0.5 with `direction = "below"` means that
+#' 0.4815 is below 0.5.
 #' Check the probability with [prob_wsb_exceeds()]. For `"W_max"` the
 #' policy here reports `"indeterminate"`. Use [prob_wmax_exceeds()]
 #' to examine that probability separately.

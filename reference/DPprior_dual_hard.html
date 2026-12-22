@@ -217,8 +217,12 @@ Such a result is unusable even if the inequality is satisfied.</p>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">count</span> <span class="op">&lt;-</span> <span class="fu"><a href="DPprior_fit.html">DPprior_fit</a></span><span class="op">(</span>J <span class="op">=</span> <span class="fl">50</span>, mu_K <span class="op">=</span> <span class="fl">5</span>, var_K <span class="op">=</span> <span class="fl">10</span>, M <span class="op">=</span> <span class="fl">160</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="va">hard</span> <span class="op">&lt;-</span> <span class="fu">DPprior_dual_hard</span><span class="op">(</span><span class="va">count</span>, M <span class="op">=</span> <span class="fl">160</span><span class="op">)</span></span></span>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># A count fit without diagnostics can start this sensitivity analysis.</span></span></span>
+<span class="r-in"><span><span class="va">count</span> <span class="op">&lt;-</span> <span class="fu"><a href="DPprior_fit.html">DPprior_fit</a></span><span class="op">(</span>J <span class="op">=</span> <span class="fl">20</span>, mu_K <span class="op">=</span> <span class="fl">5</span>, var_K <span class="op">=</span> <span class="fl">8</span>, check_diagnostics <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="co"># Use a short search for this example.</span></span></span>
+<span class="r-in"><span><span class="va">hard</span> <span class="op">&lt;-</span> <span class="fu">DPprior_dual_hard</span><span class="op">(</span></span></span>
+<span class="r-in"><span>  <span class="va">count</span>, control <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>scan_points <span class="op">=</span> <span class="fl">5L</span>, scan_keep <span class="op">=</span> <span class="fl">2L</span>, profile_starts <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">hard</span><span class="op">$</span><span class="va">constraint</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"satisfied"</span>, <span class="st">"active"</span>, <span class="st">"residual"</span><span class="op">)</span><span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $satisfied</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
@@ -227,7 +231,7 @@ Such a result is unusable even if the inequality is satisfied.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] TRUE</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $residual</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 4.860223e-12</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] -2.220446e-16</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">hard</span><span class="op">)</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"scope"</span>, <span class="st">"status"</span>, <span class="st">"complete"</span>, <span class="st">"verified"</span>, <span class="st">"usable"</span><span class="op">)</span><span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>              scope   status complete verified usable</span>
@@ -236,7 +240,7 @@ Such a result is unusable even if the inequality is satisfied.</p>
 <span class="r-in"><span><span class="co"># under the default probability limit of 0.30.</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>target <span class="op">=</span> <span class="va">count</span><span class="op">$</span><span class="va">target</span><span class="op">$</span><span class="va">K</span><span class="op">$</span><span class="va">implied</span><span class="op">$</span><span class="va">mean</span>, fitted <span class="op">=</span> <span class="va">hard</span><span class="op">$</span><span class="va">achieved</span><span class="op">$</span><span class="va">K</span><span class="op">$</span><span class="va">mean</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   target   fitted </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 5.000000 6.897833 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5.000000 5.521375 </span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

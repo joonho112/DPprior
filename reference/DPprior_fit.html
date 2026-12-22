@@ -235,11 +235,10 @@ See <code><a href="DPprior_a2_kl.html">DPprior_a2_kl()</a></code> for control of
 
 <p>For <code>estimand = "W_SB"</code> the probability is always that the weight
 <strong>exceeds</strong> <code>weight_threshold</code>. The direction compares this probability
-with <code>action_threshold</code>. With <code>direction = "below"</code>, the warning from
-this function in version 3.0.0 prints the wrong sign inside the
-probability. For example, at <code>J = 50</code>, <code>mu_K = 5</code> and <code>var_K = 8</code>,
+with <code>action_threshold</code>. For example, at <code>J = 50</code>, <code>mu_K = 5</code> and <code>var_K = 8</code>,
 the probability of exceeding 0.5 is about 0.4815. A warning at an
-action threshold of 0.5 means that 0.4815 is below 0.5.
+action threshold of 0.5 with <code>direction = "below"</code> means that
+0.4815 is below 0.5.
 Check the probability with <code><a href="prob_wsb_exceeds.html">prob_wsb_exceeds()</a></code>. For <code>"W_max"</code> the
 policy here reports <code>"indeterminate"</code>. Use <code><a href="prob_wmax_exceeds.html">prob_wmax_exceeds()</a></code>
 to examine that probability separately.</p>

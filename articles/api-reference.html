@@ -748,10 +748,9 @@ parameter pair supplied to the function. It cannot establish that the
 original fit succeeded. A <code>"W_max"</code> warning rule here always
 gives <code>"indeterminate"</code>. Use the <a href="#largest-population-weight">separate maximum calculation</a> for
 that question. For a size-biased rule with
-<code>direction = "below"</code>, the warning printed by
-<code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code> in 3.0.0 can reverse the sign inside the
-probability. The probability used is still
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(W_{\mathrm{SB}}&gt;t)</annotation></semantics></math>.</p>
+<code>direction = "below"</code>, <code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code> warns when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(W_{\mathrm{SB}}&gt;t)</annotation></semantics></math>
+falls below <code>action_threshold</code>.</p>
 </div>
 <div class="section level3">
 <h3 id="s3-methods-for-dpprior_fit">Print, summarize or plot a fit<a class="anchor" aria-label="anchor" href="#s3-methods-for-dpprior_fit"></a>

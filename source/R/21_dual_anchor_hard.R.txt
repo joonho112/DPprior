@@ -5228,8 +5228,12 @@
 #' Such a result is unusable even if the inequality is satisfied.
 #'
 #' @examples
-#' count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, M = 160)
-#' hard <- DPprior_dual_hard(count, M = 160)
+#' # A count fit without diagnostics can start this sensitivity analysis.
+#' count <- DPprior_fit(J = 20, mu_K = 5, var_K = 8, check_diagnostics = FALSE)
+#' # Use a short search for this example.
+#' hard <- DPprior_dual_hard(
+#'   count, control = list(scan_points = 5L, scan_keep = 2L, profile_starts = 1L)
+#' )
 #' hard$constraint[c("satisfied", "active", "residual")]
 #' as.data.frame(hard)[c("scope", "status", "complete", "verified", "usable")]
 #' # Compare the original target of five clusters with the fitted mean

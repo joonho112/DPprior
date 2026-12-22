@@ -377,11 +377,9 @@ to 0.40.</p>
 <p><span id="interpreting-a-triggered-policy"></span> With
 <code>direction = "below"</code> the function checks whether the
 <em>same upper-tail probability</em> falls below 0.40. Equality triggers
-neither rule. For this direction, version 3.0.0 of
-<code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code> can print the wrong inequality for the weight
-in the warning. Use the probability from <code><a href="../reference/prob_wsb_exceeds.html">prob_wsb_exceeds()</a></code>
-and the record from <code><a href="../reference/DPprior_diagnostics.html">DPprior_diagnostics()</a></code> to check the
-comparison.</p>
+neither rule. To check a warning, compare the probability from
+<code><a href="../reference/prob_wsb_exceeds.html">prob_wsb_exceeds()</a></code> with the value in
+<code><a href="../reference/DPprior_diagnostics.html">DPprior_diagnostics()</a></code>.</p>
 </div>
 <div class="section level3">
 <h3 id="responding-to-a-triggered-policy">If the question concerns the largest share<a class="anchor" aria-label="anchor" href="#responding-to-a-triggered-policy"></a>
