@@ -1056,7 +1056,7 @@ compute_scaling_constant <- function(J, scaling = c("log", "harmonic", "digamma"
 #'
 #' If your inputs come from a named numeric vector, extract each
 #' value with `[[`. For example, use `x[["mean"]]` or `unname(x["mean"])`
-#' for `mu_K`. In version 3.0.0 a name on `J`, `mu_K` or `var_K` can cause
+#' for `mu_K`. In version 3.0.1 a name on `J`, `mu_K` or `var_K` can cause
 #' a direct call to `DPprior_a1()` to fail.
 #'
 #' @return A `DPprior_fit` object (`dpprior.result/1`). Read the initial

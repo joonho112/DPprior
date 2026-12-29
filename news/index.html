@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -54,6 +54,26 @@
       <small>Source: <a href="../source/NEWS.md.txt" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="3.0.1" id="dpprior-301">DPprior 3.0.1<a class="anchor" aria-label="anchor" href="#dpprior-301"></a></h2>
+<p>This version corrects numerical problems in 3.0.0. Most fits are unchanged. If you used 3.0.0 for a weight adjustment or for a prior with a small rate, refit it from the original inputs and compare the results.</p>
+<ul><li>With a small Gamma rate, <code><a href="../reference/DPprior_dual_hard.html">DPprior_dual_hard()</a></code> could return parameters far from the best ones and report them as verified. For 6 units with mean 3.66879 and variance 2.93082, a limit of 0.25 on the probability that a weight exceeds one half gave shape 1.000 and rate 0.187 at <code>M = 160</code>. The solution is 0.549 and 0.0603. The default settings were affected as well. In other cases the function stopped although a solution exists.</li>
+<li>
+<code><a href="../reference/DPprior_dual_soft.html">DPprior_dual_soft()</a></code> and <code><a href="../reference/compute_tradeoff_curve.html">compute_tradeoff_curve()</a></code> left some points unverified for the same reason. Both dual methods now search a second time when such a numerical check fails. The second search uses a numerical Laplace transform. Two separate integrals over the log concentration then calculate and verify the moments at the solution. <code>computation$resources$K_integration</code> records the methods and the reason.</li>
+<li>
+<code><a href="../reference/DPprior_dual_hard.html">DPprior_dual_hard()</a></code> no longer approves a solution when it has seen a feasible point with a smaller loss that failed a numerical check. With a tolerance of zero it no longer discards the solution because of rounding error in the constraint. A bound of zero or one that no Gamma prior can reach now gives an input error at that tolerance.</li>
+<li>
+<code><a href="../reference/DPprior_dual_soft.html">DPprior_dual_soft()</a></code> checks that its loss is no larger than the loss of the count fit. A worse solution could pass with a user-supplied <code>start</code> if the count fit had a very small rate or lay outside <code>log_bounds</code>.</li>
+<li>The soft search stopped slightly early. The fitted weight statistic could be wrong in the sixth decimal place, enough to change a decision at a cutoff. The first optimizer now uses <code>factr = 10</code> and <code>ndeps = 1e-5</code> unless <code>control$primary</code> says otherwise. Fitted values can change in the last digits printed.</li>
+<li>The smallest soft loss can belong to a fixed concentration, which no finite shape and rate describe. This is most common with a small <code>lambda</code>. 3.0.0 often stopped at an arbitrary large shape and reported convergence. The search now usually reaches the upper limit in <code>log_bounds</code>, with status <code>"boundary"</code>. The result is usable if its shape is at least 10,000 and fixing the concentration would hardly change the fitted values. <code><a href="../reference/DPprior_dual_soft.html">DPprior_dual_soft()</a></code> gives the exact rule. The message says that the prior leaves almost no uncertainty about the concentration.</li>
+<li>
+<code><a href="../reference/DPprior_dual_soft.html">DPprior_dual_soft()</a></code> could stop on a flat part of the loss, far from the best solution, for example where a quantile is almost one. It now compares the loss with values on a wide grid of parameters and searches again if another part of the grid has a smaller loss.</li>
+<li>Plots of a Gamma prior with a very large shape no longer miss its peak.</li>
+<li>For a target variance only slightly above its lower limit, <code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code> could accept the wrong shape. For 10 units with mean 9.99 and variance 0.00998602 it returned 245,628 instead of 962.2. The moments must now agree to within a small fraction of the distance from the limit, also in <code><a href="../reference/DPprior_a2_newton.html">DPprior_a2_newton()</a></code>. If rounding error hides that distance, the fit stops with a numerical limit error.</li>
+<li>Two counts can have the same largest probability. With 3 units and a mean of 2 this happens whenever the variance exceeds 2/3. The diagnostics treated such a tie as a failed check and <code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code> stopped. They now report the smallest count and mark the tie. See <code>Mode_K_J_tied</code>, a new column in <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> and <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> for diagnostics, and the help for <code><a href="../reference/mode_K_marginal.html">mode_K_marginal()</a></code>.</li>
+<li>A result saved with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> on one computer often could not be read on another with a different operating system or processor, because the last digits of the two calculations differ. Such differences are now accepted, also in results saved by 3.0.0.</li>
+<li>Results saved by 3.0.0 can still be read. They keep the values and the status recorded at the time, including any affected by these problems.</li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="3.0.0" id="dpprior-300">DPprior 3.0.0<a class="anchor" aria-label="anchor" href="#dpprior-300"></a></h2>
 <ul><li>Install 3.0.0 in a separate library. Start a clean R session with that library first. See the <a href="https://joonho112.github.io/DPprior/#choose-the-version-for-your-analysis">installation instructions</a>. The package still requires R 4.0.0 or later. Running the development tests requires testthat 3.2.1 or later.</li>

@@ -11,7 +11,7 @@ takes the smallest of them."><meta property="og:image" content="https://joonho11
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -122,13 +122,19 @@ for numerical comparisons.</p></dd>
 <code>"marginal_metadata"</code> attribute. If the check cannot resolve the
 mode, the function retains the first mode as <code>"approximate"</code>
 or signals an error when <code>strict = TRUE</code>.</p>
+<p>After a check that found a tie, the element
+<code>discrete_verification$mode$tied</code> of the attribute lists all the
+tied counts.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>With <code>M_verify</code>, both calculations must give the same mode. The
-independent integration check must also separate its probability
-from the next largest one. A close tie can thus leave the mode
-uncertain even when the probabilities have been estimated accurately.</p>
+    <p>With <code>M_verify</code>, the function also checks the mode. Usually both
+calculations must give the same mode, and an independent integral must
+separate its probability from the next largest one. Two or more counts
+can also share the largest probability. If their probabilities are equal
+within a small calculation error, each calculation may pick any of them
+and the function returns the smallest. Without <code>M_verify</code> there is no
+check, and rounding error decides which of the tied counts is returned.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

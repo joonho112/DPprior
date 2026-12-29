@@ -30,7 +30,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -152,7 +152,7 @@ or <a href="#verification-functions">check an identity</a>
 </tr>
 </tbody>
 </table>
-<p>Examples here use DPprior 3.0.0. For the analyses in Lee (in press),
+<p>Examples here use DPprior 3.0.1. For the analyses in Lee (in press),
 follow the <a href="https://joonho112.github.io/DPprior-paper-replication/">replication
 guide for version 2.0.0</a>. See the <a href="https://joonho112.github.io/DPprior/reference/index.html">function
 index</a> for full argument lists. In R, <code><a href="../reference/DPprior_fit.html">?DPprior_fit</a></code> opens
@@ -354,10 +354,10 @@ starting question and is rejected.</p>
 <span><span class="co">#&gt; [1] 0.7</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $K_loss</span></span>
-<span><span class="co">#&gt; [1] 0.001506737</span></span>
+<span><span class="co">#&gt; [1] 0.001506702</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $weight_loss</span></span>
-<span><span class="co">#&gt; [1] 0.02531088</span></span>
+<span><span class="co">#&gt; [1] 0.02531096</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $total_loss</span></span>
 <span><span class="co">#&gt; [1] 0.00864798</span></span>
@@ -370,7 +370,7 @@ starting question and is rejected.</p>
 <span><span class="co">#&gt;           mean variance     share</span></span>
 <span><span class="co">#&gt; count 5.000000 8.000000 0.4814780</span></span>
 <span><span class="co">#&gt; hard  6.744148 7.599541 0.3000000</span></span>
-<span><span class="co">#&gt; soft  5.192895 7.965687 0.4590939</span></span></code></pre></div>
+<span><span class="co">#&gt; soft  5.192893 7.965693 0.4590942</span></span></code></pre></div>
 <p>The hard limit raises the mean from 5 to 6.74. The soft fit puts
 weight 0.7 on the count loss and 0.3 on the squared deviation from the
 probability target. It keeps the mean near 5.19, but the probability is
@@ -513,7 +513,7 @@ in addition to the support conditions. By default a direct call stops if
 the target would require projection. In <code><a href="../reference/DPprior_fit.html">DPprior_fit()</a></code>,
 supply <code>a1_projection</code> only for <code>method = "A1"</code>.
 If the inputs come from a named vector, extract a single value with
-<code>[[</code> or remove its name. In version 3.0.0 a name attached to
+<code>[[</code> or remove its name. In version 3.0.1 a name attached to
 a number can cause a direct call to <code><a href="../reference/DPprior_a1.html">DPprior_a1()</a></code> to
 fail.</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">

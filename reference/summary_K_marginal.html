@@ -13,7 +13,7 @@ exact_K_moments()."><meta property="og:image" content="https://joonho112.github.
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -133,7 +133,10 @@ indexed from count zero. The integer <code>quantiles</code> follow the order
 of <code>probs</code>. Their names round percentages to whole numbers.
 Use <code>metadata$quantiles</code> for the original probabilities,
 <code>previous_cdf</code> and <code>achieved_cdf</code>. See <code>metadata$status</code> for the
-overall check.</p>
+overall check. When the check of the mode finds a tie, <code>mode</code> is the
+smallest tied count and <code>metadata$discrete_verification$mode$tied</code>
+lists them all. Without <code>M_verify</code>, or if that check fails, <code>mode</code> is
+the count from the first calculation.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

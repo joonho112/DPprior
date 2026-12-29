@@ -13,7 +13,7 @@ targets to judge the compromise."><meta property="og:image" content="https://joo
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -132,7 +132,7 @@ from 10 to 256. The default is 80. This is the fifth argument.</p></dd>
 
 <dt id="arg-log-bounds">log_bounds<a class="anchor" aria-label="anchor" href="#arg-log-bounds"></a></dt>
 <dd><p>Two increasing finite limits for both the log shape
-and log rate. The defaults are -15 and 15.</p></dd>
+and log rate, at least 0.002 apart. The defaults are -15 and 15.</p></dd>
 
 
 <dt id="arg-control">control<a class="anchor" aria-label="anchor" href="#arg-control"></a></dt>
@@ -140,7 +140,9 @@ and log rate. The defaults are -15 and 15.</p></dd>
 (<code>primary</code> and <code>fallback</code>), search limits (<code>boundary_tol</code>), and
 checks (<code>verification_abs_tol</code>, <code>verification_rel_tol</code>,
 <code>objective_abs_tol</code>, <code>objective_rel_tol</code>, <code>stationarity_step</code>,
-<code>stationarity_tol</code>).</p></dd>
+<code>stationarity_tol</code>). <code>primary</code> holds settings for the <code>"L-BFGS-B"</code>
+method of <code><a href="https://rdrr.io/r/stats/optim.html" class="external-link">stats::optim()</a></code>. By default <code>factr</code> is 10 and both
+elements of <code>ndeps</code> are <code>1e-5</code>.</p></dd>
 
 
 <dt id="arg-allow-approximate">allow_approximate<a class="anchor" aria-label="anchor" href="#arg-allow-approximate"></a></dt>
@@ -209,6 +211,27 @@ contribute to this loss.</p>
 <p>The objective is <code>lambda * K_loss + (1 - lambda) * weight_loss</code>.
 Even a verified result may miss a one-sided target. Use
 <code><a href="DPprior_dual_hard.html">DPprior_dual_hard()</a></code> when an inequality must hold.</p>
+<p>The optimizers improve one starting point at a time. After the search
+the function compares the loss with values on a wide grid of
+shapes and rates. If it finds a smaller loss elsewhere, it searches again
+from there and keeps the better fit. <code>computation$attempts</code> records the
+starting values.</p>
+<p>If Gauss-Laguerre quadrature is not accurate enough, the function
+searches a second time with other integrals, as described in
+<code><a href="DPprior_dual_hard.html">DPprior_dual_hard()</a></code>.</p>
+<p>The smallest loss can belong to a fixed concentration, which no
+finite shape and rate describe. This is most common with a small
+<code>lambda</code>. The search then usually stops at the upper limit in
+<code>log_bounds</code>, with status <code>"boundary"</code>. The function compares the
+result with a concentration fixed at the ratio of shape to rate. The
+result is usable if the shape is at least 10,000, neither parameter is
+at the lower limit, the weight statistic changes by at most 1e-4, and
+each count moment changes by at most 1e-4 of its scale in the loss.
+<code>computation$termination$boundary_reason</code> is then
+<code>"fixed_concentration"</code>.
+Such a prior leaves almost no uncertainty about the concentration, so
+the data can hardly change it. Use a larger <code>lambda</code> if the
+concentration should be learned from the data.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -235,7 +258,7 @@ Even a verified result may miss a one-sided target. Use
 <span class="r-in"><span><span class="co"># How far did the fit move toward 0.25, and what happened to the mean?</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">soft</span><span class="op">)</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"weight_achieved_value"</span>, <span class="st">"achieved_mu_K"</span><span class="op">)</span><span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   weight_achieved_value achieved_mu_K</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1             0.4386702      5.509417</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1             0.4386703      5.509416</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

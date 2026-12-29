@@ -30,7 +30,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -160,7 +160,7 @@ as
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>J</mi><annotation encoding="application/x-tex">J</annotation></semantics></math>
 increases, a Poisson law with this same mean approximates the count in
 total variation,
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">V</mi></mrow></msub><mo stretchy="false" form="prefix">{</mo><mi mathvariant="script">ℒ</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>K</mi><mi>J</mi></msub><mo>∣</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>κ</mi><mi>J</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">}</mo><mo>=</mo><mi>O</mi><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mi>/</mi><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>J</mi><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">V</mi></mrow></msub><mo stretchy="false" form="prefix">{</mo><mi>ℒ</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>K</mi><mi>J</mi></msub><mo>∣</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>κ</mi><mi>J</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">}</mo><mo>=</mo><mi>O</mi><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mi>/</mi><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>J</mi><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">
 d_{\mathrm{TV}}\{\mathcal L(K_J\mid\alpha),
                   \mathrm{Pois}(\kappa_J(\alpha))\}
 =O(1/\log J).
@@ -707,7 +707,7 @@ is the trigamma function. The last equality follows by summing the
 Bernoulli variances. The Chen–Stein bound in equation D.5 uses
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">min</mi><mo>⁡</mo></mrow><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mo>,</mo><mn>1</mn><mi>/</mi><mi>λ</mi><mo stretchy="false" form="postfix">)</mo><mi>Q</mi></mrow><annotation encoding="application/x-tex">\min(1,1/\lambda)Q</annotation></semantics></math>.
 DPprior uses the tighter form (Barbour and Hall, 1984),
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>E</mi><mn>1</mn></msub><mo>=</mo><msub><mi>d</mi><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">V</mi></mrow></msub><mo stretchy="false" form="prefix">{</mo><mi mathvariant="script">ℒ</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>S</mi><mi>J</mi></msub><mo>∣</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><mi>λ</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">}</mo><mo>≤</mo><mfrac><mrow><mn>1</mn><mo>−</mo><msup><mi>e</mi><mrow><mi>−</mi><mi>λ</mi></mrow></msup></mrow><mi>λ</mi></mfrac><mi>Q</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>E</mi><mn>1</mn></msub><mo>=</mo><msub><mi>d</mi><mrow><mi mathvariant="normal">T</mi><mi mathvariant="normal">V</mi></mrow></msub><mo stretchy="false" form="prefix">{</mo><mi>ℒ</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>S</mi><mi>J</mi></msub><mo>∣</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><mi>λ</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">}</mo><mo>≤</mo><mfrac><mrow><mn>1</mn><mo>−</mo><msup><mi>e</mi><mrow><mi>−</mi><mi>λ</mi></mrow></msup></mrow><mi>λ</mi></mfrac><mi>Q</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
 E_1=d_{\mathrm{TV}}\{\mathcal L(S_J\mid\alpha),\mathrm{Pois}(\lambda)\}
   \le \frac{1-e^{-\lambda}}{\lambda}Q.
 </annotation></semantics></math> Indeed
@@ -854,7 +854,7 @@ for instance, the target variance is eight. The A1 prior gives a mean of
 and rate about 2.036 and 1.605.</p>
 <p>When extracting inputs for <code><a href="../reference/DPprior_a1.html">DPprior_a1()</a></code> from a named
 numeric vector, use, for example, <code>inputs[["mean"]]</code>. Version
-3.0.0 can reject a scalar that retains a name, as in
+3.0.1 can reject a scalar that retains a name, as in
 <code>inputs["mean"]</code>.</p>
 <div class="figure" style="text-align: center">
 <img src="theory-approximations_files/figure-html/error-heatmap-1.png" class="r-plt" alt="At each fixed target mean, the shortfall decreases as the number of sites increases. At a fixed number of sites, the shortfall increases with the target mean." width="100%"><p class="caption">
@@ -900,7 +900,7 @@ derivation</a> describes how the second stage solves the equations. The
 start</a> and <a href="https://joonho112.github.io/dpprior-explorer/" class="external-link">Explorer</a>
 illustrate the calculations. The <a href="https://joonho112.github.io/DPprior-paper-replication/">paper
 replication materials</a> use DPprior 2.0.0 (commit
-<code>16919d3</code>). This article uses DPprior 3.0.0.</p>
+<code>16919d3</code>). This article uses DPprior 3.0.1.</p>
 </div>
 <div class="section level2">
 <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>

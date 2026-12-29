@@ -307,30 +307,32 @@ nearly every draw then starts a cluster.
 inspect <- function(J, a, b) {
   y <- exact_K_moments(J, a, b, M = 80, M_verify = 160, strict = TRUE)
   x <- DPprior_a2_newton(J, y$mean, y$var)
-  last <- tail(x$computation$trace, 1)
-  at_last <- moments_with_jacobian(J, last$a, last$b)
   p <- x$parameters
   dx <- moments_with_jacobian(J, p$a, p$b)
   test <- verify_jacobian(J, p$a, p$b, verbose = FALSE)
   data.frame(J, method = x$method, moments = x$verified,
-             trial = last$derivative_status,
-             rechecked = at_last$derivative_diagnostics$status,
-             final = dx$derivative_diagnostics$status,
+             derivatives = dx$derivative_diagnostics$status,
              conditioning = dx$conditioning$status, pass = test$pass)
 }
 inspection <- rbind(inspect(50, 2, 1), inspect(3, 2.75e6, 27500))
-inspection[c("J", "method", "moments", "trial", "rechecked")]
-inspection[c("J", "final", "conditioning", "pass")]
+inspection[c("J", "method", "moments")]
+inspection[c("J", "derivatives", "conditioning", "pass")]
 ```
 
-For three units the last Newton row says `"converged"` for the
-derivatives. Applying the additional checks at that same pair gives
-`"approximate"` (the `rechecked` column). On this run, Nelder–Mead
-then supplied a different pair whose moments passed verification.
-Its derivatives were also `"approximate"`. We would refrain from
-using that matrix to describe how precisely the moments determine
-shape and rate. Near a numerical limit, the search path can depend
-on the computing platform.
+For three units the method is `"A2-MN+profile"`. The search over
+shapes supplied the parameters, and the result contains no Newton
+trace. The moments passed verification. The derivatives at the same
+pair are only `"approximate"`. We would refrain from using that matrix
+to describe how precisely the moments determine shape and rate.
+
+This target also shows why the usual tolerances are sometimes too wide.
+Its variance exceeds the smallest value possible at the same mean by
+about $1.4\times10^{-10}$, far less than $d_2=2\times10^{-8}$. Many
+shapes would meet the tolerance. Near this limit the package therefore
+requires both moments to agree to within $10^{-5}$ of that excess,
+apart from rounding error in the mean, before it accepts a Newton
+result. A shape found by the profile search must bring the errors below
+0.1% of the excess. Otherwise the fit stops with an error.
 
 ### Which targets could the prior attain? {#domain-of-the-inverse-problem}
 

@@ -2352,6 +2352,25 @@
 }
 
 
+# With a finite Gamma prior, these statistics can come as close to zero or one
+# as desired but never reach them. After rounding they can equal the limit, so
+# a comparison of doubles would then approve an impossible constraint.
+.dpprior_v2_unattainable_bound <- function(spec, effective_tolerance) {
+  inner <- switch(
+    spec$metric,
+    wsb_mean = TRUE,
+    wsb_quantile = spec$probability > 0 && spec$probability < 1,
+    spec$threshold > 0 && spec$threshold < 1
+  )
+  value <- if (is.null(spec$bound)) spec$value else spec$bound
+  isTRUE(inner) && if (identical(spec$relation, "at_most")) {
+    value == 0 && effective_tolerance == 0
+  } else {
+    value == 1 && effective_tolerance == 0
+  }
+}
+
+
 .dpprior_v2_eval_metric_safe <- function(spec, eta, M) {
   if (!is.numeric(eta) || length(eta) != 2L || any(!is.finite(eta)) ||
       any(eta < -.EXP_MAX) || any(eta > .EXP_MAX)) {
@@ -2364,12 +2383,15 @@
 }
 
 
-.dpprior_v2_K_moments_safe <- function(J, eta, M) {
+.dpprior_v2_K_moments_safe <- function(J, eta, M, integration = NULL,
+                                       role = "selected") {
   if (!is.numeric(eta) || length(eta) != 2L || any(!is.finite(eta))) {
     return(list(ok = FALSE, error = "invalid log-parameter candidate"))
   }
   out <- tryCatch(
-    .marginal_moments_fixed(J, exp(eta[[1L]]), exp(eta[[2L]]), M = M),
+    if (is.null(integration)) {
+      .marginal_moments_fixed(J, exp(eta[[1L]]), exp(eta[[2L]]), M = M)
+    } else .dp_dual_moments(J, exp(eta[[1L]]), exp(eta[[2L]]), role),
     error = identity
   )
   if (inherits(out, "condition")) {
@@ -2387,9 +2409,10 @@
 
 .dpprior_v2_hard_candidate <- function(
     eta, source, fit_info, spec, M, effective_tolerance,
-    optimizer_exit_code = NA_integer_, attempt_index = NA_integer_) {
+    optimizer_exit_code = NA_integer_, attempt_index = NA_integer_,
+    integration = NULL, role = "selected") {
   metric <- .dpprior_v2_eval_metric_safe(spec, eta, M)
-  moments <- .dpprior_v2_K_moments_safe(fit_info$J, eta, M)
+  moments <- .dpprior_v2_K_moments_safe(fit_info$J, eta, M, integration, role)
   if (!isTRUE(moments$ok) || !is.finite(metric$value)) {
     return(list(
       valid = FALSE,
@@ -2532,8 +2555,31 @@
 }
 
 
+# uniroot() can stop on either side of the limit. With a very small tolerance
+# such a point fails the constraint by rounding alone. Move it toward the
+# feasible side, in growing steps, until both orders satisfy the constraint.
+.dp_feasible_root <- function(root, side, log_a, spec, log_bounds, orders,
+                              tolerance) {
+  if (!is.finite(root)) return(root)
+  satisfied <- function(log_b) {
+    all(vapply(unique(orders), function(M) {
+      metric <- .dpprior_v2_eval_metric_safe(spec, c(log_a, log_b), M)
+      .dpprior_v2_constraint_values(spec, metric, tolerance)$satisfied
+    }, logical(1)))
+  }
+  if (satisfied(root)) return(root)
+  step <- 4 * .Machine$double.eps * max(1, abs(root))
+  for (i in seq_len(48L)) {
+    x <- min(max(root + side * step, log_bounds[[1L]]), log_bounds[[2L]])
+    if (satisfied(x)) return(x)
+    step <- 2 * step
+  }
+  root
+}
+
+
 .dpprior_v2_feasible_b_interval <- function(
-    log_a, spec, log_bounds, M, root_tol) {
+    log_a, spec, log_bounds, M, root_tol, M_verify = M, tolerance = Inf) {
   lo <- log_bounds[[1L]]
   hi <- log_bounds[[2L]]
   value_at <- function(log_b) {
@@ -2562,6 +2608,8 @@
       )$root,
       error = function(e) NA_real_
     )
+    root <- .dp_feasible_root(root, -1, log_a, spec, log_bounds, c(M, M_verify),
+                              tolerance)
     return(list(
       feasible = is.finite(root), unknown = !is.finite(root), lower = lo,
       upper = root, endpoint_values = c(v_lo, v_hi), active = TRUE
@@ -2583,6 +2631,8 @@
     )$root,
     error = function(e) NA_real_
   )
+  root <- .dp_feasible_root(root, 1, log_a, spec, log_bounds, c(M, M_verify),
+                            tolerance)
   list(
     feasible = is.finite(root), unknown = !is.finite(root), lower = root,
     upper = hi, endpoint_values = c(v_lo, v_hi), active = TRUE
@@ -2593,10 +2643,10 @@
 .dpprior_v2_profile_candidate <- function(
     log_a, fit_info, spec, settings, effective_tolerance,
     source = "candidate_scan", optimizer_exit_code = NA_integer_,
-    attempt_index = NA_integer_) {
+    attempt_index = NA_integer_, role = "selected") {
   interval <- .dpprior_v2_feasible_b_interval(
     log_a, spec, settings$log_bounds, settings$M,
-    settings$control$root_tol
+    settings$control$root_tol, settings$M_verify, effective_tolerance
   )
   if (!isTRUE(interval$feasible)) {
     return(list(
@@ -2613,7 +2663,8 @@
 
   objective_b <- function(log_b) {
     moments <- .dpprior_v2_K_moments_safe(
-      fit_info$J, c(log_a, log_b), settings$M
+      fit_info$J, c(log_a, log_b), settings$M,
+      settings[["K_integration"]], "search"
     )
     if (!isTRUE(moments$ok)) return(.PENALTY_INF)
     .dpprior_v2_k_loss(
@@ -2663,7 +2714,8 @@
     # successful two-parameter constrained solve. Only callers performing the
     # outer profile optimization may supply optimizer-exit evidence.
     optimizer_exit_code = optimizer_exit_code,
-    attempt_index = attempt_index
+    attempt_index = attempt_index,
+    integration = settings[["K_integration"]], role = role
   )
   candidate$profile_interval <- interval
   candidate$inner_optimizer_exit_code <- inner_exit
@@ -2691,7 +2743,7 @@
   }
 
   moments_verify <- .dpprior_v2_K_moments_safe(
-    fit_info$J, eta, settings$M_verify
+    fit_info$J, eta, settings$M_verify, settings[["K_integration"]], "verifier"
   )
   metric_verify <- .dpprior_v2_eval_metric_safe(
     spec, eta, settings$M_verify
@@ -4020,6 +4072,7 @@
         log_bounds = settings$log_bounds
       )
     )
+    computation$resources$K_integration <- settings[["K_integration"]]
     verification <- .dpprior_new_verification(
       method = "no_candidate", performed = FALSE, passed = FALSE,
       reason = "no candidate passed the public selection contract",
@@ -4284,6 +4337,7 @@
       probability_alias_used = "prob" %in% names(spec$raw_input)
     )
   )
+  computation$resources$K_integration <- settings[["K_integration"]]
   .dpprior_new_fit(
     mode = "dual_hard", method = "dual_anchor_hard_inequality",
     J = fit_info$J, status = status, usable = top_usable,
@@ -4505,13 +4559,16 @@
   if (!is.null(feasibility$feasible_corner)) {
     add_candidate(.dpprior_v2_hard_candidate(
       feasibility$feasible_corner$eta, "feasibility_extreme", fit_info,
-      spec, settings$M, effective_tolerance
+      spec, settings$M, effective_tolerance,
+      integration = settings[["K_integration"]]
     ))
   }
 
   start_eta <- .dp_box_log(c(fit_info$a, fit_info$b), settings$log_bounds)
   K_objective <- function(eta) {
-    moments <- .dpprior_v2_K_moments_safe(fit_info$J, eta, settings$M)
+    moments <- .dpprior_v2_K_moments_safe(
+      fit_info$J, eta, settings$M, settings[["K_integration"]], "search"
+    )
     if (!isTRUE(moments$ok)) return(.PENALTY_INF)
     .dpprior_v2_k_loss(
       list(mu_K = moments$mean, var_K = moments$var), fit_info$target_K
@@ -4547,7 +4604,8 @@
     attempt_index <- length(attempts) + 1L
     unconstrained_candidate <- .dpprior_v2_hard_candidate(
       opt$par, "K_only_L-BFGS-B", fit_info, spec, settings$M,
-      effective_tolerance, opt$convergence, attempt_index
+      effective_tolerance, opt$convergence, attempt_index,
+      integration = settings[["K_integration"]]
     )
     attempts[[attempt_index]] <- .dpprior_v2_make_attempt(
       "K_only_L-BFGS-B",
@@ -4569,7 +4627,8 @@
   }
 
   input_candidate <- .dpprior_v2_hard_candidate(
-    start_eta, "input_fit", fit_info, spec, settings$M, effective_tolerance
+    start_eta, "input_fit", fit_info, spec, settings$M, effective_tolerance,
+    integration = settings[["K_integration"]]
   )
   add_candidate(input_candidate)
   # The standard difference step can yield a failed line search on a
@@ -4617,7 +4676,8 @@
       )
       if (!failed) add_candidate(.dpprior_v2_hard_candidate(
         opt$par, "K_only_L-BFGS-B", fit_info, spec, settings$M,
-        effective_tolerance, opt$convergence, k
+        effective_tolerance, opt$convergence, k,
+        integration = settings[["K_integration"]]
       ))
     }
   }
@@ -4687,7 +4747,7 @@
         evaluations <<- evaluations + 1L
         candidate <- .dpprior_v2_profile_candidate(
           log_a, fit_info, spec, settings, effective_tolerance,
-          source = "constrained_profile_optimizer"
+          source = "constrained_profile_optimizer", role = "search"
         )
         if (isTRUE(candidate$valid)) candidate$K$value else .PENALTY_INF
       }
@@ -4783,7 +4843,8 @@
     opt <- penalty_capture$value
     penalty_candidate <- .dpprior_v2_hard_candidate(
       opt$par, "penalty_L-BFGS-B_diagnostic", fit_info, spec, settings$M,
-      effective_tolerance, NA_integer_, attempt_index
+      effective_tolerance, NA_integer_, attempt_index,
+      integration = settings[["K_integration"]]
     )
     penalty_candidate$diagnostic_optimizer_exit_code <- opt$convergence
     attempts[[attempt_index]] <- .dpprior_v2_make_attempt(
@@ -5193,11 +5254,24 @@
 #' Use `"<="` or `"at_most"` for an upper limit and `">="` or `"at_least"`
 #' for a lower limit. Give `bound` and any required `threshold` or
 #' `probability` as single numbers between 0 and 1, inclusive.
+#' Most of these statistics approach 0 and 1 without reaching them, so
+#' `constraint_tol` must be positive when a lower limit is 1 or an upper
+#' limit is 0.
 #'
 #' The loss is the sum of the squared differences between the fitted
 #' and target count moments. Before squaring, each difference is divided
 #' by the larger of one and the absolute value of its target. These
 #' scales stay fixed throughout the search.
+#'
+#' With a small rate, Gauss-Laguerre quadrature can be too inaccurate for
+#' this search. The function searches a second time if the two orders
+#' disagree, an independent check of the count moments fails, or a
+#' candidate with a smaller loss fails a numerical check. A numerical
+#' Laplace transform then replaces the quadrature during the search, and
+#' two separate integrals over the log concentration calculate and verify
+#' the moments at the solution. `computation$resources$K_integration`
+#' records the reason and the methods. It is absent when one search was
+#' enough.
 #'
 #' @return A `DPprior_dual_hard` object inheriting from `DPprior_fit`.
 #'   The result uses `dpprior.result/2`. Compare `achieved$K` with
@@ -5213,7 +5287,9 @@
 #' For a lower limit the sign is reversed. The higher-order check sets
 #' `constraint$satisfied` using the residual and the tolerance
 #' `abs + rel * max(abs(bound), 1e-8)`. A residual at or below that
-#' tolerance satisfies the inequality.
+#' tolerance satisfies the inequality. The comparison uses double
+#' precision, so it cannot resolve differences near 1e-16 when the
+#' statistic is close to one.
 #'
 #' Read `scope` in `as.data.frame()` along with `complete`, `verified`
 #' and `usable`. A verified hard fit has scope `"sensitivity_only"`, even
@@ -5292,6 +5368,18 @@ DPprior_dual_hard <- function(
   settings <- .dpprior_v2_normalize_hard_controls(
     constraint_tol, M, M_verify, log_bounds, control, allow_approximate
   )
+  if (.dpprior_v2_unattainable_bound(
+    spec, .dpprior_v2_effective_constraint_tolerance(spec, settings$tolerance)
+  )) {
+    .dpprior_v2_abort_invalid(
+      sprintf(paste(
+        "%s can approach %g but never reaches it under a Gamma prior. Choose a",
+        "bound strictly between 0 and 1, or a larger constraint_tol."
+      ), spec$estimand, spec$value),
+      "bound", spec$value, "a bound that a Gamma prior can satisfy",
+      "unattainable_bound", "dpprior_dual_weight_value_error"
+    )
+  }
   start_eta <- .dp_box_log(c(fit_info$a, fit_info$b), settings$log_bounds)
   if (any(start_eta < settings$log_bounds[[1L]]) ||
       any(start_eta > settings$log_bounds[[2L]])) {
@@ -5308,9 +5396,18 @@ DPprior_dual_hard <- function(
     )
   }
 
-  backend_result <- .dpprior_v2_hard_backend(fit_info, spec, settings)
-  result <- .dpprior_v2_hard_canonical_result(backend_result)
-  result <- .dp_attach_origin(result, fit)
+  search <- function(settings) {
+    result <- .dpprior_v2_hard_backend(fit_info, spec, settings)
+    .dp_attach_origin(.dpprior_v2_hard_canonical_result(result), fit)
+  }
+  result <- search(settings)
+  # Two Gauss-Laguerre orders can disagree near the solution, usually because
+  # its rate is small. Search again with independently verified integrals.
+  reason <- .dp_dual_retry_reason(result)
+  if (!is.null(reason)) {
+    settings$K_integration <- .dp_dual_integration_record(unclass(result), reason)
+    result <- search(settings)
+  }
   raw_result <- unclass(result)
   return_policy <- .dpprior_v2_hard_return_policy(
     raw_result[["status", exact = TRUE]], settings$allow_approximate

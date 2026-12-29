@@ -13,7 +13,7 @@ described below."><meta property="og:image" content="https://joonho112.github.io
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -176,11 +176,23 @@ This bound can establish only an upper limit on that probability.
 Asking for a lower limit with this metric raises an error.</p></li>
 </ul><p>Use <code>"&lt;="</code> or <code>"at_most"</code> for an upper limit and <code>"&gt;="</code> or <code>"at_least"</code>
 for a lower limit. Give <code>bound</code> and any required <code>threshold</code> or
-<code>probability</code> as single numbers between 0 and 1, inclusive.</p>
+<code>probability</code> as single numbers between 0 and 1, inclusive.
+Most of these statistics approach 0 and 1 without reaching them, so
+<code>constraint_tol</code> must be positive when a lower limit is 1 or an upper
+limit is 0.</p>
 <p>The loss is the sum of the squared differences between the fitted
 and target count moments. Before squaring, each difference is divided
 by the larger of one and the absolute value of its target. These
 scales stay fixed throughout the search.</p>
+<p>With a small rate, Gauss-Laguerre quadrature can be too inaccurate for
+this search. The function searches a second time if the two orders
+disagree, an independent check of the count moments fails, or a
+candidate with a smaller loss fails a numerical check. A numerical
+Laplace transform then replaces the quadrature during the search, and
+two separate integrals over the log concentration calculate and verify
+the moments at the solution. <code>computation$resources$K_integration</code>
+records the reason and the methods. It is absent when one search was
+enough.</p>
     </div>
     <div class="section level2">
     <h2 id="reading-the-constraint">Reading the constraint<a class="anchor" aria-label="anchor" href="#reading-the-constraint"></a></h2>
@@ -190,7 +202,9 @@ scales stay fixed throughout the search.</p>
 For a lower limit the sign is reversed. The higher-order check sets
 <code>constraint$satisfied</code> using the residual and the tolerance
 <code>abs + rel * max(abs(bound), 1e-8)</code>. A residual at or below that
-tolerance satisfies the inequality.</p>
+tolerance satisfies the inequality. The comparison uses double
+precision, so it cannot resolve differences near 1e-16 when the
+statistic is close to one.</p>
 <p>Read <code>scope</code> in <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> along with <code>complete</code>, <code>verified</code>
 and <code>usable</code>. A verified hard fit has scope <code>"sensitivity_only"</code>, even
 when the constraint is inactive. Use it for sensitivity analysis to

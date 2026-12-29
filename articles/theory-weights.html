@@ -30,7 +30,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -197,7 +197,7 @@ the probability of drawing a site in a component of weight greater than
 given
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>,
 is
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo stretchy="false" form="prefix">(</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><munder><mo>∑</mo><mi>h</mi></munder><msub><mi>p</mi><mi>h</mi></msub><mspace width="0.167em"></mspace><mn mathvariant="bold">𝟏</mn><mo stretchy="false" form="prefix">{</mo><msub><mi>p</mi><mi>h</mi></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">}</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo stretchy="false" form="prefix">(</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><munder><mo>∑</mo><mi>h</mi></munder><msub><mi>p</mi><mi>h</mi></msub><mspace width="0.167em"></mspace><mn>𝟏</mn><mo stretchy="false" form="prefix">{</mo><msub><mi>p</mi><mi>h</mi></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">}</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">
  A(t)=\sum_h p_h\,\mathbf{1}\{p_h&gt;t\}.
 </annotation></semantics></math> If no weight exceeds
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>t</mi><annotation encoding="application/x-tex">t</annotation></semantics></math>,
@@ -222,7 +222,7 @@ If the size-biased draw has density
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>f</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><annotation encoding="application/x-tex">f_{\mathrm{SB}}</annotation></semantics></math>,
 then for
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mn>2</mn><mo>≤</mo><mi>t</mi><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">1/2\le t&lt;1</annotation></semantics></math>,
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">Pr</mi><mo>⁡</mo></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>W</mi><mi mathvariant="normal">max</mi></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mi>E</mi><mrow><mo stretchy="true" form="prefix">[</mo><mfrac><mrow><mn mathvariant="bold">𝟏</mn><mo stretchy="false" form="prefix">{</mo><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">}</mo></mrow><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub></mfrac><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><msubsup><mo>∫</mo><mi>t</mi><mn>1</mn></msubsup><mfrac><mrow><msub><mi>f</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo></mrow><mi>w</mi></mfrac><mspace width="0.167em"></mspace><mi>d</mi><mi>w</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">Pr</mi><mo>⁡</mo></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>W</mi><mi mathvariant="normal">max</mi></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mi>E</mi><mrow><mo stretchy="true" form="prefix">[</mo><mfrac><mrow><mn>𝟏</mn><mo stretchy="false" form="prefix">{</mo><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo>&gt;</mo><mi>t</mi><mo stretchy="false" form="postfix">}</mo></mrow><msub><mi>W</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub></mfrac><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><msubsup><mo>∫</mo><mi>t</mi><mn>1</mn></msubsup><mfrac><mrow><msub><mi>f</mi><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">B</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo></mrow><mi>w</mi></mfrac><mspace width="0.167em"></mspace><mi>d</mi><mi>w</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
  \Pr(W_{\max}&gt;t)
  =E\left[\frac{\mathbf{1}\{W_{\mathrm{SB}}&gt;t\}}{W_{\mathrm{SB}}}\right]
  =\int_t^1 \frac{f_{\mathrm{SB}}(w)}{w}\,dw .
@@ -609,7 +609,7 @@ to see the two contributions.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu">checked</span><span class="op">(</span><span class="va">soft</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/unlist.html" class="external-link">unlist</a></span><span class="op">(</span><span class="va">soft</span><span class="op">$</span><span class="va">tradeoff</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"K_loss"</span>, <span class="st">"weight_loss"</span>, <span class="st">"total_loss"</span><span class="op">)</span><span class="op">]</span><span class="op">)</span></span>
 <span><span class="co">#&gt;      K_loss weight_loss  total_loss </span></span>
-<span><span class="co">#&gt;  0.03196375  0.02201345  0.02499854</span></span></code></pre></div>
+<span><span class="co">#&gt;  0.03196365  0.02201349  0.02499854</span></span></code></pre></div>
 <p>The losses are about 0.032 and 0.022. Their weighted sum is 0.025.
 The positive weight loss tells us that the adjusted probability still
 differs from the target.</p>
@@ -646,7 +646,7 @@ review and cannot be used as a verified sensitivity fit.</p>
 <span>      hard <span class="op">=</span> <span class="fu">implications</span><span class="op">(</span><span class="va">hard</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;         mean_K     var_K      site       any      pair</span></span>
 <span><span class="co">#&gt; count 5.000000 10.000000 0.4967234 0.6421394 0.5175830</span></span>
-<span><span class="co">#&gt; soft  5.884262  9.737897 0.3983693 0.5457379 0.4390649</span></span>
+<span><span class="co">#&gt; soft  5.884261  9.737904 0.3983694 0.5457380 0.4390650</span></span>
 <span><span class="co">#&gt; hard  7.487728  9.050630 0.2500000 0.3733780 0.3321358</span></span></code></pre></div>
 <p>The soft adjustment adds about 0.88 expected clusters. Imposing the
 bound adds about 2.49. Under the hard fit, the probability that
@@ -898,7 +898,7 @@ weight control. <em>Journal of Educational and Behavioral
 Statistics</em>. <a href="https://arxiv.org/abs/2602.06301v3" class="external-link">Preprint,
 arXiv:2602.06301v3</a>. The <a href="https://joonho112.github.io/DPprior-paper-replication/">replication
 materials</a> use DPprior 2.0.0 (commit <code>16919d3</code>). The
-calculations here use DPprior 3.0.0.</p>
+calculations here use DPprior 3.0.1.</p>
 <p>Pitman, J. (1996). Random discrete distributions invariant under
 size-biased permutation. <em>Advances in Applied Probability,
 28</em>(2), 525–539.</p>

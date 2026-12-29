@@ -13,7 +13,7 @@ depends on which departures matter in the study."><meta property="og:image" cont
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -172,7 +172,8 @@ It evaluates the requested values from largest to smallest, using
 the most recent verified and usable parameters as starting values.
 The count target stays fixed. Changing the grid can change the
 starting values, so a single fit at the same <code>lambda</code> can differ
-slightly. No value is automatically selected.</p>
+slightly. Each fit is compared with a grid of other parameters as
+described in <code><a href="DPprior_dual_soft.html">DPprior_dual_soft()</a></code>. No value is automatically selected.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -195,8 +196,8 @@ slightly. No value is automatically selected.</p>
 <span class="r-in"><span><span class="va">path</span><span class="op">[</span><span class="va">path</span><span class="op">$</span><span class="va">verified</span> <span class="op">&amp;</span> <span class="va">path</span><span class="op">$</span><span class="va">usable</span>,</span></span>
 <span class="r-in"><span>     <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"lambda"</span>, <span class="st">"mu_K"</span>, <span class="st">"var_K"</span>, <span class="st">"achieved_weight"</span><span class="op">)</span><span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   lambda     mu_K     var_K achieved_weight</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1    0.3 5.884261  9.737897       0.3983694</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2    0.5 5.509417  9.857798       0.4386702</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1    0.3 5.884261  9.737904       0.3983694</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2    0.5 5.509416  9.857806       0.4386703</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 3    1.0 5.000000 10.000000       0.4967234</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>

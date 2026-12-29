@@ -30,7 +30,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -108,7 +108,7 @@ than half the population? Under the prior we fit below, the chance is
 nearly one in two. If this seems too high, how much are we willing to
 change our initial judgment about the count?</p>
 <p>We use the example in Lee (in press, <em>Worked Example, Software,
-and Reporting</em>). We refit the priors with DPprior 3.0.0. The
+and Reporting</em>). We refit the priors with DPprior 3.0.1. The
 original <a href="https://joonho112.github.io/DPprior-paper-replication/">replication
 guide</a> uses DPprior 2.0.0 (<a href="https://github.com/joonho112/DPprior/commit/16919d3a36f97cad1d257c3610d9e022ecf0f0ab" class="external-link">commit
 16919d3</a>).</p>
@@ -437,10 +437,10 @@ analysis.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu">checked</span><span class="op">(</span><span class="va">soft</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">soft</span><span class="op">$</span><span class="va">tradeoff</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"K_loss"</span>, <span class="st">"weight_loss"</span>, <span class="st">"total_loss"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; $K_loss</span></span>
-<span><span class="co">#&gt; [1] 0.01058244</span></span>
+<span><span class="co">#&gt; [1] 0.01058238</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $weight_loss</span></span>
-<span><span class="co">#&gt; [1] 0.03559643</span></span>
+<span><span class="co">#&gt; [1] 0.0355965</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $total_loss</span></span>
 <span><span class="co">#&gt; [1] 0.02308944</span></span></code></pre></div>
@@ -509,7 +509,7 @@ in the loss.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu">checked</span><span class="op">(</span><span class="va">mean_fit</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="va">mean_fit</span><span class="op">$</span><span class="va">achieved</span><span class="op">$</span><span class="va">weight</span><span class="op">$</span><span class="va">value</span>, mean_K <span class="op">=</span> <span class="va">mean_fit</span><span class="op">$</span><span class="va">achieved</span><span class="op">$</span><span class="va">K</span><span class="op">$</span><span class="va">mean</span><span class="op">)</span></span>
 <span><span class="co">#&gt;     share    mean_K </span></span>
-<span><span class="co">#&gt; 0.4962106 5.2221708</span></span></code></pre></div>
+<span><span class="co">#&gt; 0.4962108 5.2221694</span></span></code></pre></div>
 <p>The expected share moves only from 0.518 to 0.496. The fitted mean
 share remains far above the preferred value of 0.35.</p>
 </div>
@@ -598,10 +598,10 @@ keeping the soft target at 0.25.</p>
 <span><span class="va">short</span> <span class="op">&lt;-</span> <span class="fu">compare</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.10</span>, <span class="fl">0.20</span>, <span class="fl">0.40</span>, <span class="fl">0.60</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">short</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"lambda"</span>, <span class="st">"mu_K"</span>, <span class="st">"var_K"</span>, <span class="st">"achieved_weight"</span>, <span class="st">"verified"</span>, <span class="st">"usable"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;   lambda     mu_K     var_K achieved_weight verified usable</span></span>
-<span><span class="co">#&gt; 1    0.1 6.593055  9.471496       0.3279307     TRUE   TRUE</span></span>
-<span><span class="co">#&gt; 2    0.2 6.166544  9.638302       0.3694041     TRUE   TRUE</span></span>
-<span><span class="co">#&gt; 3    0.4 5.674743  9.806592       0.4206392     TRUE   TRUE</span></span>
-<span><span class="co">#&gt; 4    0.6 5.373816  9.897893       0.4537579     TRUE   TRUE</span></span>
+<span><span class="co">#&gt; 1    0.1 6.593054  9.471494       0.3279307     TRUE   TRUE</span></span>
+<span><span class="co">#&gt; 2    0.2 6.166551  9.638304       0.3694034     TRUE   TRUE</span></span>
+<span><span class="co">#&gt; 3    0.4 5.674743  9.806600       0.4206393     TRUE   TRUE</span></span>
+<span><span class="co">#&gt; 4    0.6 5.373815  9.897902       0.4537581     TRUE   TRUE</span></span>
 <span><span class="co">#&gt; 5    1.0 5.000000 10.000000       0.4967234     TRUE   TRUE</span></span></code></pre></div>
 <p>Here <code>mu_K</code> and <code>var_K</code> are the
 <strong>fitted</strong> count moments, and <code>achieved_weight</code>
@@ -720,14 +720,14 @@ and stopping before fitting the outcome model.</p>
 <span><span class="va">path</span><span class="op">[</span><span class="va">path</span><span class="op">$</span><span class="va">lambda</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.25</span>, <span class="fl">0.30</span>, <span class="fl">0.40</span><span class="op">)</span>,</span>
 <span>     <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"lambda"</span>, <span class="st">"mu_K"</span>, <span class="st">"var_K"</span>, <span class="st">"achieved_weight"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;    lambda     mu_K    var_K achieved_weight</span></span>
-<span><span class="co">#&gt; 21   0.25 6.013511 9.693308       0.3849580</span></span>
-<span><span class="co">#&gt; 22   0.30 5.884258 9.737907       0.3983698</span></span>
-<span><span class="co">#&gt; 23   0.40 5.674744 9.806593       0.4206391</span></span></code></pre></div>
+<span><span class="co">#&gt; 21   0.25 6.013503 9.693331       0.3849590</span></span>
+<span><span class="co">#&gt; 22   0.30 5.884261 9.737904       0.3983694</span></span>
+<span><span class="co">#&gt; 23   0.40 5.674743 9.806600       0.4206393</span></span></code></pre></div>
 <p>All 29 candidates passed the numerical and boundary checks, and 22
 met the probability criterion. The largest eligible
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>λ</mi><annotation encoding="application/x-tex">\lambda</annotation></semantics></math>
 was 0.30. At this value
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo stretchy="false" form="prefix">(</mo><mn>0.5</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0.398370</mn></mrow><annotation encoding="application/x-tex">S(0.5)=0.398370</annotation></semantics></math>
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo stretchy="false" form="prefix">(</mo><mn>0.5</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0.398369</mn></mrow><annotation encoding="application/x-tex">S(0.5)=0.398369</annotation></semantics></math>
 to six decimal places. The next larger value, 0.40, gives 0.420639.
 Including 0.30 in the grid let us retain more of the original count
 judgment. The comparison concerns these grid points. A numerical search
@@ -754,8 +754,8 @@ population, the analytic bounds are wider.</p>
 <span><span class="op">}</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>half <span class="op">=</span> <span class="fu">limits_for</span><span class="op">(</span><span class="fl">0.5</span><span class="op">)</span>, nine_tenths <span class="op">=</span> <span class="fu">limits_for</span><span class="op">(</span><span class="fl">0.9</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;                 lower     upper</span></span>
-<span><span class="co">#&gt; half        0.3983698 0.7967397</span></span>
-<span><span class="co">#&gt; nine_tenths 0.1073692 0.1192991</span></span></code></pre></div>
+<span><span class="co">#&gt; half        0.3983694 0.7967389</span></span>
+<span><span class="co">#&gt; nine_tenths 0.1073689 0.1192987</span></span></code></pre></div>
 <p>The bounds at one half run from about 0.398 to 0.797. They leave open
 whether the largest weight exceeds one half with probability above 0.40.
 Here a checked numerical estimate resolves the question.</p>
@@ -765,7 +765,7 @@ Here a checked numerical estimate resolves the question.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="va">any_large</span><span class="op">$</span><span class="va">status</span> <span class="op">==</span> <span class="st">"converged"</span>, <span class="va">any_large</span><span class="op">$</span><span class="va">verified</span>,</span>
 <span>          <span class="va">any_large</span><span class="op">$</span><span class="va">estimate_usable</span><span class="op">)</span></span>
 <span><span class="va">any_large</span><span class="op">$</span><span class="va">estimate</span></span>
-<span><span class="co">#&gt; [1] 0.5457384</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 0.545738</span></span></code></pre></div>
 <p>The probability is about 0.546. For a requirement on the largest
 weight, <code>metric = "wmax_tail_upper"</code> uses the analytic upper
 bound. A hard upper limit met by this bound also holds for the
@@ -834,7 +834,7 @@ additional question, we run diagnostics on the selected fit.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>original <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">count</span><span class="op">$</span><span class="va">diagnostics</span><span class="op">$</span><span class="va">K</span><span class="op">$</span><span class="va">pmf</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span>,</span>
 <span>  selected <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">selected_check</span><span class="op">$</span><span class="va">diagnostics</span><span class="op">$</span><span class="va">K</span><span class="op">$</span><span class="va">pmf</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;  original  selected </span></span>
-<span><span class="co">#&gt; 0.2429409 0.1291309</span></span></code></pre></div>
+<span><span class="co">#&gt; 0.2429409 0.1291305</span></span></code></pre></div>
 <p>The first two entries give the probabilities of one and two clusters.
 Their sum falls from about 0.243 to 0.129. We calculated these
 probabilities after choosing the prior. They played no role in the

@@ -914,7 +914,7 @@
       ),
       converged = identical(
         raw[["converged", exact = TRUE]][[index]],
-        identical(status, "converged")
+        identical(status, "converged") || .dp_fixed_concentration_fit(fit_raw)
       ),
       attempt_count = identical(
         raw[["attempt_count", exact = TRUE]][[index]],
@@ -1318,6 +1318,7 @@ DPprior_colors <- function() {
   list(
     k = obj$support,
     pmf = obj$pmf,
+    mode = .diagnostic_K_discrete(obj)$selected$mode,
     method = obj$metadata$engine %||% "canonical_diagnostics_pmf",
     status = obj$metadata$status %||% obj$status %||% "approximate",
     verified = identical(
@@ -1401,7 +1402,7 @@ DPprior_colors <- function() {
 
   K_mean <- sum(k * pmf)
   K_var <- max(0, sum((k^2) * pmf) - K_mean^2)
-  K_mode <- k[which.max(pmf)]
+  K_mode <- Kp$mode %||% k[which.max(pmf)]
 
   # w1 statistics
   w1_mean <- .dpprior_mean_w1(a, b)
@@ -1488,6 +1489,19 @@ DPprior_colors <- function() {
 # Individual Plot Functions
 # =============================================================================
 
+# Values of the concentration for a density curve. An evenly spaced grid can
+# step over a narrow prior, so add points across its central part.
+.dpprior_alpha_grid <- function(x_max, n, shape, rate) {
+  x <- seq(0.001, x_max, length.out = n)
+  for (i in seq_along(shape)) {
+    middle <- stats::qgamma(c(0.0005, 0.9995), shape[i], rate[i])
+    if (sum(x >= middle[1L] & x <= middle[2L]) < 50) {
+      x <- c(x, seq(max(middle[1L], 0.001), middle[2L], length.out = 101))
+    }
+  }
+  sort(unique(x))
+}
+
 #' Plot the Gamma prior for the concentration parameter
 #'
 #' The horizontal axis gives the concentration parameter \eqn{\alpha}{alpha}
@@ -1559,7 +1573,7 @@ plot_alpha_prior <- function(fit = NULL, a = NULL, b = NULL,
 
   # Grid
   x_max <- max(stats::qgamma(0.999, shape = a, rate = b), alpha_mean * 3)
-  x <- seq(0.001, x_max, length.out = n_grid)
+  x <- .dpprior_alpha_grid(x_max, n_grid, a, b)
   dens <- stats::dgamma(x, shape = a, rate = b)
   df <- data.frame(x = x, density = dens)
 
@@ -2314,7 +2328,7 @@ plot_dual_comparison <- function(fit_dual,
     stats::qgamma(0.999, shape = a_K, rate = b_K),
     stats::qgamma(0.999, shape = a_dual, rate = b_dual)
   ) * 1.1
-  x <- seq(0.001, x_max, length.out = 400)
+  x <- .dpprior_alpha_grid(x_max, 400, c(a_K, a_dual), c(b_K, b_dual))
 
   df_alpha <- data.frame(
     x = rep(x, 2),
@@ -2998,10 +3012,12 @@ plot_dual_dashboard <- function(fit_dual,
 
   # Alpha comparison
   x_max <- max(stats::qgamma(0.999, a_K, b_K), stats::qgamma(0.999, a_dual, b_dual)) * 1.1
-  x <- seq(0.001, x_max, length.out = 200)
-  graphics::plot(x, stats::dgamma(x, a_K, b_K), type = "l", col = "#4682B4", lwd = 2,
+  x <- .dpprior_alpha_grid(x_max, 200, c(a_K, a_dual), c(b_K, b_dual))
+  density <- cbind(stats::dgamma(x, a_K, b_K), stats::dgamma(x, a_dual, b_dual))
+  graphics::plot(x, density[, 1L], type = "l", col = "#4682B4", lwd = 2,
+                 ylim = if (max(density[, 2L]) > max(density[, 1L])) range(density),
                  xlab = expression(alpha), ylab = "Density", main = "(A) Alpha Prior")
-  graphics::lines(x, stats::dgamma(x, a_dual, b_dual), col = "#E67E22", lwd = 2)
+  graphics::lines(x, density[, 2L], col = "#E67E22", lwd = 2)
   graphics::legend("topright", c("K-only", "Dual"), lty = c(1, 1),
                    col = c("#4682B4", "#E67E22"), lwd = 2, cex = 0.8)
 

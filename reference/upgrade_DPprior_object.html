@@ -13,7 +13,7 @@ the fit again."><meta property="og:image" content="https://joonho112.github.io/D
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -130,9 +130,10 @@ Refit from the original
 targets and run the diagnostics on the new fit.</p>
 <p>When moving an analysis between systems, save the object with
 <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> in binary form. Text conversion can round a stored quantity.
-Even when <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code> succeeds, a numerical check on another system
-can fail. Leave the original unchanged, refit from the original inputs,
-and compare the results before using them.</p>
+The last digits of a calculation can differ between systems, and such
+differences are accepted. If a numerical check still fails, leave the
+original unchanged, refit from the original inputs, and compare the
+results before using them.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

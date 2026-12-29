@@ -35,7 +35,7 @@ most of the population of sites? We can examine these implications
 before we observe the outcomes.
 
 <span id="which-version-should-i-use"></span>
-We use DPprior 3.0.0 here. The
+We use DPprior 3.0.1 here. The
 [replication guide for Lee (in press)](https://joonho112.github.io/DPprior-paper-replication/)
 uses a separate installation of version 2.0.0.
 

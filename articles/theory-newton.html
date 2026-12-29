@@ -30,7 +30,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -162,7 +162,7 @@ and targets
 and
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>σ</mi><mi>K</mi><mn>2</mn></msubsup><annotation encoding="application/x-tex">\sigma_K^2</annotation></semantics></math>,
 define
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>F</mi><mo stretchy="false" form="prefix">(</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mo stretchy="false" form="prefix">(</mo><msub><mi>M</mi><mn>1</mn></msub><mo>−</mo><msub><mi>μ</mi><mi>K</mi></msub><mo>,</mo><mspace width="0.222em"></mspace><mi>V</mi><mo>−</mo><msubsup><mi>σ</mi><mi>K</mi><mn>2</mn></msubsup><msup><mo stretchy="false" form="postfix">)</mo><mi mathvariant="sans-serif">𝖳</mi></msup><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>F</mi><mo stretchy="false" form="prefix">(</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mo stretchy="false" form="prefix">(</mo><msub><mi>M</mi><mn>1</mn></msub><mo>−</mo><msub><mi>μ</mi><mi>K</mi></msub><mo>,</mo><mspace width="0.222em"></mspace><mi>V</mi><mo>−</mo><msubsup><mi>σ</mi><mi>K</mi><mn>2</mn></msubsup><msup><mo stretchy="false" form="postfix">)</mo><mi>𝖳</mi></msup><mi>.</mi></mrow><annotation encoding="application/x-tex">
  F(a,b)=(M_1-\mu_K,\ V-\sigma_K^2)^\mathsf{T}.
 </annotation></semantics></math> We seek a pair for which
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>F</mi><mo stretchy="false" form="prefix">(</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">F(a,b)=0</annotation></semantics></math>.
@@ -179,7 +179,7 @@ be the derivative of
 with respect to
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mi>a</mi><mo>,</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(a,b)</annotation></semantics></math>.
 We work in coordinates
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>η</mi><mo>=</mo><mo stretchy="false" form="prefix">(</mo><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>a</mi><mo>,</mo><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>b</mi><msup><mo stretchy="false" form="postfix">)</mo><mi mathvariant="sans-serif">𝖳</mi></msup></mrow><annotation encoding="application/x-tex">\eta=(\log a,\log b)^\mathsf{T}</annotation></semantics></math>.
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>η</mi><mo>=</mo><mo stretchy="false" form="prefix">(</mo><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>a</mi><mo>,</mo><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><mi>b</mi><msup><mo stretchy="false" form="postfix">)</mo><mi>𝖳</mi></msup></mrow><annotation encoding="application/x-tex">\eta=(\log a,\log b)^\mathsf{T}</annotation></semantics></math>.
 By the chain rule, the derivative of
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo stretchy="false" form="prefix">(</mo><mi>η</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mi>F</mi><mo stretchy="false" form="prefix">(</mo><mrow><mi mathvariant="normal">exp</mi><mo>⁡</mo></mrow><msub><mi>η</mi><mn>1</mn></msub><mo>,</mo><mrow><mi mathvariant="normal">exp</mi><mo>⁡</mo></mrow><msub><mi>η</mi><mn>2</mn></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">G(\eta)=F(\exp\eta_1,\exp\eta_2)</annotation></semantics></math>
 is
@@ -486,34 +486,41 @@ With only three units, nearly every draw then starts a cluster.</p>
 <code class="sourceCode R"><span><span class="va">inspect</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">J</span>, <span class="va">a</span>, <span class="va">b</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/exact_K_moments.html">exact_K_moments</a></span><span class="op">(</span><span class="va">J</span>, <span class="va">a</span>, <span class="va">b</span>, M <span class="op">=</span> <span class="fl">80</span>, M_verify <span class="op">=</span> <span class="fl">160</span>, strict <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span>  <span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/DPprior_a2_newton.html">DPprior_a2_newton</a></span><span class="op">(</span><span class="va">J</span>, <span class="va">y</span><span class="op">$</span><span class="va">mean</span>, <span class="va">y</span><span class="op">$</span><span class="va">var</span><span class="op">)</span></span>
-<span>  <span class="va">last</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">tail</a></span><span class="op">(</span><span class="va">x</span><span class="op">$</span><span class="va">computation</span><span class="op">$</span><span class="va">trace</span>, <span class="fl">1</span><span class="op">)</span></span>
-<span>  <span class="va">at_last</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/moments_with_jacobian.html">moments_with_jacobian</a></span><span class="op">(</span><span class="va">J</span>, <span class="va">last</span><span class="op">$</span><span class="va">a</span>, <span class="va">last</span><span class="op">$</span><span class="va">b</span><span class="op">)</span></span>
 <span>  <span class="va">p</span> <span class="op">&lt;-</span> <span class="va">x</span><span class="op">$</span><span class="va">parameters</span></span>
 <span>  <span class="va">dx</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/moments_with_jacobian.html">moments_with_jacobian</a></span><span class="op">(</span><span class="va">J</span>, <span class="va">p</span><span class="op">$</span><span class="va">a</span>, <span class="va">p</span><span class="op">$</span><span class="va">b</span><span class="op">)</span></span>
 <span>  <span class="va">test</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/verify_jacobian.html">verify_jacobian</a></span><span class="op">(</span><span class="va">J</span>, <span class="va">p</span><span class="op">$</span><span class="va">a</span>, <span class="va">p</span><span class="op">$</span><span class="va">b</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span><span class="va">J</span>, method <span class="op">=</span> <span class="va">x</span><span class="op">$</span><span class="va">method</span>, moments <span class="op">=</span> <span class="va">x</span><span class="op">$</span><span class="va">verified</span>,</span>
-<span>             trial <span class="op">=</span> <span class="va">last</span><span class="op">$</span><span class="va">derivative_status</span>,</span>
-<span>             rechecked <span class="op">=</span> <span class="va">at_last</span><span class="op">$</span><span class="va">derivative_diagnostics</span><span class="op">$</span><span class="va">status</span>,</span>
-<span>             final <span class="op">=</span> <span class="va">dx</span><span class="op">$</span><span class="va">derivative_diagnostics</span><span class="op">$</span><span class="va">status</span>,</span>
+<span>             derivatives <span class="op">=</span> <span class="va">dx</span><span class="op">$</span><span class="va">derivative_diagnostics</span><span class="op">$</span><span class="va">status</span>,</span>
 <span>             conditioning <span class="op">=</span> <span class="va">dx</span><span class="op">$</span><span class="va">conditioning</span><span class="op">$</span><span class="va">status</span>, pass <span class="op">=</span> <span class="va">test</span><span class="op">$</span><span class="va">pass</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
 <span><span class="va">inspection</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span><span class="fu">inspect</span><span class="op">(</span><span class="fl">50</span>, <span class="fl">2</span>, <span class="fl">1</span><span class="op">)</span>, <span class="fu">inspect</span><span class="op">(</span><span class="fl">3</span>, <span class="fl">2.75e6</span>, <span class="fl">27500</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">inspection</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"J"</span>, <span class="st">"method"</span>, <span class="st">"moments"</span>, <span class="st">"trial"</span>, <span class="st">"rechecked"</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt;    J   method moments     trial   rechecked</span></span>
-<span><span class="co">#&gt; 1 50    A2-MN    TRUE converged   converged</span></span>
-<span><span class="co">#&gt; 2  3 A2-MN+NM    TRUE converged approximate</span></span>
-<span><span class="va">inspection</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"J"</span>, <span class="st">"final"</span>, <span class="st">"conditioning"</span>, <span class="st">"pass"</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt;    J       final     conditioning  pass</span></span>
+<span><span class="va">inspection</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"J"</span>, <span class="st">"method"</span>, <span class="st">"moments"</span><span class="op">)</span><span class="op">]</span></span>
+<span><span class="co">#&gt;    J        method moments</span></span>
+<span><span class="co">#&gt; 1 50         A2-MN    TRUE</span></span>
+<span><span class="co">#&gt; 2  3 A2-MN+profile    TRUE</span></span>
+<span><span class="va">inspection</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"J"</span>, <span class="st">"derivatives"</span>, <span class="st">"conditioning"</span>, <span class="st">"pass"</span><span class="op">)</span><span class="op">]</span></span>
+<span><span class="co">#&gt;    J derivatives     conditioning  pass</span></span>
 <span><span class="co">#&gt; 1 50   converged well_conditioned  TRUE</span></span>
 <span><span class="co">#&gt; 2  3 approximate       unverified FALSE</span></span></code></pre></div>
-<p>For three units the last Newton row says <code>"converged"</code> for
-the derivatives. Applying the additional checks at that same pair gives
-<code>"approximate"</code> (the <code>rechecked</code> column). On this
-run, Nelder–Mead then supplied a different pair whose moments passed
-verification. Its derivatives were also <code>"approximate"</code>. We
-would refrain from using that matrix to describe how precisely the
-moments determine shape and rate. Near a numerical limit, the search
-path can depend on the computing platform.</p>
+<p>For three units the method is <code>"A2-MN+profile"</code>. The
+search over shapes supplied the parameters, and the result contains no
+Newton trace. The moments passed verification. The derivatives at the
+same pair are only <code>"approximate"</code>. We would refrain from
+using that matrix to describe how precisely the moments determine shape
+and rate.</p>
+<p>This target also shows why the usual tolerances are sometimes too
+wide. Its variance exceeds the smallest value possible at the same mean
+by about
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1.4</mn><mo>×</mo><msup><mn>10</mn><mrow><mi>−</mi><mn>10</mn></mrow></msup></mrow><annotation encoding="application/x-tex">1.4\times10^{-10}</annotation></semantics></math>,
+far less than
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mn>2</mn></msub><mo>=</mo><mn>2</mn><mo>×</mo><msup><mn>10</mn><mrow><mi>−</mi><mn>8</mn></mrow></msup></mrow><annotation encoding="application/x-tex">d_2=2\times10^{-8}</annotation></semantics></math>.
+Many shapes would meet the tolerance. Near this limit the package
+therefore requires both moments to agree to within
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>10</mn><mrow><mi>−</mi><mn>5</mn></mrow></msup><annotation encoding="application/x-tex">10^{-5}</annotation></semantics></math>
+of that excess, apart from rounding error in the mean, before it accepts
+a Newton result. A shape found by the profile search must bring the
+errors below 0.1% of the excess. Otherwise the fit stops with an
+error.</p>
 </div>
 <div class="section level3">
 <h3 id="domain-of-the-inverse-problem">Which targets could the prior attain?<a class="anchor" aria-label="anchor" href="#domain-of-the-inverse-problem"></a>
@@ -703,7 +710,7 @@ weight control. <em>Journal of Educational and Behavioral
 Statistics</em>. <a href="https://arxiv.org/abs/2602.06301v3" class="external-link">Preprint</a>. Online
 supplement C gives the moment equations, scores and Algorithm C.1. The
 <a href="https://joonho112.github.io/DPprior-paper-replication/">replication
-materials</a> use DPprior 2.0.0. We used DPprior 3.0.0 here.</p>
+materials</a> use DPprior 2.0.0. We used DPprior 3.0.1 here.</p>
 <p>For the local quadratic convergence result, see <a href="https://math.umd.edu/~petersd/666/Kantorovich.pdf#page=5" class="external-link">Nonlinear
 equations, Newton method</a>, University of Maryland.</p>
 </div>

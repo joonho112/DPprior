@@ -13,7 +13,7 @@ print.DPprior_diagnostics()."><meta property="og:image" content="https://joonho1
 
     <a class="navbar-brand me-2" href="../index.html">DPprior</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">3.0.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -96,7 +96,9 @@ are the mean and coefficient of variation of the concentration
 parameter.</p></li>
 <li><p><code>E_K_J</code>, <code>SD_K_J</code>, and <code>Mode_K_J</code> describe the number of occupied
 clusters among <code>J</code> units. The mode is <code>NA</code> if the count
-distribution is missing or unverified.</p></li>
+distribution is missing or unverified. If several counts share
+the largest probability, <code>Mode_K_J</code> is the smallest of them and
+<code>Mode_K_J_tied</code> is <code>TRUE</code>. The printed diagnostics name the others.</p></li>
 <li><p><code>E_W_SB</code> is the mean population weight of the component containing
 a random unit. <code>P_W_SB_gt_50</code> and <code>P_W_SB_gt_90</code> give the
 probabilities that this weight exceeds 0.5 and 0.9. <code>E_rho</code> is

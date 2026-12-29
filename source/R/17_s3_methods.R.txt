@@ -95,7 +95,8 @@
   verified <- state$verified
   active <- identical(mode, "dual_hard") && identical(status, "boundary") &&
     isTRUE(raw[["constraint"]][["active"]]) && identical(state$scope, "sensitivity_only")
-  converged <- (identical(status, "converged") || active) &&
+  converged <- (identical(status, "converged") || active ||
+                  .dp_fixed_concentration_fit(raw)) &&
     isTRUE(state$complete) && isTRUE(usable) && isTRUE(verified)
   scaling <- if (identical(mode, "a1_proxy")) {
     computation[["scaling"]][["used"]][["method"]]
