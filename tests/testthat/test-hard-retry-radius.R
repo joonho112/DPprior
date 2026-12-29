@@ -1,4 +1,5 @@
 test_that("a strictly feasible verified K target can retry above machine epsilon", {
+  skip_on_cran()
   f <- DPprior_a2_newton(50L, 5, 10)
   mu <- f$achieved$K$mean - 5.82e-8
   v <- f$achieved$K$variance + 1.067e-7

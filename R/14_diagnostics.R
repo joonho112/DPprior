@@ -311,7 +311,9 @@ compute_alpha_diagnostics <- function(a, b) {
 # A matched pair of integer summaries does not establish a unique decision
 # at a CDF threshold or when two probabilities are nearly tied. Reuse the
 # marginal API's independent reference and its (zero-indexed) support.
-.diagnostic_K_discrete <- function(K) {
+# Tied modes are a decision: report the smallest and list all of them in
+# `mode_tied`. Records written by 3.0.0 are read with `ties = FALSE`.
+.diagnostic_K_discrete <- function(K, ties = TRUE) {
   probs <- c(0.05, 0.25, 0.50, 0.75, 0.95)
   x <- .diagnostic_discrete_K(K$pmf, K$support, probs)
   y <- if (!is.null(K$verification_pmf))
@@ -327,10 +329,12 @@ compute_alpha_diagnostics <- function(a, b) {
     K$metadata, "quantile", x$quantiles, y$quantiles, probs, ref
   )
   checks <- .marginal_record_discrete_verification(
-    checks, "mode", x$mode, y$mode, reference = ref
+    checks, "mode", x$mode, y$mode, reference = ref, ties = ties
   )$discrete_verification
+  tied <- checks$mode$tied
+  if (!is.null(tied)) x$mode <- y$mode <- checks$mode$selected
   resolved <- function(key) isTRUE(checks[[key]]$reference_resolved)
-  list(
+  out <- list(
     performed = !is.null(y),
     passed = isTRUE(checks$quantile$passed) && isTRUE(checks$mode$passed) &&
       resolved("quantile") && resolved("mode"),
@@ -338,6 +342,8 @@ compute_alpha_diagnostics <- function(a, b) {
     reference_error = ref$error,
     quantiles_resolved = resolved("quantile"), mode_resolved = resolved("mode")
   )
+  if (!is.null(tied)) out$mode_tied <- tied
+  out
 }
 
 # Keep component-level engines separate. The moment and PMF checks may
@@ -1039,7 +1045,7 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
 
 .diagnostic_canonical_truth <- function(
     parameters, J, M_selected, M_verification, absolute, relative,
-    legacy = FALSE, replay_unavailable = FALSE) {
+    legacy = FALSE, replay_unavailable = FALSE, ties = TRUE) {
   a <- parameters[["a", exact = TRUE]]
   b <- parameters[["b", exact = TRUE]]
   if (legacy) {
@@ -1065,7 +1071,7 @@ check_dominance_risk <- function(a, b, threshold = 0.5, risk_level = 0.3) {
   }
   selected_K <- .dpprior_target_pmf_moments(selected_pmf)
   verifier_K <- .dpprior_target_pmf_moments(verifier_pmf)
-  if (!legacy) discrete <- .diagnostic_K_discrete(K)
+  if (!legacy) discrete <- .diagnostic_K_discrete(K, ties)
   if (legacy) {
     # A pre-upgrade record has two scalar-order snapshots. Reproduce those
     # here, without inventing a replacement verifier in a historical record.
@@ -1688,7 +1694,10 @@ DPprior_diagnostics <- function(
   pmf <- if (is.null(K)) NULL else K[["pmf", exact = TRUE]]
   evidence <- raw[["computation"]][["resources"]][["diagnostic_evidence"]]
   reliable <- !is.null(pmf) && isTRUE(K[["verified"]])
-  K_mode <- if (!reliable) NA_integer_ else as.integer(which.max(pmf))
+  K_tied <- evidence[["K"]][["discrete"]][["mode_tied"]]
+  K_mode <- if (!reliable) NA_integer_ else if (length(K_tied)) {
+    K_tied[[1L]]
+  } else as.integer(which.max(pmf))
   K_median <- if (!reliable) NA_integer_ else {
     as.integer(which(cumsum(pmf) >= 0.5)[[1L]])
   }
@@ -1717,6 +1726,7 @@ DPprior_diagnostics <- function(
       sqrt(K[["variance", exact = TRUE]])
     },
     K_mode = K_mode,
+    K_tied = if (reliable) K_tied,
     K_median = K_median,
     evidence = evidence,
     wsb_median = if (is.null(weights)) NA_real_ else quantile_w1(0.5, a, b),
@@ -1815,10 +1825,14 @@ print.DPprior_diagnostics <- function(x, ...) {
       cat("  Unavailable: canonical K_J component was not produced.\n\n")
     } else {
       cat(sprintf(
-        "  Status %s; E[K_J] %.4g; SD %.4g; median %d; mode %d; requested M=%d\n\n",
+        "  Status %s; E[K_J] %.4g; SD %.4g; median %d; mode %d%s; requested M=%d\n\n",
         K[["status", exact = TRUE]], K[["mean", exact = TRUE]],
         view[["K_sd", exact = TRUE]], view[["K_median", exact = TRUE]],
-        view[["K_mode", exact = TRUE]], K[["M", exact = TRUE]]
+        view[["K_mode", exact = TRUE]],
+        if (length(view$K_tied)) {
+          sprintf(" (tied with %s)", paste(view$K_tied[-1L], collapse = ", "))
+        } else "",
+        K[["M", exact = TRUE]]
       ))
     }
 
@@ -1891,7 +1905,9 @@ print.DPprior_diagnostics <- function(x, ...) {
 #'     parameter.
 #'   * `E_K_J`, `SD_K_J`, and `Mode_K_J` describe the number of occupied
 #'     clusters among `J` units. The mode is `NA` if the count
-#'     distribution is missing or unverified.
+#'     distribution is missing or unverified. If several counts share
+#'     the largest probability, `Mode_K_J` is the smallest of them and
+#'     `Mode_K_J_tied` is `TRUE`. The printed diagnostics name the others.
 #'   * `E_W_SB` is the mean population weight of the component containing
 #'     a random unit. `P_W_SB_gt_50` and `P_W_SB_gt_90` give the
 #'     probabilities that this weight exceeds 0.5 and 0.9. `E_rho` is
@@ -1943,6 +1959,7 @@ summary.DPprior_diagnostics <- function(object, ...) {
       E_K_J = .dpprior_s3_diagnostics_scalar(K, "mean"),
       SD_K_J = view[["K_sd", exact = TRUE]],
       Mode_K_J = view[["K_mode", exact = TRUE]],
+      Mode_K_J_tied = if (is.na(view$K_mode)) NA else length(view$K_tied) > 1L,
       weights_available = !is.null(weights),
       E_W_SB = .dpprior_s3_diagnostics_scalar(weights, "mean"),
       P_W_SB_gt_50 = view[["wsb_tail_50", exact = TRUE]],

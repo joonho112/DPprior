@@ -17,6 +17,7 @@ test_that("soft, hard, and grid targets reject incompatible fields", {
 })
 
 test_that("grid positions retain target identity and reject legacy losses", {
+  skip_on_cran()
   k <- list(mu_K = 4, var_K = 8)
   old <- list(prob = list(threshold = 0.5, value = 0.3))
   target <- list(metric = "wsb_tail", threshold = 0.5,

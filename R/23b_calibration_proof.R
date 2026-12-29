@@ -19,7 +19,7 @@
       fit$verification$verifier_snapshot
     p <- .a2_kl_validate_mathematical_pmf(exp(bundle[[key]]), "induced_pmf",
                                           expected_length = fit$J)
-    stopifnot(identical(as.numeric(p), snap$achieved$K$pmf))
+    stopifnot(.dp_same_record(as.numeric(p), snap$achieved$K$pmf))
   }
   list(quantity = "distribution", selected = meta$engine, verifier = "log-gamma-chebyshev",
        reason = attempts$original_reason, orders = meta$orders,
@@ -108,9 +108,10 @@
     require_proof(values$ok && values$passed && base$verified && base$usable)
     for (key in c("selected", "verifier")) {
       snapshot <- base$verification[[paste0(key, "_snapshot")]]$achieved$K
-      require_proof(identical(values[[key]], c(mean = snapshot$mean, variance = snapshot$variance)))
+      require_proof(.dp_same_record(values[[key]], c(mean = snapshot$mean, variance = snapshot$variance)))
     }
-    check <- .dp_newton_certificate(J, a, b, target, M, higher, base$tolerances, values)
+    check <- .dp_newton_certificate(J, a, b, target, M, higher, base$tolerances, values,
+                                    resolve_floor = !.dp_v300_backend(base))
     require_proof(check$ok)
     fresh <- check$integration
   } else {
@@ -119,7 +120,8 @@
                                      tol$pmf_absolute, tol$pmf_relative)
     fresh <- .dp_kl_proof(base, bundle)
   }
-  require_proof(!is.null(fresh) && identical(x, .dp_attach_integration(base, fresh)))
+  require_proof(!is.null(fresh) && 
+                  .dp_same_record(x, .dp_attach_integration(base, fresh), base$achieved$K$variance))
   class(x) <- classes
   invisible(x)
 }
@@ -168,7 +170,8 @@
     if (mode == "a2_moment") {
       target <- .dpprior_result_target_moments(unclass(raw$target$K))
       values <- .a2_schema_fresh_evidence(J, a, b, M, higher, target, raw$tolerances)
-      cert <- .dp_newton_certificate(J, a, b, target, M, higher, raw$tolerances, values)
+      cert <- .dp_newton_certificate(J, a, b, target, M, higher, raw$tolerances, values,
+                                     resolve_floor = !.dp_v300_backend(raw))
       isTRUE(values$passed) && isTRUE(cert$ok) && is.null(cert$integration)
     } else {
       tol <- raw$tolerances$distribution$order

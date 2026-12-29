@@ -19,6 +19,7 @@ test_that("large-shape archives replay the original log-weight normalization", {
 })
 
 test_that("2.0.0 Newton records without result/2 evidence remain read-only", {
+  skip_on_cran()
   # Binary saveRDS(..., version = 3) from an isolated DPprior 2.0.0:
   # DPprior_a2_newton(50L, 5, 10, M = 40L)
   # DPprior_fit(50L, mu_K = 5, confidence = "low", check_diagnostics = FALSE)

@@ -1,3 +1,68 @@
+# DPprior 3.0.1
+
+This version corrects numerical problems in 3.0.0. Most fits are
+unchanged. If you used 3.0.0 for a weight adjustment or for a prior with
+a small rate, refit it from the original inputs and compare the results.
+
+* With a small Gamma rate, `DPprior_dual_hard()` could return parameters
+  far from the best ones and report them as verified. For 6 units with
+  mean 3.66879 and variance 2.93082, a limit of 0.25 on the probability
+  that a weight exceeds one half gave shape 1.000 and rate 0.187 at
+  `M = 160`. The solution is 0.549 and 0.0603. The default settings
+  were affected as well. In other cases the function stopped although a
+  solution exists.
+* `DPprior_dual_soft()` and `compute_tradeoff_curve()` left some points
+  unverified for the same reason. Both dual methods now search a second
+  time when such a numerical check fails. The second search uses a numerical
+  Laplace transform. Two separate integrals over the log concentration
+  then calculate and verify the moments at the solution.
+  `computation$resources$K_integration` records the methods and the reason.
+* `DPprior_dual_hard()` no longer approves a solution when it has seen
+  a feasible point with a smaller loss that failed a numerical check.
+  With a tolerance of zero it no longer discards the solution because
+  of rounding error in the constraint. A bound of zero or one that no
+  Gamma prior can reach now gives an input error at that tolerance.
+* `DPprior_dual_soft()` checks that its loss is no larger than the loss
+  of the count fit. A worse solution could pass with a user-supplied
+  `start` if the count fit had a very small rate or lay outside `log_bounds`.
+* The soft search stopped slightly early. The fitted weight statistic
+  could be wrong in the sixth decimal place, enough to change a decision
+  at a cutoff. The first optimizer now uses `factr = 10` and
+  `ndeps = 1e-5` unless `control$primary` says otherwise. Fitted
+  values can change in the last digits printed.
+* The smallest soft loss can belong to a fixed concentration, which no
+  finite shape and rate describe. This is most common with a small
+  `lambda`. 3.0.0 often stopped at an arbitrary large shape and reported
+  convergence. The search now usually reaches the upper limit in
+  `log_bounds`, with status `"boundary"`. The result is usable if its
+  shape is at least 10,000 and fixing the concentration would hardly
+  change the fitted values. `DPprior_dual_soft()` gives the exact rule.
+  The message says that the prior leaves almost no uncertainty about the
+  concentration.
+* `DPprior_dual_soft()` could stop on a flat part of the loss, far from
+  the best solution, for example where a quantile is almost one. It now
+  compares the loss with values on a wide grid of parameters and searches
+  again if another part of the grid has a smaller loss.
+* Plots of a Gamma prior with a very large shape no longer miss its peak.
+* For a target variance only slightly above its lower limit,
+  `DPprior_fit()` could accept the wrong shape. For 10 units with mean
+  9.99 and variance 0.00998602 it returned 245,628 instead of 962.2.
+  The moments must now agree to within a small fraction of the distance
+  from the limit, also in `DPprior_a2_newton()`. If rounding error hides
+  that distance, the fit stops with a numerical limit error.
+* Two counts can have the same largest probability. With 3 units and a
+  mean of 2 this happens whenever the variance exceeds 2/3. The diagnostics
+  treated such a tie as a failed check and `DPprior_fit()` stopped.
+  They now report the smallest count and mark the tie. See
+  `Mode_K_J_tied`, a new column in `summary()` and `as.data.frame()` for
+  diagnostics, and the help for `mode_K_marginal()`.
+* A result saved with `saveRDS()` on one computer often could not be read
+  on another with a different operating system or processor, because the
+  last digits of the two calculations differ. Such differences are now
+  accepted, also in results saved by 3.0.0.
+* Results saved by 3.0.0 can still be read. They keep the values and
+  the status recorded at the time, including any affected by these problems.
+
 # DPprior 3.0.0
 
 * Install 3.0.0 in a separate library. Start a clean R session with that

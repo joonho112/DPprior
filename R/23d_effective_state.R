@@ -35,7 +35,8 @@
   }
   if (identical(status, "boundary") &&
       !(identical(mode, "dual_hard") &&
-        identical(raw$computation$termination$boundary_reason, "active_hard_constraint")))
+        identical(raw$computation$termination$boundary_reason, "active_hard_constraint")) &&
+      !.dp_fixed_concentration_fit(raw))
     return(state("boundary_review", isTRUE(raw$verification$passed)))
   if (!status %in% c("converged", "boundary") ||
       !isTRUE(raw$usable) || !isTRUE(raw$verified) ||
@@ -44,6 +45,37 @@
   if (identical(mode, "dual_hard")) return(state("sensitivity_only", TRUE, TRUE))
   if (identical(request$diagnostics, "not_requested")) return(state("fit_only", TRUE, TRUE))
   state("verified", TRUE, TRUE)
+}
+
+# When the smallest soft loss belongs to a fixed concentration, the search ends
+# at the upper limit of the shape or the rate. The fit is then a close
+# approximation of that solution if fixing the concentration at a / b would
+# hardly change the count moments and the weight statistic. The count errors
+# are relative to the scales of the loss.
+.DP_FIXED_CONCENTRATION_TOL <- 1e-4
+.DP_FIXED_CONCENTRATION_MIN_SHAPE <- 1e4
+
+.dp_near_fixed_concentration <- function(J, a, b, K, weight, target_K,
+                                         target_weight) {
+  if (a < .DP_FIXED_CONCENTRATION_MIN_SHAPE) return(FALSE)
+  alpha <- a / b
+  limit <- switch(target_weight$metric,
+    wsb_tail = exp(alpha * log1p(-target_weight$threshold)),
+    wsb_mean = 1 / (1 + alpha),
+    wsb_quantile = -expm1(log1p(-target_weight$probability) / alpha),
+    wmax_tail_upper = wmax_tail_bounds(target_weight$threshold, alpha = alpha)$upper_bound,
+    NA_real_)
+  change <- c(
+    (mean_K_given_alpha(J, alpha) - K$mean) / max(abs(target_K$mean), 1),
+    (var_K_given_alpha(J, alpha) - K$variance) / max(abs(target_K$variance), 1),
+    limit - weight
+  )
+  all(is.finite(change)) && all(abs(change) <= .DP_FIXED_CONCENTRATION_TOL)
+}
+
+.dp_fixed_concentration_fit <- function(raw) {
+  identical(raw$mode, "dual_soft") && identical(raw$status, "boundary") &&
+    identical(raw$computation$termination$boundary_reason, "fixed_concentration")
 }
 
 # A boundary in the parameter search is different from a scientifically
@@ -72,6 +104,15 @@
           min(d) >= -64 * .Machine$double.eps * max(1,abs(bounds)))
   reason <- raw$computation$termination$boundary_reason
   if (min(d) <= tol) {
+    # DPprior 3.0.0 did not distinguish this case.
+    if (raw$mode == "dual_soft" && !.dp_v300_backend(raw) && !.dp_v20_backend(raw) &&
+        min(d[c("a_lower", "b_lower")]) > tol &&
+        .dp_near_fixed_concentration(
+          raw$J, raw$parameters$a, raw$parameters$b, raw$achieved$K,
+          raw$achieved$weight$value, raw$target$K$implied, raw$target$weight)) {
+      check(identical(reason, "fixed_concentration"))
+      return(FALSE)
+    }
     expected <- switch(raw$mode, a2_kl = paste(names(d)[d<=tol], collapse = ","),
       a2_moment = "selected log-parameter is within the fixed boundary tolerance",
       "declared_log_parameter_boundary")

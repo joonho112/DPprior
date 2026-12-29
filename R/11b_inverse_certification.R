@@ -1,7 +1,8 @@
 # A conventional Newton fit retains both originally requested GL snapshots.
 # A replacement fit has a different numerical authority and is represented
 # explicitly in dpprior.result/2, never as a v1 Newton or NM success.
-.dp_newton_certificate <- function(J, a, b, target, M, M_verify, tol, evidence) {
+.dp_newton_certificate <- function(J, a, b, target, M, M_verify, tol, evidence,
+                                   resolve_floor = TRUE) {
   t <- tol$K_stability
   r <- tol$K_adequacy
   budget <- r$absolute + r$relative * pmax(1, abs(target))
@@ -54,6 +55,11 @@
   if (!all(u <= budget / 10 & d <= budget & u <= budget - d)) {
     return(list(ok = FALSE, reason = "independent_target_residual"))
   }
+  # Last, so that every earlier reason for a recovery is unchanged.
+  if (resolve_floor &&
+      !.dp_floor_ok(J, target, list(evidence$selected, evidence$verifier))) {
+    return(list(ok = FALSE, reason = "variance_floor_unresolved"))
+  }
   list(ok = TRUE, reason = "verified", reference = reference, integration = integration)
 }
 
@@ -63,6 +69,42 @@
   scale <- c(min(target[1L] - 1, J - target[1L]), target[2L])
   precision <- c(2 * .Machine$double.eps * target[1L], 0)
   all(abs(value[1:2] - target) <= 1e-5 * scale + precision)
+}
+
+# Every fixed alpha gives the variance at the floor. Close to it, the shape
+# depends on the small excess over that floor, not on the variance itself.
+# Require both moments to agree to within 1e-5 of the excess. With two units
+# the mean determines the variance, so there is no excess to compare.
+.dp_floor_ok <- function(J, target, values) {
+  if (J == 2L) return(TRUE)
+  domain <- .dp_inverse_domain(J, target[[1L]], target[[2L]])
+  excess <- target[[2L]] - domain$lower
+  if (!is.finite(excess) || excess <= 0) return(FALSE)
+  precision <- c(2 * .Machine$double.eps * target[[1L]], 0)
+  all(vapply(values, function(x) {
+    all(abs(x[1:2] - target) <= 1e-5 * excess + precision)
+  }, logical(1))) &&
+    .dp_floor_resolved(target, excess, lapply(values, function(x) x[1:2] - target))
+}
+
+# Rounding alone can hide a tiny excess. Accept a shape, from any solver, only
+# if the errors in the two moments and the spacing of the doubles that hold
+# the targets together stay below 0.1% of the excess. The slope of the floor
+# in the mean is at most one in absolute value.
+.dp_floor_resolved <- function(target, excess, residuals) {
+  spacing <- sum(2^(floor(log2(target)) - 52))
+  all(vapply(residuals, function(d) {
+    sum(abs(d[1:2])) + spacing <= 1e-3 * excess
+  }, logical(1)))
+}
+
+# The profile solver works closer to the floor. Apply only the second rule,
+# to all four of its calculations.
+.dp_profile_floor_ok <- function(J, target, residuals) {
+  domain <- .dp_inverse_domain(J, target[[1L]], target[[2L]])
+  excess <- target[[2L]] - domain$lower
+  if (!is.finite(excess) || excess <= 0) return(FALSE)
+  .dp_floor_resolved(target, excess, residuals)
 }
 
 .dp_stop_numerical_limit <- function(domain, reason, attempts, profile) {
@@ -106,6 +148,9 @@
   })
   if (!isTRUE(result$ok)) {
     .dp_stop_numerical_limit(domain, result$reason, attempts, result)
+  }
+  if (!.dp_profile_floor_ok(launch$J, result$target, result$residuals)) {
+    .dp_stop_numerical_limit(domain, "variance_floor_unresolved", attempts, result)
   }
   # A candidate outside the original search box is not silently labelled
   # an interior Newton result. Retain it for review in the typed condition.

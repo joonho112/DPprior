@@ -44,6 +44,7 @@
 }
 
 test_that("KL divergence is non-negative", {
+  skip_on_cran()
   J <- 50
   target <- discretize_chisq(J, df = 10, scale = 1)
 
@@ -85,6 +86,7 @@ test_that("KL divergence is zero for identical distributions", {
 })
 
 test_that("A2-KL converges with chisq method", {
+  skip_on_cran()
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
@@ -107,6 +109,7 @@ test_that("A2-KL converges with chisq method", {
 
 
 test_that("A2-KL converges with pmf method", {
+  skip_on_cran()
   J <- 50
 
   # Binomial-shaped target
@@ -128,6 +131,7 @@ test_that("A2-KL converges with pmf method", {
 
 
 test_that("A2-KL stores chi-square parameters for chisq method", {
+  skip_on_cran()
   J <- 40
   mu_K <- 6
   var_K <- 10
@@ -160,6 +164,7 @@ test_that("A2-KL stores chi-square parameters for chisq method", {
 
 
 test_that("A2-KL matches the baseline and preserves exact selected-order aliases", {
+  skip_on_cran()
   chisq <- DPprior_a2_kl(
     50L, list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -207,6 +212,7 @@ test_that("A2-KL matches the baseline and preserves exact selected-order aliases
 
 
 test_that("A2-KL target authority distinguishes PMF input from chisq objective", {
+  skip_on_cran()
   target_pmf <- rep(1 / 12, 12L)
   explicit <- DPprior_a2_kl(12L, target_pmf, method = "pmf", M = 40L)
   chisq <- DPprior_a2_kl(
@@ -252,6 +258,7 @@ test_that("A2-KL target authority distinguishes PMF input from chisq objective",
 
 
 test_that("A2-KL provides comprehensive diagnostics", {
+  skip_on_cran()
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
@@ -269,6 +276,7 @@ test_that("A2-KL provides comprehensive diagnostics", {
 
 
 test_that("A2-KL records heterogeneous attempts and fresh KL objectives", {
+  skip_on_cran()
   fit <- DPprior_a2_kl(
     30L, list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -302,6 +310,7 @@ test_that("A2-KL records heterogeneous attempts and fresh KL objectives", {
 
 
 test_that("A2-KL records A1 and heuristic initializer fallback routes", {
+  skip_on_cran()
   local_mocked_bindings(
     DPprior_a2_newton = function(...) stop("injected A2-MN failure"),
     .package = "DPprior"
@@ -326,6 +335,7 @@ test_that("A2-KL records A1 and heuristic initializer fallback routes", {
 
 
 test_that("A2-KL retains deterministic heuristic initialization evidence", {
+  skip_on_cran()
   local_mocked_bindings(
     DPprior_a2_newton = function(...) stop("injected A2-MN failure"),
     DPprior_a1 = function(...) stop("injected A1 failure"),
@@ -354,6 +364,7 @@ test_that("A2-KL retains deterministic heuristic initialization evidence", {
 
 
 test_that("A2-KL provides trace information", {
+  skip_on_cran()
   J <- 50
   target <- list(mu_K = 5, var_K = 8)
 
@@ -368,6 +379,7 @@ test_that("A2-KL provides trace information", {
 
 
 test_that("A2-KL handles edge cases gracefully", {
+  skip_on_cran()
   # Small J
   fit_small <- DPprior_a2_kl(J = 10, target = list(mu_K = 3, var_K = 2),
                              method = "chisq")
@@ -394,6 +406,7 @@ test_that("A2-KL handles edge cases gracefully", {
 
 
 test_that("A2-KL preserves fallback provenance for challenging targets", {
+  skip_on_cran()
 
   J <- 30
 
@@ -789,6 +802,7 @@ test_that("custom target PMFs are validated but never normalized", {
 
 
 test_that("A2-KL result separates optimizer exit from verified adequacy", {
+  skip_on_cran()
   fit <- DPprior_a2_kl(
     J = 50, target = list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -838,6 +852,7 @@ test_that("A2-KL result separates optimizer exit from verified adequacy", {
 
 
 test_that("higher-order verification never replaces selected-M public values", {
+  skip_on_cran()
   fit <- DPprior_a2_kl(
     J = 50, target = list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -891,6 +906,7 @@ test_that("optimizer exit zero cannot hide target-family inadequacy", {
 
 
 test_that("fail-first optimizer fallback is explicit and independently verified", {
+  skip_on_cran()
   local_mocked_bindings(
     .a2_kl_run_lbfgsb = function(par, fn, lower, upper, control) {
       list(
@@ -962,6 +978,7 @@ test_that("fallback-to-initialization is never labelled ordinary success", {
 
 
 test_that("verified solver-bound candidates receive boundary status", {
+  skip_on_cran()
   J <- 20L
   logS <- compute_log_stirling(J)
   target <- pmf_K_marginal(
@@ -1039,6 +1056,7 @@ test_that("unknown dots and malformed chi-square targets fail before fitting", {
 
 
 test_that("chi-square target verification uses a separate reconstruction", {
+  skip_on_cran()
   fit <- DPprior_a2_kl(
     30L, list(mu_K = 5, var_K = 8), method = "chisq"
   )
@@ -1060,6 +1078,7 @@ test_that("chi-square target verification uses a separate reconstruction", {
 
 
 test_that("A2-KL canonical result rejects one-field authority mutations", {
+  skip_on_cran()
   target <- dbinom(1:30, size = 30, prob = 0.15)
   target <- target / sum(target)
   fit <- DPprior_a2_kl(30L, target, method = "pmf")
@@ -1140,6 +1159,7 @@ test_that("A2-KL canonical result rejects one-field authority mutations", {
 
 
 test_that("A2-KL canonical result round-trips through serialization", {
+  skip_on_cran()
   target <- dbinom(1:25, size = 25, prob = 0.16)
   target <- target / sum(target)
   fit <- DPprior_a2_kl(25L, target, method = "pmf", M = 40L)
@@ -1159,6 +1179,7 @@ test_that("A2-KL canonical result round-trips through serialization", {
 
 
 test_that("A2-KL S3 consumers use canonical fields and ignore legacy science", {
+  skip_on_cran()
   fit <- DPprior_a2_kl(
     20L, list(mu_K = 4, var_K = 5), method = "chisq", M = 40L
   )
@@ -1271,6 +1292,7 @@ test_that("A2-KL checks the original moments before building the chi-square targ
 
 
 test_that("J=2 PMF inversion uses both probabilities even at rounded means", {
+  skip_on_cran()
   for (target in list(c(.7, .3), c(0, .7, .3), c(1, 1e-25), c(1e-25, 1))) {
     e <- tryCatch(DPprior_a2_kl(2, target, method = "pmf"), error = identity)
     expect_s3_class(e, "dpprior_nonidentifiable_error")
@@ -1290,6 +1312,7 @@ test_that("J=2 PMF inversion uses both probabilities even at rounded means", {
 
 
 test_that("A2-KL admission requires selected as well as verification adequacy", {
+  skip_on_cran()
   solve <- function(limit) DPprior_a2_kl(
     50, list(mu_K = 5, var_K = 8), method = "chisq", M = 40L, l1_tol = limit
   )

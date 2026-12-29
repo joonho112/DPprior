@@ -1,4 +1,5 @@
 test_that("named scalar values preserve the numeric Newton and profile requests", {
+  skip_on_cran()
   for (extra in list(list(a0 = c(a=1e5), b0 = c(b=1e5)),
                      list(M_verify = c(m=160)),
                      list(tol_F = c(t=1e-8), damping = c(d=TRUE),
@@ -18,6 +19,7 @@ test_that("named scalar values preserve the numeric Newton and profile requests"
 })
 
 test_that("retained requests agree with the actual start, target, cap and orders", {
+  skip_on_cran()
   for (fit in list(DPprior_a2_newton(50,5,10, tol_step=1),
                    DPprior_a2_newton(50,5,10, a0=1,b0=2, tol_F=1e-4),
                    DPprior_fit(50,5,16))) {
@@ -52,6 +54,7 @@ test_that("deleting wrapper or changing a producer does not erase diagnostic evi
 })
 
 test_that("a current Newton reader checks identifiability independently of the producer", {
+  skip_on_cran()
   # Simulate a defective producer in this scope only. The ordinary reader
   # must still reject K_2 as insufficient to identify two parameters.
   make_unchecked <- function() {

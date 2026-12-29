@@ -90,7 +90,7 @@ upper bound. A variance already in this range is left unchanged.
 
 If your inputs come from a named numeric vector, extract each
 value with \code{[[}. For example, use \code{x[["mean"]]} or \code{unname(x["mean"])}
-for \code{mu_K}. In version 3.0.0 a name on \code{J}, \code{mu_K} or \code{var_K} can cause
+for \code{mu_K}. In version 3.0.1 a name on \code{J}, \code{mu_K} or \code{var_K} can cause
 a direct call to \code{DPprior_a1()} to fail.
 }
 \examples{

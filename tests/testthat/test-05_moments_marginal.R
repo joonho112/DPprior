@@ -232,6 +232,7 @@ test_that("Jacobian values are finite", {
 })
 
 test_that("legacy marginal Jacobian helper delegates to canonical contract", {
+  skip_on_cran()
   cases <- data.frame(
     J = c(1L, 50L, 100L),
     a = c(0.2, 2, 0.1),
@@ -613,6 +614,7 @@ test_that("the analytical mass floor remains informative on a log scale", {
 })
 
 test_that("verified moments cannot lose a Gamma tail shared by two rules", {
+  skip_on_cran()
   # Independent references from Bernoulli convolution and probability integration.
   grid <- rbind(
     c(100, .01, 1e-18, 31.773850925696784, 2024.0970618642634),

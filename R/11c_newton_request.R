@@ -25,8 +25,7 @@
   }
   check(native && !historical && !is.null(raw$parameters), "a current native Newton fit")
   q <- res[["calibration_request", exact = TRUE]]
-  .dpprior_schema_exact_names(q, setdiff(names(formals(.dp_run_newton)),
-    c("verbose", "history_only")), path)
+  .dpprior_schema_exact_names(q, setdiff(names(formals(.dp_run_newton)), "verbose"), path)
   number <- .dpprior_schema_is_finite_scalar
   positive <- function(z) number(z) && z > 0
   flag <- function(z) identical(z, TRUE) || identical(z, FALSE)

@@ -81,6 +81,7 @@
   for (key in names(origin$calculation)) raw[[key]] <- origin$calculation[[key]]
   class(raw) <- class(x)
   .dpprior_validate_result_v1(raw)
-  check(identical(x, .dp_attach_origin(raw, parent)), "consistent parent and effective state")
+  check(.dp_same_record(x, .dp_attach_origin(raw, parent), raw$achieved$K$variance),
+        "consistent parent and effective state")
   invisible(x)
 }

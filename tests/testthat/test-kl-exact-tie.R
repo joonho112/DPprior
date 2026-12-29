@@ -74,6 +74,7 @@ test_that("a tied nlminb success retains the verified large-J distribution", {
 })
 
 test_that("a KL tie cannot supply missing optimizer or adequacy evidence", {
+  skip_on_cran()
   J <- 20L
   p <- pmf_K_marginal(J, 1, 1, compute_log_stirling(J),
                       M_verify = 160L, strict = TRUE)[-1L]
@@ -95,6 +96,7 @@ test_that("a KL tie cannot supply missing optimizer or adequacy evidence", {
 })
 
 test_that("native KL optimizer labels must identify their owning attempt", {
+  skip_on_cran()
   J <- 20L
   p <- pmf_K_marginal(J, 1, 1, compute_log_stirling(J),
                       M_verify = 160L, strict = TRUE)[-1L]
@@ -120,6 +122,7 @@ test_that("native KL optimizer labels must identify their owning attempt", {
 
 
 test_that("selecting a recovered KL initializer retains its actual backend", {
+  skip_on_cran()
   # Force a worse optimizer candidate without replacing the initializer,
   # objective, schema validator or decision rule.
   worse <- function(primary) function(par, fn, ...) {

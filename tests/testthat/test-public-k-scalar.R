@@ -1,4 +1,5 @@
 test_that("public KL verifies the induced log distribution before dropping metadata", {
+  skip_on_cran()
   # Count-cell modes and integration in log(alpha), independently of GL.
   p <- c(1, numeric(99))
   x <- kl_divergence_K(p, .01, 1e-18, 100L, 160L)

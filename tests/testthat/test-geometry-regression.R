@@ -1,4 +1,5 @@
 test_that("endpoint scale separates attainable variance from the fixed-alpha floor", {
+  skip_on_cran()
   # The same positive, finite Gamma priors as the independent moment series.
   for (p in list(c(5e-7, 2000), c(1e-6, 3000), c(1e-6, 5000))) {
     y <- exact_K_moments(500L, p[1], p[2], M = 80L, M_verify = 160L, strict = TRUE)
@@ -21,6 +22,7 @@ test_that("endpoint scale separates attainable variance from the fixed-alpha flo
 })
 
 test_that("large parameters cannot inflate the tolerance of log derivatives", {
+  skip_on_cran()
   a <- 1906507.9900213245
   b <- 1617428.7301036259
   out <- moments_with_jacobian(50L, a, b, M = 80L)

@@ -95,11 +95,24 @@ Asking for a lower limit with this metric raises an error.
 Use \code{"<="} or \code{"at_most"} for an upper limit and \code{">="} or \code{"at_least"}
 for a lower limit. Give \code{bound} and any required \code{threshold} or
 \code{probability} as single numbers between 0 and 1, inclusive.
+Most of these statistics approach 0 and 1 without reaching them, so
+\code{constraint_tol} must be positive when a lower limit is 1 or an upper
+limit is 0.
 
 The loss is the sum of the squared differences between the fitted
 and target count moments. Before squaring, each difference is divided
 by the larger of one and the absolute value of its target. These
 scales stay fixed throughout the search.
+
+With a small rate, Gauss-Laguerre quadrature can be too inaccurate for
+this search. The function searches a second time if the two orders
+disagree, an independent check of the count moments fails, or a
+candidate with a smaller loss fails a numerical check. A numerical
+Laplace transform then replaces the quadrature during the search, and
+two separate integrals over the log concentration calculate and verify
+the moments at the solution. \code{computation$resources$K_integration}
+records the reason and the methods. It is absent when one search was
+enough.
 }
 \section{Reading the constraint}{
 
@@ -107,7 +120,9 @@ For an upper limit the residual is the fitted value minus the bound.
 For a lower limit the sign is reversed. The higher-order check sets
 \code{constraint$satisfied} using the residual and the tolerance
 \code{abs + rel * max(abs(bound), 1e-8)}. A residual at or below that
-tolerance satisfies the inequality.
+tolerance satisfies the inequality. The comparison uses double
+precision, so it cannot resolve differences near 1e-16 when the
+statistic is close to one.
 
 Read \code{scope} in \code{as.data.frame()} along with \code{complete}, \code{verified}
 and \code{usable}. A verified hard fit has scope \code{"sensitivity_only"}, even

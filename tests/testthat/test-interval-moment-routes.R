@@ -4,6 +4,7 @@ interval_band <- function(family, type = "central_mass", coverage = .8) {
 }
 
 test_that("a normal width defines two moments without imposing its coverage", {
+  skip_on_cran()
   band <- interval_band("normal_proxy")
   target <- DPprior_target_K(100L, K_interval = band)
   expect_identical(target$kind, "moments")
@@ -46,6 +47,7 @@ test_that("a normal width defines two moments without imposing its coverage", {
 })
 
 test_that("maxent moment conversion and PMF fitting are explicit separate choices", {
+  skip_on_cran()
   ref <- c(central_mass = 23.9283342339784, equal_tail = 23.7381289646355)
   for (type in names(ref)) {
     full <- DPprior_target_K(100L, 6.5, K_interval = interval_band("maxent", type))
@@ -97,6 +99,7 @@ test_that("an invalid interval is never silently converted to a different family
 })
 
 test_that("interval provenance is replayed in targets and embedded fits", {
+  skip_on_cran()
   for (route in c("normal_proxy", "maxent_moments")) {
     x <- DPprior_target_K(100L, 6.5, K_interval = interval_band(route))
     x <- unserialize(serialize(x, NULL))

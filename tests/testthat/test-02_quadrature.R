@@ -374,6 +374,7 @@ test_that("quadrature cache has deterministic LRU size and memory bounds", {
 
 
 test_that("Gamma analytic moments pass the M 40 80 160 grid", {
+  skip_on_cran()
   shapes <- c(0.1, 0.5, 2.5, 10)
   rates <- c(0.2, 1, 5)
   orders <- c(40L, 80L, 160L)

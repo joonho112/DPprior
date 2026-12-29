@@ -34,10 +34,36 @@
        engine = q$engine, audit = q$audit)
 }
 
+# A candidate with a smaller loss may satisfy the constraint and still fail a
+# numerical check. The selected fit is then not known to be the best one.
+# Results of 3.0.0 did not make this comparison and are read as they were.
+.dp_unverified_better <- function(raw) {
+  if (!identical(raw$mode, "dual_hard") ||
+      .dp_v300_backend(raw)) return(NULL)
+  best <- raw$constraint$optimality
+  for (x in raw$computation$candidate_evaluations) {
+    if (isTRUE(x$checks[["constraint_selected"]]$passed) && !isTRUE(x$selection_eligible) &&
+        x$fresh_objective < best$selected_K_loss - best$tie_tolerance) {
+      return(list(passed = FALSE, reason = "better_candidate_unverified",
+                  candidate = x$id, K_loss = x$fresh_objective,
+                  selected_K_loss = best$selected_K_loss))
+    }
+  }
+  NULL
+}
+
 .dp_certify_dual <- function(raw) {
-  if (!raw$mode %in% c("dual_hard", "dual_soft") ||
-      !isTRUE(raw$verified) || !isTRUE(raw$usable)) return(raw)
-  evidence <- .dp_dual_count_check(raw)
+  if (!raw$mode %in% c("dual_hard", "dual_soft")) return(raw)
+  .dp_dual_integration(raw)
+  # A version cannot adjust a fit made by a later one.
+  if (.dp_v300_backend(raw)) {
+    producer <- raw$origin$parent$provenance$backend$package_version
+    .dp_request_check(is.null(producer) || package_version(producer) <= "3.0.0",
+                      "a count fit from the same or an earlier version")
+  }
+  if (!isTRUE(raw$verified) || !isTRUE(raw$usable)) return(raw)
+  if (identical(raw$mode, "dual_hard")) .dp_check_dual_moments(raw)
+  evidence <- .dp_unverified_better(raw) %||% .dp_dual_count_check(raw)
   raw$origin$independent_K <- evidence
   if (!evidence$passed) {
     raw$origin$original_verification <- raw$verification[c("passed", "reason")]
@@ -46,8 +72,13 @@
     raw$status <- "approximate"
     raw$verified <- raw$usable <- FALSE
     if ("converged" %in% names(raw)) raw$converged <- FALSE
-    raw$message <- paste("Independent K moment verification failed.",
-                         "Inspect origin$independent_K and retry at higher orders.")
+    raw$message <- if (identical(evidence$reason, "better_candidate_unverified")) {
+      paste("A candidate with a smaller count loss satisfied the constraint but",
+            "failed numerical verification. Inspect origin$independent_K.")
+    } else {
+      paste("Independent K moment verification failed.",
+            "Inspect origin$independent_K and retry at higher orders.")
+    }
   }
   raw
 }

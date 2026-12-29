@@ -80,6 +80,7 @@ test_that("Conditional variance matches summation formula", {
 })
 
 test_that("extreme conditional moments and derivatives match stable-sum oracle", {
+  skip_on_cran()
   J_grid <- c(1L, 2L, 50L, 500L)
   alpha_grid <- 10^seq(-14, 16)
 

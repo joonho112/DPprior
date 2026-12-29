@@ -17,6 +17,7 @@ test_that("the first mass and rare variance agree with the two-site identity", {
 })
 
 test_that("strict public log masses retain both tails when probabilities round to zero", {
+  skip_on_cran()
   # Independent quadrature centered on the mode of each tilted density.
   for (z in list(c(100, 100, 1e-4, 1, -912.6261641747097),
                  c(500, 1, 1e4, 500, -4596.297265195821))) {
@@ -43,6 +44,7 @@ test_that("strict public log masses retain both tails when probabilities round t
 })
 
 test_that("near-endpoint targets do not accept a large relative error in variance", {
+  skip_on_cran()
   cases <- list(c(5e-7, 2000), c(1e-6, 3000), c(1e-6, 5000))
   for (params in .comparison_cases(cases, 1L)) {
     v <- exact_K_moments(500, params[1L], params[2L], M = 80L, M_verify = 160L, strict = TRUE)
@@ -58,6 +60,7 @@ test_that("near-endpoint targets do not accept a large relative error in varianc
 })
 
 test_that("recovery rejects coordinated changes to trigger and earlier attempts", {
+  skip_on_cran()
   fit <- DPprior_fit(50L, 5, 3.2225)
   expect_identical(.dpprior_validate_object(fit), fit)
   x <- fit
@@ -100,6 +103,7 @@ test_that("replaced first masses remain attached to the GL moment snapshots", {
 })
 
 test_that("KL snapshots, optimizer ledger and independent integral are bound together", {
+  skip_on_cran()
   gen <- c(.318588035521155, .0551473079505973)
   p <- pmf_K_marginal(20, gen[1L], gen[2L], compute_log_stirling(20),
                       80L, 160L, strict = TRUE)

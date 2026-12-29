@@ -1815,9 +1815,10 @@
 #'
 #' When moving an analysis between systems, save the object with
 #' `saveRDS()` in binary form. Text conversion can round a stored quantity.
-#' Even when `readRDS()` succeeds, a numerical check on another system
-#' can fail. Leave the original unchanged, refit from the original inputs,
-#' and compare the results before using them.
+#' The last digits of a calculation can differ between systems, and such
+#' differences are accepted. If a numerical check still fails, leave the
+#' original unchanged, refit from the original inputs, and compare the
+#' results before using them.
 #'
 #' @return The checked object or a converted fit or diagnostics object.
 #'   The function leaves `x` unchanged. If it cannot recognize, validate

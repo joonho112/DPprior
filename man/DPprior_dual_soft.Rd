@@ -48,13 +48,15 @@ from 10 to 256. The default is 80. This is the fifth argument.}
 \code{max(2 * M_fit, M_fit + 40)} to 512. The default is this lower limit.}
 
 \item{log_bounds}{Two increasing finite limits for both the log shape
-and log rate. The defaults are -15 and 15.}
+and log rate, at least 0.002 apart. The defaults are -15 and 15.}
 
 \item{control}{Named list of optional settings for the optimizers
 (\code{primary} and \code{fallback}), search limits (\code{boundary_tol}), and
 checks (\code{verification_abs_tol}, \code{verification_rel_tol},
 \code{objective_abs_tol}, \code{objective_rel_tol}, \code{stationarity_step},
-\code{stationarity_tol}).}
+\code{stationarity_tol}). \code{primary} holds settings for the \code{"L-BFGS-B"}
+method of \code{\link[stats:optim]{stats::optim()}}. By default \code{factr} is 10 and both
+elements of \code{ndeps} are \code{1e-5}.}
 
 \item{allow_approximate}{If \code{TRUE}, return an approximate candidate for
 inspection. It remains unusable. By default such a result raises an
@@ -119,6 +121,30 @@ contribute to this loss.
 The objective is \code{lambda * K_loss + (1 - lambda) * weight_loss}.
 Even a verified result may miss a one-sided target. Use
 \code{\link[=DPprior_dual_hard]{DPprior_dual_hard()}} when an inequality must hold.
+
+The optimizers improve one starting point at a time. After the search
+the function compares the loss with values on a wide grid of
+shapes and rates. If it finds a smaller loss elsewhere, it searches again
+from there and keeps the better fit. \code{computation$attempts} records the
+starting values.
+
+If Gauss-Laguerre quadrature is not accurate enough, the function
+searches a second time with other integrals, as described in
+\code{\link[=DPprior_dual_hard]{DPprior_dual_hard()}}.
+
+The smallest loss can belong to a fixed concentration, which no
+finite shape and rate describe. This is most common with a small
+\code{lambda}. The search then usually stops at the upper limit in
+\code{log_bounds}, with status \code{"boundary"}. The function compares the
+result with a concentration fixed at the ratio of shape to rate. The
+result is usable if the shape is at least 10,000, neither parameter is
+at the lower limit, the weight statistic changes by at most 1e-4, and
+each count moment changes by at most 1e-4 of its scale in the loss.
+\code{computation$termination$boundary_reason} is then
+\code{"fixed_concentration"}.
+Such a prior leaves almost no uncertainty about the concentration, so
+the data can hardly change it. Use a larger \code{lambda} if the
+concentration should be learned from the data.
 }
 \examples{
 count <- DPprior_fit(J = 50, mu_K = 5, var_K = 10, M = 160)

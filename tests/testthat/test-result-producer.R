@@ -63,6 +63,7 @@ test_that("a result/2 producer must support the extension on every route", {
 # 2.0.0 had no independent diagnostic evidence or result/2 request.
 # Replay may preserve an old record. It can never authorize a new fit.
 test_that("archival diagnostic reads preserve bytes and never authorize parents", {
+  skip_on_cran()
   soft <- list(metric = "wsb_tail", threshold = .5, relation = "target", value = .25)
   hard <- list(metric = "wsb_tail", threshold = .5, relation = "<=", bound = .9)
   for (file in c("v20-wrapper-j2.rds", "v20-wrapper-j2-mn.rds")) {
@@ -97,6 +98,7 @@ test_that("archival diagnostic reads preserve bytes and never authorize parents"
 })
 
 test_that("historical diagnostics still bind values, structure and status", {
+  skip_on_cran()
   for (file in c("v20-wrapper-j2.rds", "v20-wrapper-j2-mn.rds")) {
     old <- readRDS(test_path("fixtures", file))
     original <- serialize(old, NULL)
@@ -139,7 +141,8 @@ test_that("historical diagnostics still bind values, structure and status", {
   }
 })
 
-test_that("current diagnostic components and evidence still require identity", {
+test_that("current diagnostics must agree with a new calculation", {
+  skip_on_cran()
   x <- DPprior_fit(50L, 5, 8)
   expect_identical(as.data.frame(x)$scope, "verified")
   expect_true(.dp_parent_ready(x))
@@ -147,8 +150,11 @@ test_that("current diagnostic components and evidence still require identity", {
   original <- serialize(x, NULL)
   for (field in c("mean", "variance")) {
     y <- x
+    # Another computer may give a different last digit.
     y$diagnostics$K[[field]] <- x$diagnostics$K[[field]] * (1 + .Machine$double.eps)
     expect_false(identical(y$diagnostics, x$diagnostics))
+    expect_identical(as.data.frame(y)$scope, "verified")
+    y$diagnostics$K[[field]] <- x$diagnostics$K[[field]] * (1 + 1e-10)
     expect_error(as.data.frame(y), class = "dpprior_schema_error")
   }
   y <- x

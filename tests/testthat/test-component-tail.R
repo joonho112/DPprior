@@ -1,4 +1,5 @@
 test_that("both count paths retain the squared failure kernel near shape two", {
+  skip_on_cran()
   # q_i = i/(i+alpha), x = i*b. For a Gamma mixing law,
   # f_i = E[q_i] = x^a exp(x) Gamma(1-a,x), g_i = E[q_i^2] = x+(1-a-x)*f_i.
   # At J=2 the components are f_1-g_1 and g_1-f_1^2. For J=3 use

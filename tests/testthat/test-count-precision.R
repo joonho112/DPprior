@@ -18,6 +18,7 @@ test_that("strict moments verify both variance components independently", {
 })
 
 test_that("when P1 rounds to one the logarithm preserves the complement", {
+  skip_on_cran()
   for (input in list(c(2L,1,1e20), c(3L,1,1e15), c(3L,1,1e300),
                      c(500L,1,1e20), c(2L,1e-12,1e100), c(2L,1e-12,1e305))) {
     J <- as.integer(input[1])

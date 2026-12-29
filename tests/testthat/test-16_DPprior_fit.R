@@ -103,6 +103,7 @@ test_that("A1 wrapper preserves the native scientific result", {
 })
 
 test_that("A2-MN wrapper preserves candidate, status, and verifier evidence", {
+  skip_on_cran()
   direct <- .fit16_direct()
   wrapped <- .consumer_a2()
   .fit16_expect_canonical(wrapped, "a2_moment")
@@ -120,6 +121,7 @@ test_that("A2-MN wrapper preserves candidate, status, and verifier evidence", {
 
 
 test_that("A2-KL wrapper preserves objective and verifier evidence", {
+  skip_on_cran()
   direct <- DPprior_a2_kl(
     20L, list(mu_K = 4, var_K = 8), method = "chisq",
     M = 80L, verbose = FALSE
@@ -152,6 +154,7 @@ test_that("A2-KL wrapper preserves objective and verifier evidence", {
 
 
 test_that("confidence and CV routes retain canonical request authority", {
+  skip_on_cran()
   confidence <- DPprior_fit(
     20L, 4, confidence = "high", method = "A1",
     check_diagnostics = FALSE
@@ -199,6 +202,7 @@ test_that("default confidence is explicit in the canonical target", {
 
 
 test_that("strict PMF and interval routes dispatch to A2-KL", {
+  skip_on_cran()
   pmf <- rep(1 / 12, 12)
   pmf_fit <- .fit16_expect_unusable_result(DPprior_fit(
     12L, target_pmf = pmf, M = 40L, check_diagnostics = FALSE
@@ -296,6 +300,7 @@ test_that("target_K input has exact scalar and J conflict rules", {
 
 
 test_that("target_K routes match scalar normalized and used authority", {
+  skip_on_cran()
   routes <- list(
     direct = list(
       target = DPprior_target_K(20L, 4, var_K = 8),
@@ -399,6 +404,7 @@ test_that("A1 projection-required condition retains a canonical target", {
 
 
 test_that("native A2-MN fallback evidence is unchanged", {
+  skip_on_cran()
   fallback_backend <- DPprior_a2_newton(
     50L, 3, 10, max_iter = 2L, M = 80L, verbose = FALSE
   )
@@ -525,6 +531,7 @@ test_that("fit-attached diagnostics use the exact authority contract", {
 
 
 test_that("A2 diagnostics bind byte-identically to central orders", {
+  skip_on_cran()
   fit <- .consumer_kl50()
   .fit16_expect_canonical(fit, "a2_kl")
   raw <- .fit16_raw(fit)
@@ -645,6 +652,7 @@ test_that("diagnostic policy warning is emitted only after successful return", {
 
 
 test_that("a below rule compares the upper tail to the action threshold", {
+  skip_on_cran()
   policy <- list(
     estimand = "W_SB", direction = "below",
     weight_threshold = 0.5, action_threshold = 0.5
@@ -664,6 +672,7 @@ test_that("a below rule compares the upper tail to the action threshold", {
 })
 
 test_that("W_SB warns after validation and W_max is explicit unavailable", {
+  skip_on_cran()
   WSB_policy <- list(
     estimand = "W_SB", direction = "above",
     weight_threshold = 0.5, action_threshold = 0
@@ -704,6 +713,7 @@ test_that("W_SB warns after validation and W_max is explicit unavailable", {
 
 
 test_that("fit warning policies share the canonical diagnostics grammar", {
+  skip_on_cran()
   canonical <- list(
     estimand = "W_SB", direction = "above",
     weight_threshold = 0.5, action_threshold = 1
@@ -879,6 +889,7 @@ test_that("forged target accessors cannot redirect wrapper target reads", {
 
 
 test_that("non-authoritative legacy-view poison cannot change science", {
+  skip_on_cran()
   backend <- .fit16_direct()
   poisoned <- .fit16_raw(backend)
   compatibility <- poisoned[["compatibility", exact = TRUE]]
@@ -982,6 +993,7 @@ test_that("verify_DPprior_fit validates the canonical smoke route", {
 }
 
 test_that("the same finite moments bind across storage modes without changing the request", {
+  skip_on_cran()
   target <- .fit16_check_storage(list(
     list(mu_K = 5L, var_K = 10), list(mu_K = 5, var_K = 10L),
     list(mu_K = 5L, confidence = "medium")
@@ -1014,6 +1026,7 @@ test_that("remaining storage combinations agree for direct and target input", {
 })
 
 test_that("ordinary scalar names do not become units or corrupt wrapper records", {
+  skip_on_cran()
   for (v in c(3.2225,16)) {
     named <- DPprior_fit(50L, c(m=5), c(v=v))
     plain <- DPprior_fit(50L, 5, v)

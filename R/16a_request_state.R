@@ -120,7 +120,8 @@
   class(raw) <- class(x)
   .dpprior_validate_result_v1(raw)
   expected <- .dp_tag_request(raw, rec$M_explicit, rec$M_requested, rec$error, rec$previous)
-  .dp_request_check(identical(x, expected), "reproducible component decisions and public flags")
+  .dp_request_check(.dp_same_record(x, expected, raw$achieved$K$variance),
+                    "reproducible component decisions and public flags")
   invisible(x)
 }
 

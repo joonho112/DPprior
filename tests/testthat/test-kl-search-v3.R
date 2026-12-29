@@ -1,4 +1,5 @@
 test_that("A2-KL recovers induced diffuse PMFs from validated profile starts", {
+  skip_on_cran()
   # P(1), P(J) come from the partial fractions of the conditional PMF
   # integrated using the upper incomplete Gamma function at 90 and 125 digits.
   cases <- list(
@@ -45,6 +46,7 @@ test_that("a profile initializer must have complete, validated evidence", {
 })
 
 test_that("the KL search and final check request the same higher order", {
+  skip_on_cran()
   f <- .a2_kl_induced_log_pmf
   calls <- integer()
   testthat::local_mocked_bindings(

@@ -270,7 +270,7 @@ clusters. A lower bound on the count would be a different judgment.
 The 2023–24 Alabama pre-K administrative file that motivated this
 example covers 847 distinct sites. Suppose we want to group sites by their contributions to children's
 learning. Each site contributes one underlying effect. The 847-site
-design falls outside the range of the count fit in DPprior 3.0.0.
+design falls outside the range of the count fit in DPprior 3.0.1.
 
 ```{r size-limit}
 tryCatch(DPprior_fit(J = 847, mu_K = 50),
@@ -363,7 +363,7 @@ The distinction that matters most differs across the three examples.
 The [guide to weight constraints](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
 compares hard and soft adjustments. For the worked example in Lee
 (in press), see the [replication materials for DPprior 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
-The choices above use version 3.0.0.
+The choices above use version 3.0.1.
 
 ## References {#references}
 

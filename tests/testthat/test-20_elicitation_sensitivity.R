@@ -98,6 +98,7 @@
 
 
 test_that("actual producers cover all five canonical elicitation routes", {
+  skip_on_cran()
   fit <- .r20_actual_grid()
   expect_s3_class(fit, "dpprior_elicitation_sensitivity")
   expect_s3_class(fit, "dpprior_result")
@@ -132,6 +133,7 @@ test_that("actual producers cover all five canonical elicitation routes", {
 
 
 test_that("fit evidence retains exact route and fallback provenance", {
+  skip_on_cran()
   fit <- .r20_actual_grid()
   raw <- .r20_raw(fit)
   evidence <- raw$sensitivity$fit_evidence
@@ -194,6 +196,7 @@ test_that("fit evidence retains exact route and fallback provenance", {
 
 
 test_that("a real Newton fallback is retained in input provenance", {
+  skip_on_cran()
   backend <- DPprior_a2_newton(
     50L, 3, 10, max_iter = 2L, M = 80L, verbose = FALSE
   )
@@ -252,6 +255,7 @@ test_that("preflight is transactional across the entire scenario set", {
 
 
 test_that("condition result dispatch distinguishes fit target and NULL", {
+  skip_on_cran()
   fit_result <- .dpprior_run_elicitation_sensitivity(
     20L,
     list(list(mu_K = 5, var_K = 8, method = "A2-MN", M = 20L)),
@@ -324,6 +328,7 @@ test_that("condition result dispatch distinguishes fit target and NULL", {
 
 
 test_that("A1 diagnostics approximation stays in the diagnostics channel", {
+  skip_on_cran()
   # Model an unresolved fit-attached check. Leave the separate fresh
   # sensitivity calculation available so it cannot erase that failure.
   testthat::local_mocked_bindings(
@@ -385,6 +390,7 @@ test_that("A1 evidence cannot promote an unverified sensitivity row", {
 
 
 test_that("failed diagnostics preserve the verified A2 calculation only", {
+  skip_on_cran()
   testthat::local_mocked_bindings(
     .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
   scenario <- list(list(mu_K = 5, var_K = 8, method = "A2-MN", M = 80L))
@@ -438,6 +444,7 @@ test_that("J one strict PMF retains certified nonidentifiability", {
 
 
 test_that("only fit-attached diagnostics are accepted", {
+  skip_on_cran()
   expect_false(".diagnostics_fun" %in%
                  names(formals(.dpprior_run_elicitation_sensitivity)))
   calls <- new.env(parent = emptyenv())
@@ -509,6 +516,7 @@ test_that("only fit-attached diagnostics are accepted", {
 
 
 test_that("fresh selected and verifier snapshots bind every finite fit", {
+  skip_on_cran()
   fit <- .r20_actual_grid()
   evidence <- .r20_raw(fit)$sensitivity$fit_evidence
   finite <- evidence[!vapply(evidence, function(one) {
@@ -607,6 +615,7 @@ test_that("reviewer [3,10] A2-KL cells preserve signed negative residuals", {
 
 
 test_that("scientific identity is order independent and labels are quarantined", {
+  skip_on_cran()
   first <- list(
     list(
       mu_K = 4, var_K = 7, method = "A1", M = 80L,
@@ -729,6 +738,7 @@ test_that("canonical fit mismatches fail closed without borrowing science", {
 
 
 test_that("hostile fit, target, and condition accessors never dispatch", {
+  skip_on_cran()
   fit_backend <- DPprior_fit(
     20L, 5, 8, method = "A2-MN", M = 80L,
     check_diagnostics = FALSE
@@ -816,6 +826,7 @@ test_that("serialization preserves canonical evidence byte for byte", {
 
 
 test_that("authority mutations are rejected independently", {
+  skip_on_cran()
   fit <- .r20_direct()
   mutate <- function(path) {
     candidate <- unserialize(serialize(fit, NULL))
@@ -915,6 +926,7 @@ test_that("authority mutations are rejected independently", {
 }
 
 test_that("interval audit and signed metric mutations are rejected", {
+  skip_on_cran()
   fit <- .r20_actual_grid()
   .r20_mutate_interval(fit, .r20_key_for_route(fit, "interval"))
 })

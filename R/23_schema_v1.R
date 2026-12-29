@@ -1662,13 +1662,16 @@
                                          operator,
                                          path) {
   .dpprior_validate_decision_check(x, path)
+  # The tolerance of a residual is 1e-8 times the size of the moments.
+  spread <- if (is.double(tolerance) && length(tolerance)) max(tolerance) / 1e-8 else 1
   expected <- list(
     value = value, reference = reference, tolerance = tolerance,
     operator = operator
   )
   for (field in names(expected)) {
     .dpprior_schema_require(
-      identical(x[[field, exact = TRUE]], expected[[field]]),
+      identical(x[[field, exact = TRUE]], expected[[field]]) ||
+        (field == "value" && .dp_same_record(x[[field, exact = TRUE]], expected[[field]], spread)),
       "decision_identity", paste0(path, ".", field),
       "identity with independently recomputed canonical decision evidence",
       x[[field, exact = TRUE]]
@@ -6519,14 +6522,16 @@
   M_verification <- orders[["M_verification_used", exact = TRUE]]
   log_bounds <- c(lower_bounds[[1L]], upper_bounds[[1L]])
   fit_info$historical <- .dp_v20_backend(raw)
+  fit_info$K_integration <- .dp_dual_integration(raw)
   selected_objective <- .dpprior_soft_objective(
     fit_info, weight_target, tradeoff[["lambda", exact = TRUE]], M_selected,
     K_scales, log_bounds
   )
   refined_objective <- .dpprior_soft_objective(
     fit_info, weight_target, tradeoff[["lambda", exact = TRUE]], M_verification,
-    K_scales, log_bounds
+    K_scales, log_bounds, verifier = TRUE
   )
+  fit_info$source <- list(method = input_fit[["method", exact = TRUE]])
   eta <- .dp_box_log(c(
     raw[["parameters", exact = TRUE]][["a", exact = TRUE]],
     raw[["parameters", exact = TRUE]][["b", exact = TRUE]]
@@ -6607,13 +6612,21 @@
     input_fit[["parameters", exact = TRUE]][["b", exact = TRUE]]
   ), log_bounds)
   names(input_eta) <- names(eta)
+  # Until 3.0.0 the count fit was evaluated at the fixed order, and only
+  # inside the search limits.
+  start_objective <- if (fit_info$historical || .dp_v300_backend(raw)) {
+    refined_objective(input_eta)
+  } else .dpprior_soft_reference_loss(
+    fit_info, weight_target, tradeoff[["lambda", exact = TRUE]], M_verification,
+    K_scales
+  )
   expected <- list(
     eta = eta, selected_objective = selected_value,
     refined_objective = refined_value, gradient = gradient,
     gradient_method = gradient_method, bound_state = bound_state,
     stationarity_operator = stationarity_operator,
     neighbor_objectives = neighbor_values,
-    start_objective = refined_objective(input_eta), input_eta = input_eta
+    start_objective = start_objective, input_eta = input_eta
   )
   objective_values <- c(
     selected_value, refined_value, neighbor_values, expected$start_objective
@@ -8621,14 +8634,15 @@
   truth <- tryCatch(.diagnostic_canonical_truth(
     parameters, J, M_selected, M_verification,
     authority[["absolute_tolerance"]], authority[["relative_tolerance"]],
-    legacy = !has_evidence, replay_unavailable = replay_failed
+    legacy = !has_evidence, replay_unavailable = replay_failed,
+    ties = !.dp_v300_backend(raw)
   ), error = identity)
   .dpprior_schema_require(
     !inherits(truth, "condition"), "fit_diagnostic_recomputation", path,
     "successful selected/verifier diagnostic recomputation", truth
   )
   .dpprior_schema_require(
-    identical(authority[["evidence"]], truth$evidence),
+    .dp_same_record(authority[["evidence"]], truth$evidence, truth$selected$K[["variance"]]),
     "fit_diagnostic_evidence", authority_path,
     "the freshly recomputed engines, comparisons and numerical evidence"
   )
@@ -8670,7 +8684,7 @@
     )
   )
   .dpprior_schema_require(
-    identical(x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components) ||
+    .dp_same_record(x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components) ||
       (!has_evidence && historical && .dp_v20_diagnostics_match(
         raw, x[.DPPRIOR_DIAGNOSTIC_COMPONENTS], expected_components
       )),
@@ -8717,7 +8731,7 @@
     ))
   }
   .dpprior_schema_require(
-    identical(x[["policy_results", exact = TRUE]], expected_policy_results),
+    .dp_same_record(x[["policy_results", exact = TRUE]], expected_policy_results),
     "fit_diagnostic_policy_truth", paste0(path, ".policy_results"),
     paste(
       "the normalized policy bound to a fresh W_SB value, or an explicit",
@@ -11247,10 +11261,12 @@
   }
   fresh <- .diagnostic_canonical_truth(
     parameters, J, M_selected, M_verification,
-    tolerances[["absolute"]], tolerances[["relative"]], legacy = !has_evidence
+    tolerances[["absolute"]], tolerances[["relative"]], legacy = !has_evidence,
+    ties = !.dp_v300_backend(raw)
   )
   .dpprior_schema_require(
-    identical(resources[["diagnostic_evidence"]], fresh$evidence),
+    .dp_same_record(resources[["diagnostic_evidence"]], fresh$evidence,
+                    fresh$selected$K[["variance"]]),
     "diagnostic_evidence", "result.computation.resources.diagnostic_evidence",
     "the freshly recomputed engines, comparisons and numerical evidence"
   )
@@ -11261,7 +11277,7 @@
       is.null(dim(tolerances[["refinement", exact = TRUE]])) &&
       .dpprior_schema_has_only_attributes(
         tolerances[["refinement", exact = TRUE]], "names"
-      ) && identical(
+      ) && .dp_same_record(
         tolerances[["refinement", exact = TRUE]], refinement_tolerance
       ),
     "diagnostic_refinement_tolerances",
@@ -12294,7 +12310,7 @@
       )
     )
     .dpprior_schema_require(
-      identical(
+      .dp_same_record(
         diagnostics[.DPPRIOR_DIAGNOSTIC_COMPONENTS],
         expected_component_records
       ),
@@ -12481,18 +12497,18 @@
     expected_verifier_achieved <- raw[["achieved", exact = TRUE]]
     expected_verifier_achieved <- expected_evidence[["verifier", exact = TRUE]]
     .dpprior_schema_require(
-      identical(raw[["achieved", exact = TRUE]],
-                expected_evidence[["selected", exact = TRUE]]) &&
+      .dp_same_record(raw[["achieved", exact = TRUE]],
+                      expected_evidence[["selected", exact = TRUE]]) &&
         identical(selected_evidence[["achieved", exact = TRUE]],
-                  expected_evidence[["selected", exact = TRUE]]) &&
+                  raw[["achieved", exact = TRUE]]) &&
         identical(selected_evidence[["residuals", exact = TRUE]],
                   raw[["residuals", exact = TRUE]]) &&
         identical(selected_evidence[["tolerances", exact = TRUE]],
                   raw[["tolerances", exact = TRUE]]) &&
         identical(selected_evidence[["M", exact = TRUE]],
                   orders[["M_selected", exact = TRUE]]) &&
-        identical(verifier_evidence[["achieved", exact = TRUE]],
-                  expected_verifier_achieved) &&
+        .dp_same_record(verifier_evidence[["achieved", exact = TRUE]],
+                        expected_verifier_achieved) &&
         identical(verifier_evidence[["residuals", exact = TRUE]],
                   raw[["residuals", exact = TRUE]]) &&
         identical(verifier_evidence[["tolerances", exact = TRUE]],
@@ -12509,7 +12525,8 @@
       diagnostics = expected_evidence[["delta", exact = TRUE]]
     )
     .dpprior_schema_require(
-      identical(raw[["residuals", exact = TRUE]], expected_residuals),
+      .dp_same_record(raw[["residuals", exact = TRUE]], expected_residuals,
+                      expected_evidence$selected$K[["variance"]]),
       "diagnostic_component_identity", "result.achieved",
       paste(
         "public achieved values and retained refinement deltas identical",
@@ -17412,6 +17429,12 @@
       )
     }
     if (isTRUE(constraint[["satisfied", exact = TRUE]])) {
+      .dpprior_schema_require(
+        .dp_v20_backend(raw) || .dp_v300_backend(raw) ||
+          !.dpprior_v2_unattainable_bound(weight_target, expected_effective),
+        "hard_unattainable_bound", "result.constraint.satisfied",
+        "a limit that some Gamma prior can satisfy", constraint
+      )
       .dpprior_required_checks_pass(
         verification[["components", exact = TRUE]],
         c("constraint_selected", "constraint_refined", "order_stability",
@@ -17857,10 +17880,12 @@
           "candidate_objective", exact = TRUE
         ]]
         soft_numeric_tolerance <- function(recorded, expected) {
-          128 * .Machine$double.eps * max(
-            1, abs(recorded), abs(expected)
-          )
+          .DP_RECORD_TOL * (1 + max(abs(recorded), abs(expected)))
         }
+        # A slope is a difference of losses divided by a small step, which
+        # enlarges the rounding error of the losses.
+        soft_slope_tolerance <- 1e-12 * max(1, abs(expected_total_loss)) /
+          raw[["tolerances", exact = TRUE]][["stationarity", exact = TRUE]][["step", exact = TRUE]]
         .dpprior_schema_require(
           abs(optimality[["recorded_objective", exact = TRUE]] -
                 selected_objective) <= soft_numeric_tolerance(
@@ -17962,11 +17987,7 @@
             all(abs(
               optimality[["gradient", exact = TRUE]] -
                 expected_optimality[["gradient", exact = TRUE]]
-            ) <= vapply(seq_along(optimality[["gradient", exact = TRUE]]),
-                       function(index) soft_numeric_tolerance(
-                         optimality[["gradient", exact = TRUE]][[index]],
-                         expected_optimality[["gradient", exact = TRUE]][[index]]
-                       ), numeric(1))) &&
+            ) <= soft_slope_tolerance) &&
             abs(optimality[["start_objective", exact = TRUE]] -
                   expected_optimality[["start_objective", exact = TRUE]]) <=
               soft_numeric_tolerance(

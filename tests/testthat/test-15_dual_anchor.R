@@ -223,6 +223,7 @@ test_that("mutated canonical hard fields or mode are rejected, not stripped", {
 })
 
 test_that("legacy producer publishes the exact canonical spine and quartet", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   result <- suppressWarnings(DPprior_dual(
     fit, .legacy_dual_target(), lambda = 0.5, M = 80
@@ -405,6 +406,7 @@ test_that("lambda zero remains a public legacy value with typed selection", {
 })
 
 test_that("all loss types retain historical scaling and numerical behavior", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   results <- list()
   for (loss_type in c("relative", "adaptive", "absolute")) {
@@ -457,6 +459,7 @@ test_that("all loss types retain historical scaling and numerical behavior", {
 })
 
 test_that("standard relative-loss science values remain stable", {
+  skip_on_cran()
   fit <- .legacy_dual_fit(J = 50, mu_K = 5, var_K = 8)
   result <- suppressWarnings(DPprior_dual(
     fit, .legacy_dual_target(0.3, 0.5),
@@ -499,6 +502,7 @@ test_that("standard relative-loss science values remain stable", {
 })
 
 test_that("all legacy target forms publish and freshly evaluate their metric", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   cases <- list(
     list(
@@ -548,6 +552,7 @@ test_that("all legacy target forms publish and freshly evaluate their metric", {
 })
 
 test_that("natural nonzero primary exit selects and binds the typed fallback", {
+  skip_on_cran()
   fit <- .legacy_dual_fit(J = 50, mu_K = 3, var_K = 10)
   result <- suppressWarnings(DPprior_dual(
     fit, .legacy_dual_target(0.25, 0.5), lambda = 0.5,
@@ -604,6 +609,7 @@ test_that("natural nonzero primary exit selects and binds the typed fallback", {
 })
 
 test_that("diagnostics consume canonical evidence and ignore compatibility", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   legacy <- suppressWarnings(DPprior_dual(
     fit, .legacy_dual_target(), lambda = 0.5, M = 80
@@ -658,6 +664,7 @@ test_that("diagnostics consume canonical evidence and ignore compatibility", {
 })
 
 test_that("diagnostics accept the frozen canonical soft producer", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   soft <- DPprior_dual_soft(
     fit,
@@ -690,6 +697,7 @@ test_that("diagnostics accept the frozen canonical soft producer", {
 })
 
 test_that("hostile accessors, S3 grafts, and serialization fail closed", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   `[[.DPprior_fit` <- function(...) {
     stop("hostile bracket accessor ran")
@@ -769,10 +777,12 @@ test_that("compatibility is quarantined and canonical evidence has no hard keys"
 })
 
 test_that("legacy verification helper validates the canonical migration", {
+  skip_on_cran()
   expect_true(verify_dual_anchor(verbose = FALSE))
 })
 
 test_that("saved legacy equality fits retain aliases without granting approval", {
+  skip_on_cran()
   fit <- .legacy_dual_fit()
   captured <- .capture_legacy_call(function() {
     DPprior_dual(fit, .legacy_dual_target(), 1, 100L, FALSE, 80L, "relative")

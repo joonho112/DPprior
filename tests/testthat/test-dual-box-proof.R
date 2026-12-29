@@ -1,4 +1,5 @@
 test_that("a box restriction cannot turn a count error into a completed calculation", {
+  skip_on_cran()
   parent <- DPprior_fit(50L, 5, 10)
   bounds <- c(-2.7, 1)
   soft <- function(order, allow = FALSE)
@@ -12,10 +13,21 @@ test_that("a box restriction cannot turn a count error into a completed calculat
   # Compare both optimizers in the full run. The soft fit exercises both
   # quadrature orders and both treatments of an approximate result here.
   for (fun in .comparison_cases(list(soft, hard), 1L)) {
-    problem <- tryCatch(fun(80L), error = identity)
+    # At 80 nodes the count check fails and the search is repeated.
+    recovered <- fun(80L)
+    expect_identical(as.data.frame(recovered)$scope, "boundary_review")
+    expect_true(recovered$origin$independent_K$passed)
+    expect_identical(recovered$computation$resources$K_integration$reason,
+                     "independent_count_disagreement")
+
+    # The check itself must still block the first result.
+    blocked <- function(expr) testthat::with_mocked_bindings(
+      expr, .dp_dual_retry_reason = function(result) NULL, .package = "DPprior"
+    )
+    problem <- tryCatch(blocked(fun(80L)), error = identity)
     expect_s3_class(problem, if (identical(fun, soft)) "dpprior_dual_soft_approximation_error"
                     else "dpprior_dual_approximation_error")
-    for (fit in list(problem$result, fun(80L, TRUE))) {
+    for (fit in list(problem$result, blocked(fun(80L, TRUE)))) {
       state <- as.data.frame(fit)
       expect_identical(fit$status, "approximate")
       expect_identical(state$scope, "blocked")

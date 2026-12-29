@@ -4194,6 +4194,7 @@ test_that("K and weight target constructors validate exact v1 contracts", {
 
 
 test_that("all result-mode constructors share one canonical spine", {
+  skip_on_cran()
   modes <- c(
     "a1_proxy", "a2_moment", "a2_kl", "dual_hard", "dual_soft",
     "dual_legacy"
@@ -4265,6 +4266,7 @@ test_that("top-level class spoofing fails before forged accessors dispatch", {
 
 
 test_that("validated nested targets cannot dispatch forged accessors", {
+  skip_on_cran()
   fits <- lapply(
     c("a1_proxy", "a2_moment", "a2_kl", "dual_hard", "dual_soft",
       "dual_legacy"),
@@ -4673,6 +4675,7 @@ test_that("selected-order values and verifier candidate remain quarantined", {
 
 
 test_that("hard, soft, and legacy semantics cannot leak across modes", {
+  skip_on_cran()
   hard <- .schema23_fit("dual_hard")
   hard$constraint$optimality$lambda <- 0.5
   expect_error(.dpprior_validate_result_v1(hard),
@@ -4718,6 +4721,7 @@ test_that("hard, soft, and legacy semantics cannot leak across modes", {
 
 
 test_that("legacy lambda retains zero while soft lambda remains open", {
+  skip_on_cran()
   legacy_zero <- .schema23_legacy_fit(lambda = 0)
   expect_invisible(.dpprior_validate_result_v1(legacy_zero))
 
@@ -4745,6 +4749,7 @@ test_that("legacy lambda retains zero while soft lambda remains open", {
 
 
 test_that("dual_legacy accepts every frozen producer loss and lambda route", {
+  skip_on_cran()
   for (loss_type in c("relative", "adaptive", "absolute")) {
     for (lambda in c(0, 0.5, 1)) {
       fit <- .schema23_legacy_fit(lambda = lambda, loss_type = loss_type)
@@ -4775,6 +4780,7 @@ test_that("dual_legacy accepts every frozen producer loss and lambda route", {
 
 
 test_that("dual_legacy binds natural and forced fallback execution routes", {
+  skip_on_cran()
   natural <- .schema23_legacy_fit(
     lambda = 0.5, loss_type = "adaptive", J = 50L,
     mu_K = 3, var_K = 10,
@@ -4817,6 +4823,7 @@ test_that("dual_legacy binds natural and forced fallback execution routes", {
 
 
 test_that("dual_legacy accepts a freshly bound A2-KL K-only baseline", {
+  skip_on_cran()
   K_only <- .consumer_kl50()
   fit <- suppressWarnings(DPprior_dual(
     K_only, list(mean = 0.3), lambda = 1, loss_type = "adaptive", M = 80L
@@ -4832,6 +4839,7 @@ test_that("dual_legacy accepts a freshly bound A2-KL K-only baseline", {
 
 
 test_that("dual_legacy closes literals, provenance, settings, and resources", {
+  skip_on_cran()
   base <- .schema23_legacy_fit(lambda = 0.5, loss_type = "relative")
   mutations <- list(
     function(x) { x$legacy$contract <- "forged"; x },
@@ -4923,6 +4931,7 @@ test_that("dual_legacy closes literals, provenance, settings, and resources", {
 
 
 test_that("dual_legacy freshly binds scaling, losses, and every attempt", {
+  skip_on_cran()
   adaptive <- .schema23_legacy_fit(lambda = 0.5, loss_type = "adaptive")
   mutations <- list(
     function(x) { x$computation$scaling$formula <- "forged"; x },
@@ -5020,6 +5029,7 @@ test_that("dual_legacy compatibility is quarantined and serialization-safe", {
 
 
 test_that("dual_legacy preserves only the exact finite v1.1 migration route", {
+  skip_on_cran()
   migrated <- .schema23_migrated_dual(allow_legacy = TRUE, verify = FALSE)
   migrated_audit <- .schema23_migrated_dual(
     allow_legacy = TRUE, verify = TRUE
@@ -5139,6 +5149,7 @@ test_that("dual_legacy preserves only the exact finite v1.1 migration route", {
 
 
 test_that("migration keeps v1.1 source truth and a retained v2.x or v3.x destination", {
+  skip_on_cran()
   migrated <- list(
     dual_legacy = .schema23_migrated_dual(),
     a2_moment = .schema23_migrated_A2("a2_moment"),
@@ -5195,6 +5206,7 @@ test_that("migration keeps v1.1 source truth and a retained v2.x or v3.x destina
 
 
 test_that("dual_legacy truth binding never dispatches nested target accessors", {
+  skip_on_cran()
   fits <- list(
     .schema23_legacy_fit(
       lambda = 0.5,
@@ -5240,6 +5252,7 @@ test_that("dual_legacy truth binding never dispatches nested target accessors", 
 
 
 test_that("mode, verification evidence, and provenance claims are closed", {
+  skip_on_cran()
   mismatched <- .schema23_fit("a2_kl")
   mismatched$method <- "A1"
   mismatched$computation$request$method <- "A1"
@@ -5577,6 +5590,7 @@ test_that("soft lambda-one endpoint is exact input-fit identity", {
 
 
 test_that("failed soft lambda-one endpoint is an exact no-candidate route", {
+  skip_on_cran()
   no_candidate <- .schema23_soft_failed_endpoint()
   backend_error <- .schema23_soft_failed_endpoint(
     "soft path backend failed: boom"
@@ -6606,6 +6620,7 @@ test_that("soft optimality applies componentwise one-sided boundary KKT", {
 
 
 test_that("candidate selection and termination reject forged optimizer evidence", {
+  skip_on_cran()
   for (mode in c("a2_kl", "dual_hard", "dual_soft")) {
     fit <- .schema23_fit(mode)
     better <- fit$computation$attempts[[1L]]
@@ -6677,6 +6692,7 @@ test_that("candidate selection and termination reject forged optimizer evidence"
 
 
 test_that("parameterless A2 migration quarantine has one closed route", {
+  skip_on_cran()
   codes <- c(
     "selected", "approximate", "deterministic", "closed_form",
     "legacy_migration_no_selection"
@@ -6828,6 +6844,7 @@ test_that("parameterless A2 migration quarantine has one closed route", {
 
 
 test_that("A2 migration target and optional fixed audit are fully bound", {
+  skip_on_cran()
   quarantine_boundary <- list(
     authority = "non_authoritative", lossy = TRUE,
     consumer_policy = "ignored_by_scientific_and_decision_consumers"
@@ -7094,6 +7111,7 @@ test_that("A2 migration checks the stored values at the recorded order", {
 
 
 test_that("opaque migration metadata cannot influence canonical consumers", {
+  skip_on_cran()
   base <- .schema23_migrated_A2("a2_kl", verify = FALSE)
   base_state <- .schema23_migration_decision_and_consumer_state(base)
   mutations <- list(
@@ -7190,6 +7208,7 @@ test_that("opaque migration metadata cannot influence canonical consumers", {
 })
 
 test_that("native producer compatibility views stay non-authoritative", {
+  skip_on_cran()
   fits <- list(
     a1 = DPprior_a1(50L, 5, 8),
     a2_moment = DPprior_a2_newton(50L, 5, 8),
@@ -7501,6 +7520,7 @@ test_that("objective determinism is scoped to recorded and selection kinds", {
 
 
 test_that("producer-negative candidates remain complete without decision claims", {
+  skip_on_cran()
   rejected <- .schema23_hard_failed_rejected_candidates()
   expect_invisible(.dpprior_validate_result_v1(rejected))
   expect_length(rejected$computation$attempts, 2L)
@@ -7813,6 +7833,7 @@ test_that("signed hard unsatisfied candidates remain diagnostic, never usable", 
 
 
 test_that("truth-making tolerances and scales cannot be inflated in place", {
+  skip_on_cran()
   hard_constraint <- .schema23_hard_unsatisfied_diagnostic()
   hard_constraint$computation$request$controls$constraint_abs_tol <- 1
   hard_constraint$computation$request$controls$constraint_rel_tol <- 0
@@ -8105,6 +8126,7 @@ test_that("diagnostic truth and aggregation cannot be self-certified", {
 
 
 test_that("sensitivity reconciliation binds every key and metric claim", {
+  skip_on_cran()
   sensitivity <- .schema23_sensitivity()
   expect_invisible(.dpprior_validate_result_v1(sensitivity))
 
@@ -8231,6 +8253,7 @@ test_that("sensitivity reconciliation binds every key and metric claim", {
 
 
 test_that("fit verifier sources and candidate orders are authoritative", {
+  skip_on_cran()
   for (mode in c("a2_moment", "a2_kl", "dual_hard", "dual_soft")) {
     self_report <- .schema23_fit(mode)
     self_report$verification$verifier_snapshot$source <-
@@ -8284,6 +8307,7 @@ test_that("fit verifier sources and candidate orders are authoritative", {
 
 
 test_that("dual input identity and retained no-candidate facts stay coherent", {
+  skip_on_cran()
   for (mode in c("dual_hard", "dual_soft")) {
     wrong_J <- .schema23_fit(mode)
     wrong_J$provenance$input_fit$J <- 11L
@@ -8350,6 +8374,7 @@ test_that("dual input identity and retained no-candidate facts stay coherent", {
 
 
 test_that("hard log bounds and input-fit decision authority are exact", {
+  skip_on_cran()
   default_hard <- .schema23_fit("dual_hard")
   expect_identical(
     default_hard$computation$used$controls$log_bounds, c(-15, 15)
@@ -8663,6 +8688,7 @@ test_that("A2-KL also accepts the medium confidence route", {
 })
 
 test_that("sensitivity route provenance and target authority are exact", {
+  skip_on_cran()
   route_evidence <- list(
     direct = .schema23_sensitivity_route_evidence("direct_variance"),
     direct_method_implicit = .schema23_sensitivity_route_evidence(
@@ -9069,6 +9095,7 @@ test_that("unresolved fit-attached PMF verification preserves the opt-in boundar
 
 
 test_that("fit-attached diagnostics are bound to fresh canonical authority", {
+  skip_on_cran()
   source_fits <- list(
     a1 = DPprior_a1(20L, 5, 8),
     a2_moment = DPprior_a2_newton(20L, 5, 8, M = 80L),
@@ -9311,6 +9338,7 @@ test_that("fit-attached diagnostics are bound to fresh canonical authority", {
 
 
 test_that("sensitivity content, intervals, metrics, and failure rows reconcile", {
+  skip_on_cran()
   expect_invisible(.dpprior_validate_result_v1(.schema23_sensitivity_failed()))
   expect_invisible(
     .dpprior_validate_result_v1(.schema23_sensitivity_infeasible())
@@ -9869,6 +9897,7 @@ test_that("sensitivity content, intervals, metrics, and failure rows reconcile",
 
 
 test_that("canonical objects survive serialization without shape drift", {
+  skip_on_cran()
   objects <- c(
     list(
       .schema23_target(), .schema23_interval_target(),

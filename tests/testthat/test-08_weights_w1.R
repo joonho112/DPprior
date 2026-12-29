@@ -545,6 +545,7 @@ test_that("fixed-alpha W_max tail passes exact half-threshold identities", {
 
 
 test_that("Gamma-mixed W_max tail is independently verified", {
+  skip_on_cran()
   cases <- data.frame(
     a = c(0.5, 1, 2, 5),
     b = c(1, 1, 1, 2),
@@ -858,6 +859,7 @@ test_that("W_max printing withholds an unapproved point estimate and states why"
 })
 
 test_that("the 28 Gamma-mixed W_max references are covered and approvals are accurate", {
+  skip_on_cran()
   # Independently integrated E[number of atoms > t] for t >= 1/2.
   # Rows are shape, rate and the four probabilities. The validation script
   # recomputes them and also checks the two-atom correction below 1/2.

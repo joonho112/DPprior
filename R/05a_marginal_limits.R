@@ -105,7 +105,7 @@
       return(FALSE)
     replay <- tryCatch(.dp_near_first_mass(J, a, b, proof[["direct"]], proof[["pmf"]]),
                        error = function(e) NULL)
-    if (!identical(proof, replay) || !identical(proof$estimate, x$log_p1)) return(FALSE)
+    if (!.dp_same_record(proof, replay) || !identical(proof$estimate, x$log_p1)) return(FALSE)
   } else if ("first_mass_enclosure" %in% names(x)) return(FALSE)
   if (!.dp_log_evidence_ok(x, if (is.null(x[["log_pmf"]])) 1L else J)) return(FALSE)
   delta <- x$omitted_mass + x$tail_correction_error
@@ -115,7 +115,7 @@
           pmax(1, abs(x$value))) &&
     all(x$grid_error >= 0) && all(x$rounding_error > 0) &&
     all(x$error >= x$grid_error + x$tail_error + x$rounding_error) &&
-    x$value[["P1"]] == exp(x$log_p1) &&
+    .dp_same_numbers(x$value[["P1"]], exp(x$log_p1)) &&
     x$value[["variance"]] == x$within_alpha + x$between_alpha
 }
 

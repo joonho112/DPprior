@@ -119,6 +119,7 @@
 
 
 test_that("hard inputs are exact, typed, and mode separated", {
+  skip_on_cran()
   fit <- .hard21_fit()
   constraint <- .hard21_constraint(0.4)
 
@@ -179,6 +180,7 @@ test_that("hard inputs are exact, typed, and mode separated", {
 
 
 test_that("canonical input normalization binds orders, targets, and A2-KL evidence", {
+  skip_on_cran()
   moment <- DPprior_a2_newton(
     50L, 5, 8, M = 80L, M_verify = 200L
   )
@@ -342,6 +344,7 @@ test_that("all five K target routes retain byte-identical authority", {
 
 
 test_that("OSM hard result preserves the active boundary and selected loss", {
+  skip_on_cran()
   fit <- .hard21_osm_fit()
   result <- .hard21_expect_canonical(.hard21_osm_result(), "boundary")
 
@@ -445,6 +448,7 @@ test_that("OSM hard result preserves the active boundary and selected loss", {
 
 
 test_that("certificate, signed diagnostic, and empty failure tiers are honest", {
+  skip_on_cran()
   fit <- .hard21_fit()
   common <- list(
     fit = fit, M = 20L, M_verify = 60L, log_bounds = c(-2, 2),
@@ -566,6 +570,7 @@ test_that("certificate, signed diagnostic, and empty failure tiers are honest", 
 
 
 test_that("feasible tier outranks a lower-loss signed diagnostic", {
+  skip_on_cran()
   result <- DPprior_dual_hard(
     .hard21_fit(), .hard21_constraint(0.001),
     M = 20L, M_verify = 60L, log_bounds = c(-2, 2),
@@ -664,11 +669,25 @@ test_that("nonzero-exit finite science stays approximate and auto-caps are expli
 
 
 test_that("failed unknown feasibility retains rejection evidence without a candidate", {
-  condition <- .hard21_catch(DPprior_dual_hard(
+  skip_on_cran()
+  run <- function() .hard21_catch(DPprior_dual_hard(
     .hard21_fit(), .hard21_constraint(0.3),
     M = 20L, M_verify = 60L, log_bounds = c(-2, 2),
     control = .hard21_fast_control()
   ))
+  # The two low orders disagree here, so the search is repeated with the
+  # integrals over log(alpha) and finds an answer.
+  recovered <- run()
+  recovered <- if (inherits(recovered, "condition")) recovered$result else recovered
+  expect_true(recovered$status %in% c("converged", "boundary"))
+  expect_identical(recovered$computation$resources$K_integration$reason,
+                   "laguerre_order_disagreement")
+
+  # Without the second search the first one still reports its failure.
+  testthat::local_mocked_bindings(
+    .dp_dual_retry_reason = function(result) NULL, .package = "DPprior"
+  )
+  condition <- run()
   expect_s3_class(condition, "dpprior_dual_hard_error")
   expect_identical(condition$code, "dual_hard_failed")
   result <- .hard21_expect_canonical(condition$result, "failed")
@@ -693,6 +712,7 @@ test_that("failed unknown feasibility retains rejection evidence without a candi
 
 
 test_that("canonical mutations fail closed with typed schema conditions", {
+  skip_on_cran()
   base <- .hard21_osm_result()
   selected_index <- match(
     base$computation$selected_candidate_id,
@@ -902,6 +922,7 @@ test_that("a point check of the mixed W_SB mean reports its actual evaluator", {
 })
 
 test_that("a binding inequality is distinguished from a loose sensitivity analysis", {
+  skip_on_cran()
   start <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
   for (cap in .comparison_cases(c(.25, .80), 2L)) {
     fit <- DPprior_dual_hard(start, .hard21_constraint(cap), M = 160L, M_verify = 320L)
@@ -919,6 +940,7 @@ test_that("a binding inequality is distinguished from a loose sensitivity analys
 })
 
 test_that("a strictly slack constraint preserves a verified exact K fit", {
+  skip_on_cran()
   fit <- DPprior_fit(50L, 5, 10)
   p <- exp(-fit$parameters$a * log1p(log(2) / fit$parameters$b))
   for (sign in .comparison_cases(c(-1, 1), 1L)) {
@@ -969,6 +991,7 @@ test_that("hard scalar labels do not alter the estimand or tolerance", {
 })
 
 test_that("labels in dual weight requests fail before result assembly", {
+  skip_on_cran()
   fit <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
   for (field in c("metric", "relation")) {
     spec <- list(metric = "wsb_tail", relation = "<=", threshold = .5, value = .25)

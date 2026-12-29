@@ -1,4 +1,5 @@
 test_that("verified PMFs and quantiles recover missing lower-tail mass", {
+  skip_on_cran()
   # Independent mixture of conditional Bernoulli sums. Values include
   # heavy Gamma tails where both Laguerre orders miss the same region.
   cases <- data.frame(
@@ -61,6 +62,7 @@ test_that("linear agreement alone cannot certify a PMF", {
 })
 
 test_that("a strict log PMF verifies rare events at either end of the support", {
+  skip_on_cran()
   for (r in list(c(100, 100, 1e-4, 1, -912.6261641747097),
                  c(500, 1, 1e4, 500, -4596.297265195821))) {
     J <- as.integer(r[1L])
@@ -191,6 +193,7 @@ test_that("PMF order records preserve the 512 ceiling and the unverified request
 
 
 test_that("both independent PMF engines reject corrupt or incomplete error records", {
+  skip_on_cran()
   integrate <- .dp_integrate_gamma
   s <- compute_log_stirling(10)
   corrupt <- list(

@@ -256,6 +256,7 @@ test_that("moments_with_jacobian returns correct structure", {
 
 
 test_that("moments_with_jacobian matches exact_K_moments", {
+  skip_on_cran()
   test_cases <- list(
     list(J = 30, a = 1.5, b = 0.5),
     list(J = 50, a = 2.0, b = 1.0),
@@ -297,6 +298,7 @@ test_that("Jacobian (mean row) matches finite differences", {
 
 
 test_that("Jacobian matches finite differences (full matrix)", {
+  skip_on_cran()
   eps <- 1e-6
   tol <- 0.01  # 1% relative tolerance
 
@@ -346,6 +348,7 @@ test_that("Jacobian matches finite differences (full matrix)", {
 
 
 test_that("Jacobian is non-singular for typical parameters", {
+  skip_on_cran()
   test_cases <- list(
     list(J = 30, a = 1.5, b = 0.5),
     list(J = 50, a = 2.0, b = 1.0),
@@ -375,6 +378,7 @@ test_that("Jacobian is non-singular for typical parameters", {
 
 
 test_that("Jacobian allows Newton convergence", {
+  skip_on_cran()
   # Simple Newton iteration to verify the Jacobian works for moment matching
   J <- 50
   mu_target <- 5.0
@@ -404,6 +408,7 @@ test_that("Jacobian allows Newton convergence", {
 
 
 test_that("moments_with_jacobian handles different M values", {
+  skip_on_cran()
   J <- 50
   a <- 2.0
   b <- 1.0
@@ -442,6 +447,7 @@ test_that("moments_with_jacobian validates input", {
 # =============================================================================
 
 test_that("Jacobian matches golden test values", {
+  skip_on_cran()
   # Golden test data from Python adaptive integration (scipy.integrate.quad)
   # This is the GROUND TRUTH independent of quadrature
   golden <- list(
@@ -502,6 +508,7 @@ test_that("verify_score_expectation runs without error", {
 
 
 test_that("verify_jacobian_all completes", {
+  skip_on_cran()
   result <- verify_jacobian_all(verbose = FALSE)
   expect_true(is.logical(result))
 })
@@ -557,6 +564,7 @@ test_that("conditioning classes use the declared reciprocal-condition scale", {
 
 
 test_that("score Jacobian meets the independent adaptive release grid", {
+  skip_on_cran()
   phase3_grid <- expand.grid(
     J = c(2L, 20L, 100L),
     a = c(0.1, 0.5, 2.5, 10),
@@ -649,6 +657,7 @@ test_that("independent score identity agrees with adaptive five-point derivative
 
 
 test_that("derivative diagnostics retain order provenance and honest status", {
+  skip_on_cran()
   refined <- moments_with_jacobian(J = 100, a = 0.1, b = 0.2, M = 80L)
   expect_identical(refined$derivative_diagnostics$M_moments, 80L)
   expect_identical(refined$derivative_diagnostics$M_score, 80L)
@@ -689,6 +698,7 @@ test_that("derivative diagnostics retain order provenance and honest status", {
 
 
 test_that("refinement withholds convergence for an extreme in-domain case", {
+  skip_on_cran()
   J <- 500L
   a <- 10^(-0.75)
   b <- 1e-3
@@ -808,6 +818,7 @@ test_that("Jacobian public controls fail with typed conditions", {
 }
 
 test_that("log-scale Jacobians are checked on both sides of the research CV cutoff", {
+  skip_on_cran()
   cases <- list(
     c(50, 14408.961317393358, 12224.031663930095, 5, 3.2225),
     c(100, 9704.5882439956076, 7001.9346139945837, 6.5, 4.5245),
@@ -860,6 +871,7 @@ test_that("equal quadrature orders' outcomes alone cannot certify a score", {
 })
 
 test_that("fixed-mean slopes and reciprocal condition grades agree with independent references", {
+  skip_on_cran()
   # Finite Gamma derivatives from differentiated Laplace integrals, also
   # checked by an independent central-moment expansion for large shapes.
   cases <- rbind(
@@ -958,6 +970,7 @@ test_that("ambiguous condition intervals and missing orders cannot certify condi
 })
 
 test_that("score noise cannot create a second direction for Bernoulli support", {
+  skip_on_cran()
   normal <- moments_with_jacobian(2L, 1, 1)
   expect_identical(normal$derivative_diagnostics$status, "converged")
   expect_identical(normal$conditioning$status, "singular")

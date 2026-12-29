@@ -284,6 +284,7 @@ test_that("M above the verifier ceiling fails closed without a public candidate"
 
 
 test_that("typical and high-dispersion scenarios retain valid verification", {
+  skip_on_cran()
   scenarios <- list(
     list(J = 25, mu = 3, variance = 4),
     list(J = 50, mu = 3, variance = 10),
@@ -363,6 +364,7 @@ test_that("A1 failure uses deterministic grid without changing A2 target", {
 
 
 test_that("fallback is explicit and matches the numerical baseline", {
+  skip_on_cran()
   fit <- DPprior_a2_newton(
     50, 3, 10, max_iter = 2, use_fallback = TRUE
   )

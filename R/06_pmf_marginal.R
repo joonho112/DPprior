@@ -420,12 +420,27 @@
 }
 
 
+# Counts whose probabilities cannot be told apart from the largest one. `p`
+# starts at count zero and `error` bounds the error of each probability. The
+# rule applies only while that bound is small, so a poor calculation cannot
+# turn different probabilities into a tie.
+.MODE_TIE_MAX_ERROR <- 1e-10
+
+.marginal_tied_modes <- function(p, error) {
+  tied <- which(max(p) - p <= 2 * error) - 1L
+  if (error <= .MODE_TIE_MAX_ERROR) tied else tied[0L]
+}
+
+
 # Add a selected-versus-verification audit for an integer-valued functional.
 # The selected value remains the return value. A disagreement can only
 # downgrade provenance; it never causes verification-order substitution.
+# If several counts share the largest probability, record all of them in
+# `tied` and report the smallest. `ties = FALSE` keeps the rule of 3.0.0,
+# which left such a mode undecided.
 .marginal_record_discrete_verification <- function(
     metadata, component, selected, verification,
-    probabilities = NULL, reference = NULL) {
+    probabilities = NULL, reference = NULL, ties = TRUE) {
   performed <- !is.null(verification)
   selected_values <- unname(as.integer(selected))
   verification_values <- if (performed) {
@@ -442,12 +457,20 @@
   # An integer decision is not robust when the independent CDF error
   # interval overlaps the requested probability. Endpoints are exact.
   resolved <- NA
+  tied <- NULL
   if (!is.null(reference)) {
     p <- reference$pmf
     u <- reference$error
     if (is.null(probabilities)) {
       k <- selected_values + 1L
       resolved <- p[[k]] - max(p[-k]) > 2 * u
+      candidates <- if (ties && !resolved) .marginal_tied_modes(p, u)
+      if (length(candidates) > 1L && performed &&
+          all(c(selected_values, verification_values) %in% candidates)) {
+        tied <- candidates
+        selected_values <- verification_values <- min(tied)
+        resolved <- passed <- TRUE
+      }
     } else {
       cdf <- .marginal_cdf_from_pmf(p)
       k <- selected_values
@@ -472,6 +495,7 @@
     verification = verification_values,
     reference_resolved = resolved
   )
+  if (!is.null(tied)) metadata$discrete_verification[[component]]$tied <- tied
 
   if (identical(passed, FALSE)) {
     if (identical(metadata$status, "converged")) {
@@ -977,15 +1001,22 @@ quantile_K_marginal <- function(
 #' @param strict If `TRUE`, require `M_verify` and stop if verification fails.
 #'
 #' @details
-#' With `M_verify`, both calculations must give the same mode. The
-#' independent integration check must also separate its probability
-#' from the next largest one. A close tie can thus leave the mode
-#' uncertain even when the probabilities have been estimated accurately.
+#' With `M_verify`, the function also checks the mode. Usually both
+#' calculations must give the same mode, and an independent integral must
+#' separate its probability from the next largest one. Two or more counts
+#' can also share the largest probability. If their probabilities are equal
+#' within a small calculation error, each calculation may pick any of them
+#' and the function returns the smallest. Without `M_verify` there is no
+#' check, and rounding error decides which of the tied counts is returned.
 #'
 #' @return One integer between 1 and `J`. Inspect `status` in the
 #'   `"marginal_metadata"` attribute. If the check cannot resolve the
 #'   mode, the function retains the first mode as `"approximate"`
 #'   or signals an error when `strict = TRUE`.
+#'
+#'   After a check that found a tie, the element
+#'   `discrete_verification$mode$tied` of the attribute lists all the
+#'   tied counts.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
@@ -1018,6 +1049,7 @@ mode_K_marginal <- function(
     reference = attr(pmf, ".marginal_reference", exact = TRUE)
   )
   .marginal_enforce_discrete_verification(metadata, strict, "marginal mode")
+  mode <- metadata$discrete_verification$mode$selected
   attr(mode, "marginal_metadata") <- metadata
   mode
 }
@@ -1058,7 +1090,10 @@ mode_K_marginal <- function(
 #'   of `probs`. Their names round percentages to whole numbers.
 #'   Use `metadata$quantiles` for the original probabilities,
 #'   `previous_cdf` and `achieved_cdf`. See `metadata$status` for the
-#'   overall check.
+#'   overall check. When the check of the mode finds a tie, `mode` is the
+#'   smallest tied count and `metadata$discrete_verification$mode$tied`
+#'   lists them all. Without `M_verify`, or if that check fails, `mode` is
+#'   the count from the first calculation.
 #'
 #' @examples
 #' logS <- compute_log_stirling(50)
@@ -1145,6 +1180,7 @@ summary_K_marginal <- function(
   metadata <- .marginal_record_discrete_verification(
     metadata, "mode", mode_K, verification_mode, reference = reference
   )
+  mode_K <- metadata$discrete_verification$mode$selected
   metadata <- .marginal_record_discrete_verification(
     metadata, "quantile", qs, verification_qs, probabilities = probs, reference = reference
   )

@@ -570,7 +570,7 @@ variance of 4.783. A2-MN recovers five and eight with shape and rate
 about 2.036 and 1.605.
 
 When extracting inputs for `DPprior_a1()` from a named numeric vector,
-use, for example, `inputs[["mean"]]`. Version 3.0.0 can reject a
+use, for example, `inputs[["mean"]]`. Version 3.0.1 can reject a
 scalar that retains a name, as in `inputs["mean"]`.
 
 ```{r error-heatmap, echo=FALSE, fig.height=4.5, fig.cap="Percentage difference in the mean number of occupied clusters under the A1 prior, relative to the target mean. Each design uses twice the target mean beyond the first cluster as its target variance. Darker cells indicate larger shortfalls.", fig.alt="At each fixed target mean, the shortfall decreases as the number of sites increases. At a fixed number of sites, the shortfall increases with the target mean."}

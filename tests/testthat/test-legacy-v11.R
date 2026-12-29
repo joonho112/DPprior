@@ -221,6 +221,7 @@
 }
 
 test_that("six genuine 1.1.0 paths preserve the original and grant no current approval", {
+  skip_on_cran()
   inputs <- .v11_sources()
   for (k in names(inputs)) {
     x <- inputs[[k]]
@@ -256,6 +257,7 @@ test_that("six genuine 1.1.0 paths preserve the original and grant no current ap
 })
 
 test_that("v1.1 warnings, risks and numerical values survive as historical evidence", {
+  skip_on_cran()
   full <- .v11_archived_wrapper_dominance()
   no_flag <- full
   no_flag$dominance_warning <- NULL
@@ -289,6 +291,7 @@ test_that("v1.1 warnings, risks and numerical values survive as historical evide
 })
 
 test_that("invalid 1.1.0 shape, warning, support and source mutations fail closed", {
+  skip_on_cran()
   full <- .v11_archived_wrapper_dominance()
   mutations <- list(
     function(x) { class(x) <- c("DPprior_fit", "extra"); x },

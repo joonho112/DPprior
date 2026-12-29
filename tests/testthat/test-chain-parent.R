@@ -1,4 +1,5 @@
 test_that("dual calibrations require the original K-only parent even at a matching endpoint", {
+  skip_on_cran()
   x <- DPprior_fit(50, 5, 10, M = 80L)
   target <- list(metric = "wsb_tail", threshold = .5, relation = "target", value = .25)
   loose <- list(metric = "wsb_tail", threshold = .5, relation = "<=", bound = .8)
@@ -23,6 +24,7 @@ test_that("dual calibrations require the original K-only parent even at a matchi
 })
 
 test_that("a printed or exported dual comparison preserves the box restriction", {
+  skip_on_cran()
   x <- DPprior_fit(50, 5, 10, M = 160L)
   target <- list(metric = "wsb_tail", threshold = .5, relation = "target", value = .25)
   box <- DPprior_dual_soft(x, target, lambda = .3, M_fit = 80L, log_bounds = c(-2, .83))

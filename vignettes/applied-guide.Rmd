@@ -36,7 +36,7 @@ that agree on the first.
 The trial is hypothetical. We use the starting values for the count
 mean and variance in Lee's (in press) worked example and introduce
 our own judgments about the tails. The calculations here use
-DPprior 3.0.0. The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
+DPprior 3.0.1. The [replication materials](https://joonho112.github.io/DPprior-paper-replication/)
 for the paper use version 2.0.0.
 
 ## A prior for a trial of a given size {#the-elicitation-framework}

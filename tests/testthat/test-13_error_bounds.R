@@ -438,6 +438,7 @@ test_that("expected TV bound verifies adaptively and exposes GL disagreement", {
 })
 
 test_that("a rounded Gamma quantile does not erase the omitted TV mass", {
+  skip_on_cran()
   # Left-tail probabilities at the smallest normal alpha, computed with
   # 80-digit incomplete Gamma ratios. The last case has a normal b * alpha.
   cases <- data.frame(

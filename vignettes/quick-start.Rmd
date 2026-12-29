@@ -52,7 +52,7 @@ The algorithm converged. The scope is `"verified"`, and `complete`,
 including diagnostics, passed their numerical checks. We still have to
 decide whether this prior makes sense for the trial.
 
-This example uses DPprior 3.0.0. Check `packageVersion("DPprior")`
+This example uses DPprior 3.0.1. Check `packageVersion("DPprior")`
 when comparing results. The
 [replication guide for Lee's paper](https://joonho112.github.io/DPprior-paper-replication/)
 uses version 2.0.0.

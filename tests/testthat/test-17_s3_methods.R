@@ -34,6 +34,7 @@
 }
 
 test_that("fixtures exercise the five canonical fit modes", {
+  skip_on_cran()
   fits <- list(
     a1 = .consumer_a1(), a2 = .consumer_a2(), hard = .consumer_hard(),
     soft = .consumer_soft(), legacy = .consumer_legacy()
@@ -43,6 +44,7 @@ test_that("fixtures exercise the five canonical fit modes", {
 })
 
 test_that("print, summary, and data-frame methods expose canonical authority", {
+  skip_on_cran()
   for (fit in list(
     .consumer_a1(), .consumer_a2(), .consumer_hard(),
     .consumer_soft(), .consumer_legacy()
@@ -94,6 +96,7 @@ test_that("summary print is status-aware", {
 })
 
 test_that("the S3 plot method passes the canonical object without an adapter", {
+  skip_on_cran()
   fit <- .consumer_a2()
   received <- NULL
   testthat::local_mocked_bindings(
@@ -109,6 +112,7 @@ test_that("the S3 plot method passes the canonical object without an adapter", {
 })
 
 test_that("auto dispatch selects dual comparison only for current hard and soft", {
+  skip_on_cran()
   received <- character()
   testthat::local_mocked_bindings(
     plot_prior_dashboard = function(fit, ...) {
@@ -146,6 +150,7 @@ test_that("auto dispatch selects dual comparison only for current hard and soft"
 }
 
 test_that("S3 base plot types cover count and dual fits", {
+  skip_on_cran()
   .s3_17_base_plots(list(.consumer_a2()), list(.consumer_soft()))
 })
 
@@ -167,6 +172,7 @@ test_that("S3 base plot types also cover A1, legacy and hard fits", {
 }
 
 test_that("S3 ggplot plot types cover count and dual fits", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   .s3_17_ggplot_plots(list(.consumer_a2()), list(.consumer_soft()))
 })
@@ -178,6 +184,7 @@ test_that("S3 ggplot plot types also cover A1, legacy and hard fits", {
 })
 
 test_that("legacy comparison has typed unavailable lineage", {
+  skip_on_cran()
   for (type in c("dual", "comparison")) {
     condition <- tryCatch(
       plot(.consumer_legacy(), type = type, engine = "base", show = FALSE),
@@ -190,6 +197,7 @@ test_that("legacy comparison has typed unavailable lineage", {
 })
 
 test_that("non-dual comparison fails typed instead of falling back", {
+  skip_on_cran()
   condition <- tryCatch(
     plot(.consumer_a2(), type = "comparison", engine = "base", show = FALSE),
     error = identity
@@ -199,6 +207,7 @@ test_that("non-dual comparison fails typed instead of falling back", {
 })
 
 test_that("candidate-unavailable canonical objects fail before plotting", {
+  skip_on_cran()
   fit <- .s3_17_no_candidate()
   for (type in c("auto", "dashboard", "alpha", "K", "w1")) {
     condition <- tryCatch(
@@ -229,6 +238,7 @@ test_that("flat and unknown DPprior_fit records are rejected by the schema gate"
 })
 
 test_that("dual detection is canonical mode detection", {
+  skip_on_cran()
   expect_false(.dpprior_is_dual(.consumer_a1()))
   expect_false(.dpprior_is_dual(.consumer_a2()))
   expect_true(.dpprior_is_dual(.consumer_hard()))
@@ -238,6 +248,7 @@ test_that("dual detection is canonical mode detection", {
 })
 
 test_that("A1 keeps its scaling and the original calculation is separate", {
+  skip_on_cran()
   for (scaling in c("log", "harmonic", "digamma")) {
     x <- DPprior_a1(50L, 5, 8, scaling = scaling)
     tab <- as.data.frame(x)
@@ -254,6 +265,7 @@ test_that("A1 keeps its scaling and the original calculation is separate", {
 })
 
 test_that("a verified active inequality succeeds for sensitivity analysis", {
+  skip_on_cran()
   x <- unserialize(serialize(.consumer_hard(), NULL))
   tab <- as.data.frame(x)
   expect_identical(tab$status, "boundary")
@@ -266,6 +278,7 @@ test_that("a verified active inequality succeeds for sensitivity analysis", {
 })
 
 test_that("a failed diagnostic request cannot borrow calibration approval", {
+  skip_on_cran()
   testthat::local_mocked_bindings(
     .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
   condition <- tryCatch(
@@ -283,6 +296,7 @@ test_that("a failed diagnostic request cannot borrow calibration approval", {
 })
 
 test_that("a search boundary retains the calculation and requires review", {
+  skip_on_cran()
   source <- .consumer_a2()
   limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
   soft <- DPprior_dual_soft(

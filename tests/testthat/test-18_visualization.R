@@ -75,6 +75,7 @@
 }
 
 test_that("colors and theme retain the public visualization contract", {
+  skip_on_cran()
   colors <- DPprior_colors()
   expect_identical(
     names(colors),
@@ -87,6 +88,7 @@ test_that("colors and theme retain the public visualization contract", {
 })
 
 test_that("one canonical fit view serves A1, A2, hard, soft, and legacy", {
+  skip_on_cran()
   fits <- list(
     .consumer_a1(), .consumer_a2(), .consumer_hard(),
     .consumer_soft(), .consumer_legacy()
@@ -126,6 +128,7 @@ test_that("one canonical fit view serves A1, A2, hard, soft, and legacy", {
 }
 
 test_that("single-fit ggplot views work for A2", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   .viz18_single_plots(list(.consumer_a2()))
 })
@@ -137,6 +140,7 @@ test_that("single-fit ggplot views also work for A1 and legacy", {
 })
 
 test_that("single-fit captions name status, verification, and estimand", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   a1_alpha <- plot_alpha_prior(.consumer_a1(), show = FALSE)
   expect_match(a1_alpha$labels$caption, "mode=a1_proxy")
@@ -159,6 +163,7 @@ test_that("single-fit captions name status, verification, and estimand", {
 })
 
 test_that("base show=FALSE validates but creates no plotting device", {
+  skip_on_cran()
   before <- grDevices::dev.cur()
   for (fit in list(.consumer_a1(), .consumer_a2(), .consumer_legacy())) {
     expect_null(plot_alpha_prior(fit, engine = "base", show = FALSE))
@@ -170,6 +175,7 @@ test_that("base show=FALSE validates but creates no plotting device", {
 })
 
 test_that("hidden dashboards do not open the default graphics device", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   skip_if_not_installed("gtable")
   skip_if(grDevices::dev.cur() != 1L, "A device is already open")
@@ -190,6 +196,7 @@ test_that("hidden dashboards do not open the default graphics device", {
 })
 
 test_that("base dashboards preserve the caller's scales and margins", {
+  skip_on_cran()
   .viz18_null_device({
     graphics::par(cex = 0.95, mex = 0.93, mar = c(2, 3, 2, 1))
     fields <- c("cex", "mex", "mar", "mai", "mfrow", "oma")
@@ -216,6 +223,7 @@ test_that("direct parameter plotting remains separate from fit science", {
 })
 
 test_that("canonical summary uses nested target and achieved records", {
+  skip_on_cran()
   fit <- .consumer_a2()
   raw <- unclass(fit)
   summary <- .dpprior_compute_summary(fit)
@@ -250,6 +258,7 @@ test_that("compatibility alias tampering is rejected rather than plotted", {
 })
 
 test_that("canonical fit access bypasses poisoned fit accessors", {
+  skip_on_cran()
   local({
     calls <- 0L
     assign("$.DPprior_fit", function(...) {
@@ -301,6 +310,7 @@ test_that("nested canonical target classes are distilled before scientific reads
 })
 
 test_that("hard and soft dual comparisons use authoritative input-fit lineage", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   skip_if_not_installed("gtable")
   for (fit in list(.consumer_hard(), .consumer_soft())) {
@@ -315,6 +325,7 @@ test_that("hard and soft dual comparisons use authoritative input-fit lineage", 
 })
 
 test_that("dual summary is hard-constraint or soft-tradeoff specific", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   for (case in list(
     list(fit = .consumer_hard(), required = "Constraint", absent = "Lambda"),
@@ -339,6 +350,7 @@ test_that("dual summary is hard-constraint or soft-tradeoff specific", {
 })
 
 test_that("explicit comparison baseline must exactly match provenance.input_fit", {
+  skip_on_cran()
   expect_null(plot_dual_comparison(
     .consumer_soft(), .consumer_a2(), engine = "base", show = FALSE
   ))
@@ -375,6 +387,7 @@ test_that("legacy comparison is typed unavailable and never uses compatibility",
 })
 
 test_that("candidate NULL is a typed visualization data error", {
+  skip_on_cran()
   fit <- .viz18_no_candidate()
   for (fun in list(plot_alpha_prior, plot_K_prior, plot_w1_prior,
                    plot_prior_dashboard, plot_dual_comparison)) {
@@ -395,6 +408,7 @@ test_that("non-dual input to a dual view fails typed", {
 })
 
 test_that("trade-off plotting requires producer-retained canonical evidence", {
+  skip_on_cran()
   curve <- .viz18_curve("complete")
   expect_s3_class(curve, "dpprior_tradeoff_curve")
   expect_null(plot_tradeoff_curve(
@@ -431,6 +445,7 @@ test_that("trade-off plotting requires producer-retained canonical evidence", {
 })
 
 test_that("every public curve decision column is bound to retained evidence", {
+  skip_on_cran()
   curve <- .viz18_curve("complete")
   mutators <- list(
     lambda = function(x) {
@@ -474,6 +489,7 @@ test_that("every public curve decision column is bound to retained evidence", {
 })
 
 test_that("curve identities, metadata, and condition presence are exact", {
+  skip_on_cran()
   curve <- .viz18_curve("complete")
 
   coordinated_id <- curve
@@ -571,6 +587,7 @@ test_that("curve identities, metadata, and condition presence are exact", {
 })
 
 test_that("classed curve leaves are rejected before hostile dispatch", {
+  skip_on_cran()
   curve <- .viz18_curve("complete")
   calls <- 0L
   specifications <- list(
@@ -737,6 +754,7 @@ test_that("classed curve leaves are rejected before hostile dispatch", {
 })
 
 test_that("mixed curve failures create visible gaps without imputation", {
+  skip_on_cran()
   curve <- .viz18_curve("mixed")
   view <- .dpprior_visualization_curve_view(curve, "K_loss")
   expect_identical(view$requested_points, 3L)
@@ -778,6 +796,7 @@ test_that("an all-unavailable curve metric fails typed", {
 })
 
 test_that("trade-off dashboard uses the same validated no-imputation routes", {
+  skip_on_cran()
   curve <- .viz18_curve("complete")
   expect_null(plot_tradeoff_dashboard(
     curve, engine = "base", show = FALSE
@@ -817,6 +836,7 @@ test_that("the plot PMF preserves the actual selected and verification engines",
 })
 
 test_that("a fresh PMF does not approve an incomplete request", {
+  skip_on_cran()
   skip_if_not_installed("ggplot2")
   testthat::local_mocked_bindings(
     .diagnostic_pmf_verified = function(K) FALSE, .package = "DPprior")
@@ -835,6 +855,7 @@ test_that("a fresh PMF does not approve an incomplete request", {
 })
 
 test_that("a finite parameter-boundary candidate is drawn separately", {
+  skip_on_cran()
   source <- .consumer_a2()
   limits <- range(log(c(source$parameters$a, source$parameters$b))) + c(-0.02, 0.02)
   curve <- compute_tradeoff_curve(

@@ -1674,7 +1674,7 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
 .dp_run_newton <- function(J, mu_K, var_K, a0, b0, tol_F, tol_rel, tol_step,
                            max_iter, damping, use_fallback, M, M_verify,
                            verification_abs_tol, verification_rel_tol,
-                           verbose = FALSE, history_only = FALSE) {
+                           verbose = FALSE) {
   assert_valid_J(J)
   mu_K <- .dpprior_validate_scalar(
     mu_K, "mu_K", lower = 1, upper = J,
@@ -2067,7 +2067,6 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
     # outcome. Never bypass a caller's explicit no-fallback control.
     if (use_fallback && max_iter >= 20L) {
       history <- .dp_inverse_history(original, controls, attempts, recovery_reason)
-      if (history_only) return(history)
       return(.dp_recover_inverse(domain, target, M, M_verify, tolerances,
                                  controls, attempts, recovery_reason, history))
     }
@@ -2077,7 +2076,6 @@ DPprior_a2_newton <- function(J, mu_K, var_K,
     }
   }
 
-  if (history_only) return(NULL)
   status <- if (solver_acceptable && isTRUE(fresh_evidence$passed) &&
                 at_boundary) {
     "boundary"

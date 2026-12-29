@@ -173,6 +173,10 @@
       "dual_soft_optimizer_adapter"
     )
   }
+  # The defaults of optim() stop early on this flat loss. The fitted weight
+  # statistic can then be wrong in the sixth decimal place.
+  primary[["factr"]] <- primary[["factr", exact = TRUE]] %||% 10
+  primary[["ndeps"]] <- primary[["ndeps", exact = TRUE]] %||% c(1e-5, 1e-5)
   primary[["maxit"]] <- primary[["maxit", exact = TRUE]] %||% max_iter
   fallback[["maxit"]] <- fallback[["maxit", exact = TRUE]] %||%
     (2L * max_iter)
@@ -301,9 +305,12 @@
 }
 
 .dpprior_soft_eval <- function(a, b, fit_info, target, M, endpoint = FALSE,
-                               verifier = FALSE) {
+                               verifier = FALSE, search = FALSE) {
   moments <- tryCatch(
-    if (isTRUE(fit_info[["historical"]])) {
+    if (!is.null(fit_info[["K_integration"]])) {
+      .dp_dual_moments(fit_info$J, a, b, if (search) "search" else if (verifier)
+        "verifier" else "selected")
+    } else if (isTRUE(fit_info[["historical"]])) {
       .dp_v20_moments(fit_info$J, a, b, M)
     } else if (endpoint && fit_info$source$method %in% c("A2-MN+profile", "A2-KL")) {
       .dp_input_moments(fit_info$J, a, b, M, fit_info$source$method, verifier)
@@ -384,13 +391,17 @@
 }
 
 .dpprior_soft_objective <- function(fit_info, target, lambda, M, scales,
-                                    log_bounds) {
+                                    log_bounds, verifier = FALSE,
+                                    search = FALSE, endpoint = FALSE) {
   force(fit_info)
   force(target)
   force(lambda)
   force(M)
   force(scales)
   force(log_bounds)
+  force(verifier)
+  force(search)
+  force(endpoint)
   function(eta) {
     if (!.dpprior_is_plain_numeric(eta) || length(eta) != 2L ||
         any(!is.finite(eta)) || any(eta < log_bounds[1L]) ||
@@ -398,7 +409,8 @@
       return(.PENALTY_INF)
     }
     evaluation <- .dpprior_soft_eval(
-      exp(eta[1L]), exp(eta[2L]), fit_info, target, M
+      exp(eta[1L]), exp(eta[2L]), fit_info, target, M, endpoint = endpoint,
+      verifier = verifier, search = search
     )
     if (!isTRUE(evaluation$ok)) {
       return(.PENALTY_INF)
@@ -408,6 +420,21 @@
     )
     if (is.finite(losses$total)) losses$total else .PENALTY_INF
   }
+}
+
+# Loss of the count fit, evaluated as it was verified. For a small rate the
+# fixed order would misstate it. The search limits do not matter here, because
+# a supplied start allows a count fit outside them. If the loss cannot be
+# calculated, use zero, the smallest possible value, so that no other solution
+# passes the comparison unchecked.
+.dpprior_soft_reference_loss <- function(fit_info, target, lambda, M_verify,
+                                         scales) {
+  eta <- log(c(fit_info$a, fit_info$b))
+  value <- .dpprior_soft_objective(
+    fit_info, target, lambda, M_verify, scales, range(eta), verifier = TRUE,
+    endpoint = TRUE
+  )(eta)
+  if (value < .PENALTY_INF) value else 0
 }
 
 .dpprior_soft_call_optim <- function(optim_fun, method, start, objective,
@@ -673,7 +700,7 @@
     fit_info, target, lambda, M_fit, scales, log_bounds
   )
   objective <- .dpprior_soft_objective(
-    fit_info, target, lambda, M_verify, scales, log_bounds
+    fit_info, target, lambda, M_verify, scales, log_bounds, verifier = TRUE
   )
   eta <- .dp_box_log(c(candidate$a, candidate$b), log_bounds)
   names(eta) <- c("log_shape", "log_rate")
@@ -759,8 +786,9 @@
   local_component_pass <- base <= local_values + local_tolerance
   local_minimum_passed <- length(local_values) > 0L &&
     all(local_component_pass)
-  reference_eta <- .dp_box_log(c(fit_info$a, fit_info$b), log_bounds)
-  reference_objective <- objective(reference_eta)
+  reference_objective <- .dpprior_soft_reference_loss(
+    fit_info, target, lambda, M_verify, scales
+  )
   reference_tolerance <- controls$objective_abs_tol +
     controls$objective_rel_tol * max(abs(base), abs(reference_objective), 1)
   reference_passed <- is.finite(reference_objective) && is.finite(base) &&
@@ -1414,6 +1442,17 @@
     "converged"
   }
   stopifnot(status %in% .DPPRIOR_SOFT_STATUS)
+  # A verified fit can describe a fixed concentration inside the search limits
+  # as well. Its message says so, but only a limit needs the explanation.
+  near_fixed <- status %in% c("converged", "boundary") && !isTRUE(endpoint) &&
+    .dp_near_fixed_concentration(
+      fit_info$J, candidate$a, candidate$b, selected_snapshot$achieved$K,
+      selected_snapshot$achieved$weight$value,
+      list(mean = fit_info$target_K$mu_K, variance = fit_info$target_K$var_K),
+      target
+    )
+  fixed_concentration <- identical(status, "boundary") && near_fixed &&
+    min(eta) - log_bounds[1L] > controls$boundary_tol
   verified <- status %in% c("converged", "boundary")
   usable <- verified
   message <- if (isTRUE(endpoint) && isTRUE(verified)) {
@@ -1423,6 +1462,11 @@
         "lambda=1 retained the exact K-only input without optimization, but",
         "the independent weight/order stability contract did not pass"
       )
+    } else if (fixed_concentration || near_fixed && identical(status, "converged")) {
+      sprintf(paste(
+        "This verified fit is almost the same as fixing the concentration at",
+        "%s. It leaves almost no uncertainty about the concentration."
+      ), format(candidate$a / candidate$b, digits = 4))
     } else if (identical(status, "converged")) {
       "soft trade-off optimizer and independent verification passed"
     } else if (identical(status, "boundary")) {
@@ -1784,7 +1828,9 @@
       },
       iterations = if (isTRUE(endpoint)) NULL else
         canonical_attempts[[selected_attempt]]$iterations,
-      boundary_reason = if (identical(status, "boundary")) {
+      boundary_reason = if (fixed_concentration) {
+        "fixed_concentration"
+      } else if (identical(status, "boundary")) {
         "declared_log_parameter_boundary"
       } else {
         NULL
@@ -1799,6 +1845,8 @@
       )
     )
   )
+  # Present only if the count moments did not come from Gauss-Laguerre rules.
+  computation$resources$K_integration <- fit_info[["K_integration"]]
   tradeoff <- .dpprior_new_tradeoff(
     lambda = lambda,
     K_loss = losses$K$value,
@@ -1907,6 +1955,7 @@
       allow_approximate_return = FALSE
     )
   )
+  computation$resources$K_integration <- fit_info[["K_integration"]]
   verification <- .dpprior_new_verification(
     method = "no_candidate", performed = FALSE, passed = FALSE,
     reason = "no candidate passed the public selection contract",
@@ -2016,12 +2065,14 @@
 #' @param M_f,M_v Deprecated names for `M_fit` and `M_verify`, respectively.
 #'   Supply each order only once.
 #' @param log_bounds Two increasing finite limits for both the log shape
-#'   and log rate. The defaults are -15 and 15.
+#'   and log rate, at least 0.002 apart. The defaults are -15 and 15.
 #' @param control Named list of optional settings for the optimizers
 #'   (`primary` and `fallback`), search limits (`boundary_tol`), and
 #'   checks (`verification_abs_tol`, `verification_rel_tol`,
 #'   `objective_abs_tol`, `objective_rel_tol`, `stationarity_step`,
-#'   `stationarity_tol`).
+#'   `stationarity_tol`). `primary` holds settings for the `"L-BFGS-B"`
+#'   method of [stats::optim()]. By default `factr` is 10 and both
+#'   elements of `ndeps` are `1e-5`.
 #' @param allow_approximate If `TRUE`, return an approximate candidate for
 #'   inspection. It remains unusable. By default such a result raises an
 #'   error.
@@ -2050,6 +2101,30 @@
 #' The objective is `lambda * K_loss + (1 - lambda) * weight_loss`.
 #' Even a verified result may miss a one-sided target. Use
 #' [DPprior_dual_hard()] when an inequality must hold.
+#'
+#' The optimizers improve one starting point at a time. After the search
+#' the function compares the loss with values on a wide grid of
+#' shapes and rates. If it finds a smaller loss elsewhere, it searches again
+#' from there and keeps the better fit. `computation$attempts` records the
+#' starting values.
+#'
+#' If Gauss-Laguerre quadrature is not accurate enough, the function
+#' searches a second time with other integrals, as described in
+#' [DPprior_dual_hard()].
+#'
+#' The smallest loss can belong to a fixed concentration, which no
+#' finite shape and rate describe. This is most common with a small
+#' `lambda`. The search then usually stops at the upper limit in
+#' `log_bounds`, with status `"boundary"`. The function compares the
+#' result with a concentration fixed at the ratio of shape to rate. The
+#' result is usable if the shape is at least 10,000, neither parameter is
+#' at the lower limit, the weight statistic changes by at most 1e-4, and
+#' each count moment changes by at most 1e-4 of its scale in the loss.
+#' `computation$termination$boundary_reason` is then
+#' `"fixed_concentration"`.
+#' Such a prior leaves almost no uncertainty about the concentration, so
+#' the data can hardly change it. Use a larger `lambda` if the
+#' concentration should be learned from the data.
 #'
 #' @return A `DPprior_dual_soft` object inheriting from `DPprior_fit`
 #'   (`dpprior.result/2`). Read the target in `target$weight`, the
@@ -2192,6 +2267,14 @@ DPprior_dual_soft <- function(
       "dual_soft_log_bounds"
     )
   }
+  # The local checks compare the loss at points 0.001 away in this space.
+  if (diff(log_bounds) < 0.002) {
+    .dpprior_soft_abort_invalid(
+      "log_bounds must be at least 0.002 apart", "log_bounds", log_bounds,
+      "finite c(lower, upper) with upper - lower >= 0.002",
+      "dual_soft_log_bounds"
+    )
+  }
   allow_approximate <- .dpprior_validate_control(
     allow_approximate, "allow_approximate", type = "logical"
   )
@@ -2270,20 +2353,86 @@ DPprior_dual_soft <- function(
     return(result)
   }
 
+  search <- function(start_eta, fit_info) {
+    once <- function(fit_info) .dpprior_soft_search(
+      fit, fit_info, target, lambda, M_fit, M_verify, scales, log_bounds,
+      controls, start_eta, allow_approximate, warm_start
+    )
+    result <- once(fit_info)
+    if (!is.null(fit_info$K_integration)) return(result)
+    # Two Gauss-Laguerre orders can disagree at the solution, usually because
+    # its rate is small. Search again with independently verified integrals.
+    reason <- .dp_dual_retry_reason(result)
+    if (is.null(reason) && identical(unclass(result)$status, "failed") &&
+        !.dpprior_soft_eval(exp(start_eta[1L]), exp(start_eta[2L]), fit_info,
+                            target, M_fit)$ok) reason <- "laguerre_unavailable"
+    if (!is.null(reason)) {
+      fit_info$K_integration <- .dp_dual_integration_record(unclass(result), reason)
+      result <- once(fit_info)
+    }
+    result
+  }
+  result <- search(start_eta, fit_info)
+  # The optimizers are local. Search again if another part of the parameter
+  # space has a smaller loss, and keep the better solution. If the second
+  # search fails, the first solution is still known not to be the best.
+  better <- .dp_soft_better_start(result, fit_info, target, lambda, scales, log_bounds)
+  if (!is.null(better)) {
+    # Gauss-Laguerre can be wrong at the new start. It would then lead the
+    # search away, so use the other integrals from the beginning.
+    loss <- .dpprior_soft_objective(
+      fit_info, target, lambda, M_fit, scales, log_bounds
+    )(better$eta)
+    if (abs(loss - better$loss) > .DP_SOFT_SCAN_MARGIN) {
+      fit_info$K_integration <- .dp_dual_integration_record(
+        list(status = "failed"), "laguerre_order_disagreement"
+      )
+    }
+    again <- search(better$eta, fit_info)
+    loss <- unclass(again)$tradeoff$total_loss
+    if (is.null(loss) || loss < unclass(result)$tradeoff$total_loss) result <- again
+  }
+  result_raw <- unclass(result)
+  if (!isTRUE(result_raw[["usable", exact = TRUE]]) &&
+      (identical(result_raw$status, "failed") ||
+         !identical(result_raw$status, "boundary") && !isTRUE(allow_approximate))) {
+    .dpprior_soft_signal_unusable(result)
+  }
+  result
+}
+
+# One complete search, including its verification and the link to `fit`.
+.dpprior_soft_search <- function(fit, fit_info, target, lambda, M_fit, M_verify,
+                                 scales, log_bounds, controls, start_eta,
+                                 allow_approximate, warm_start) {
   objective <- .dpprior_soft_objective(
+    fit_info, target, lambda, M_fit, scales, log_bounds, search = TRUE
+  )
+  selected_objective <- .dpprior_soft_objective(
     fit_info, target, lambda, M_fit, scales, log_bounds
   )
-  primary_call <- .dpprior_soft_call_optim(
+  # In a second search the Laplace grid only finds the candidate. Record the
+  # loss from the integral that evaluates it, not the loss from the grid.
+  second <- !is.null(fit_info$K_integration)
+  recorded_objective <- if (second) selected_objective else objective
+  settle <- function(call) {
+    par <- if (is.list(call$result)) call$result$par
+    if (second && .dpprior_is_plain_numeric(par) && length(par) == 2L) {
+      call$result$value <- selected_objective(par)
+    }
+    call
+  }
+  primary_call <- settle(.dpprior_soft_call_optim(
     controls$optim_fun, "L-BFGS-B", start_eta, objective, log_bounds,
     controls$primary
-  )
+  ))
   attempts <- list(.dpprior_soft_attempt(
     primary_call, "L-BFGS-B", start_eta, log_bounds,
-    controls$primary, objective
+    controls$primary, recorded_objective
   ))
   primary_candidate <- .dpprior_soft_attempt_candidate(attempts[[1L]])
   primary_fresh_objective <- if (!is.null(primary_candidate)) {
-    objective(primary_candidate$eta)
+    selected_objective(primary_candidate$eta)
   } else NA_real_
   primary_objective_tolerance <- controls$objective_abs_tol +
     controls$objective_rel_tol * max(
@@ -2313,13 +2462,13 @@ DPprior_dual_soft <- function(
       }
       objective(eta)
     }
-    fallback_call <- .dpprior_soft_call_optim(
+    fallback_call <- settle(.dpprior_soft_call_optim(
       controls$optim_fun, "Nelder-Mead", fallback_start,
       bounded_objective, log_bounds, controls$fallback
-    )
+    ))
     attempts[[2L]] <- .dpprior_soft_attempt(
       fallback_call, "Nelder-Mead", fallback_start, log_bounds,
-      controls$fallback, objective
+      controls$fallback, recorded_objective
     )
   }
   candidates <- Filter(Negate(is.null), lapply(
@@ -2329,7 +2478,7 @@ DPprior_dual_soft <- function(
     all(x$eta >= log_bounds[1L]) && all(x$eta <= log_bounds[2L])
   }, candidates)
   candidates <- lapply(candidates, function(x) {
-    x$fresh_objective <- objective(x$eta)
+    x$fresh_objective <- selected_objective(x$eta)
     x
   })
   candidates <- Filter(function(x) {
@@ -2350,7 +2499,7 @@ DPprior_dual_soft <- function(
       controls = controls, M_fit = M_fit, M_verify = M_verify,
       message = "all declared soft trade-off optimizer attempts failed"
     )
-    .dpprior_soft_signal_unusable(.dp_attach_origin(failed, fit))
+    return(.dp_attach_origin(failed, fit))
   }
   candidate <- candidates[[.dpprior_soft_minimum_index(
     vapply(candidates, `[[`, numeric(1), "fresh_objective"),
@@ -2365,13 +2514,7 @@ DPprior_dual_soft <- function(
     log_bounds, controls, endpoint = FALSE,
     allow_approximate = allow_approximate, warm_start = warm_start
   )
-  result <- .dp_attach_origin(result, fit)
-  result_raw <- unclass(result)
-  if (!isTRUE(result_raw[["usable", exact = TRUE]]) &&
-      !identical(result_raw$status, "boundary") && !isTRUE(allow_approximate)) {
-    .dpprior_soft_signal_unusable(result)
-  }
-  result
+  .dp_attach_origin(result, fit)
 }
 
 .dpprior_soft_legacy_target <- function(w1_target, relation = "target") {
@@ -2677,7 +2820,7 @@ DPprior_dual_soft <- function(
     status = status,
     usable = isTRUE(raw[["usable", exact = TRUE]]),
     verified = isTRUE(raw[["verified", exact = TRUE]]),
-    converged = identical(status, "converged"),
+    converged = identical(status, "converged") || .dp_fixed_concentration_fit(raw),
     outcome = if (is.null(condition)) "fit_returned" else
       "condition_retained",
     condition_class = fields[["class", exact = TRUE]],
@@ -2750,7 +2893,8 @@ DPprior_dual_soft <- function(
 #' the most recent verified and usable parameters as starting values.
 #' The count target stays fixed. Changing the grid can change the
 #' starting values, so a single fit at the same `lambda` can differ
-#' slightly. No value is automatically selected.
+#' slightly. Each fit is compared with a grid of other parameters as
+#' described in [DPprior_dual_soft()]. No value is automatically selected.
 #'
 #' @return A `dpprior_tradeoff_curve` data frame with one row per
 #'   requested `lambda` in increasing order. The columns `mu_K`, `var_K`

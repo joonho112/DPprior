@@ -1,4 +1,5 @@
 test_that("stable PMFs can fail distribution adequacy without changing the target", {
+  skip_on_cran()
   interval <- function(type) {
     DPprior_target_K(100L, mu_K = 6.5, K_interval = list(
       lower = 3L, upper = 10L, type = type, coverage = .8, family = "maxent"
@@ -47,6 +48,7 @@ test_that("stable PMFs can fail distribution adequacy without changing the targe
 })
 
 test_that("a verified induced PMF still passes both KL checks", {
+  skip_on_cran()
   p <- pmf_K_marginal(50L, 1.5, 1, compute_log_stirling(50L),
                       M = 160L, M_verify = 320L, strict = TRUE)
   expect_identical(p[[1L]], 0)

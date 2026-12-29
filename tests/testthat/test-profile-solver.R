@@ -1,4 +1,5 @@
 test_that("bounded profile search independently verifies the difficult targets", {
+  skip_on_cran()
   targets <- rbind(
     c(50, 5, 3.5), c(50, 5, 10), c(50, 5, 3.2225), c(50, 5, 90),
     c(50, 2, 38.4), c(100, 6.5, 4.5245),

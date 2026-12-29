@@ -1,4 +1,5 @@
 test_that("K and rho diagnostics report the selected and independent engines", {
+  skip_on_cran()
   for (z in list(c(50, .0526332876098635, .00904987014282563),
                  c(100, .01, 1e-18), c(100, 1, 1e-14))) {
     J <- as.integer(z[1L])
@@ -43,7 +44,7 @@ test_that("K and rho diagnostics report the selected and independent engines", {
   }
 })
 
-test_that("order agreement alone cannot certify a marginal median or mode", {
+test_that("order agreement alone cannot certify a marginal median", {
   # The distance from P(K=1) to 0.5 is smaller than the independent
   # integration uncertainty. This is a forward probability for J=2.
   b <- 1.5596113972117658
@@ -51,14 +52,17 @@ test_that("order agreement alone cannot certify a marginal median or mode", {
   d <- K$verification$discrete
   expect_true(K$verification$pmf$passed)
   expect_lt(abs(K$pmf[1L] - .5), d$reference_error)
-  expect_false(d$mode_resolved || d$quantiles_resolved || d$passed)
+  expect_false(d$quantiles_resolved || d$passed)
+  # Counts 1 and 2 are equally probable. The smaller one is reported.
+  expect_true(d$mode_resolved)
+  expect_identical(d$mode_tied, 1:2)
   expect_identical(K$status, "approximate")
   expect_false(K$verified || K$usable)
   S <- compute_log_stirling(2L)
   expect_error(quantile_K_marginal(.5, 2L, 2, b, S, 80L, 160L, strict = TRUE),
                class = "dpprior_marginal_convergence_error")
-  expect_error(mode_K_marginal(2L, 2, b, S, 80L, 160L, strict = TRUE),
-               class = "dpprior_marginal_convergence_error")
+  k <- mode_K_marginal(2L, 2, b, S, 80L, 160L, strict = TRUE)
+  expect_identical(as.vector(k), 1L)
   ok <- compute_K_diagnostics(2L, 2, 2, M = 80L, M_verify = 160L)
   expect_true(ok$verified && ok$verification$discrete$passed)
   expect_false(ok$provenance$is_fallback)
@@ -68,6 +72,7 @@ test_that("order agreement alone cannot certify a marginal median or mode", {
 })
 
 test_that("both public entry points withhold an unresolved K decision", {
+  skip_on_cran()
   # Construct a genuine A1 fit whose P1 is at the median transition.
   rate <- stats::uniroot(function(b) {
     .dp_integrate_gamma(20L, 2, b, what = "pmf")$pmf[2L] - .5

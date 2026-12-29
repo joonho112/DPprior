@@ -81,7 +81,8 @@ It evaluates the requested values from largest to smallest, using
 the most recent verified and usable parameters as starting values.
 The count target stays fixed. Changing the grid can change the
 starting values, so a single fit at the same \code{lambda} can differ
-slightly. No value is automatically selected.
+slightly. Each fit is compared with a grid of other parameters as
+described in \code{\link[=DPprior_dual_soft]{DPprior_dual_soft()}}. No value is automatically selected.
 }
 \examples{
 goal <- list(metric = "wsb_tail", threshold = 0.5,

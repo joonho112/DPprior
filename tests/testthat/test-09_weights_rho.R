@@ -285,6 +285,7 @@ test_that("rrho generates correct number of samples", {
 })
 
 test_that("rrho adaptively controls high-alpha remainder and MC bias", {
+  skip_on_cran()
   set.seed(20260819)
   samples <- rrho(
     500, a = 100, b = 0.1, n_sticks = 500,

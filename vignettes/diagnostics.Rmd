@@ -25,7 +25,7 @@ number of occupied clusters. We also think it unlikely that a randomly
 drawn site will belong to a component accounting for more than half the
 population of sites. Do these judgments agree?
 
-We use DPprior 3.0.0. The variance of eight is a choice for this example.
+We use DPprior 3.0.1. The variance of eight is a choice for this example.
 Lee (in press) uses ten in the worked example. For that analysis, see the
 [replication guide for version 2.0.0](https://joonho112.github.io/DPprior-paper-replication/).
 

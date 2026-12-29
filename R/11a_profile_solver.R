@@ -149,7 +149,7 @@
 
 .dp_profile_solve <- function(
     J, mu_K, var_K, M = 80L, M_verify = 160L, tol_F = 1e-8, tol_rel = 1e-8,
-    verification_abs_tol = 1e-10, verification_rel_tol = 1e-8) {
+    verification_abs_tol = 1e-10, verification_rel_tol = 1e-8, recorded = NULL) {
   # The public solver owns the feasibility decision. Neither a missing
   # bracket nor any other numerical failure here is a proof of infeasibility.
   mu_K <- unname(mu_K)
@@ -234,7 +234,18 @@
     }
     stop("shape_not_bracketed")
   }
-  root <- tryCatch(search(), error = identity)
+  if (!is.null(recorded)) {
+    # Verify a saved solution. How many steps the search took can depend on
+    # the computer, so the saved path only has to be consistent with it.
+    path <- .dp_profile_path(recorded, target, J, length(grid$s))
+    if (is.null(path)) return(finish("invalid_profile_path"))
+    a <- recorded$a
+    b <- recorded$b
+    trials <- recorded$trace
+    bracket <- path$bracket
+    cost[names(path$cost)] <- path$cost
+  }
+  root <- if (is.null(recorded)) tryCatch(search(), error = identity)
   if (inherits(root, "error")) {
     message <- conditionMessage(root)
     if (message %in% c("rate_iteration_limit", "nonfinite_rate_residual",
@@ -246,10 +257,12 @@
   }
   # Retrieve the already evaluated rate at the reported root. Do not spend
   # an unrecorded inner solve or accept a stale neighboring ordinate.
-  index <- which(vapply(trials, function(x) identical(x$log_shape, root), logical(1)))
-  if (!length(index)) return(finish("shape_root_not_evaluated"))
-  a <- exp(root)
-  b <- trials[[index[1L]]]$b
+  if (is.null(recorded)) {
+    index <- which(vapply(trials, function(x) identical(x$log_shape, root), logical(1)))
+    if (!length(index)) return(finish("shape_root_not_evaluated"))
+    a <- exp(root)
+    b <- trials[[index[1L]]]$b
+  }
   check <- tryCatch(.dp_profile_verify(
     J, a, b, target, tolerance, controls$M, controls$M_verify,
     controls$abs_tol, controls$rel_tol
@@ -267,4 +280,45 @@
     counted, numeric(1)
   ))
   finish(check$reason, check$detail, check)
+}
+
+# The number of steps and the bracket implied by the trace of a saved search.
+# NULL means that the trace is incomplete or does not contain the solution.
+.dp_profile_path <- function(recorded, target, J, nodes) {
+  number <- function(z) is.double(z) && is.null(attributes(z)) && length(z) == 1L && is.finite(z)
+  count <- function(z) is.integer(z) && is.null(attributes(z)) && length(z) == 1L && !is.na(z) && z >= 1L
+  trace <- recorded$trace
+  if (!number(recorded$a) || !number(recorded$b) || recorded$a <= 0 || recorded$b <= 0 ||
+      !is.list(trace) || !is.null(attributes(trace)) || !length(trace)) return(NULL)
+  numbers <- c("log_shape", "log_rate", "variance_residual", "b", "mean_residual", "variance")
+  counts <- c("iterations", "evaluations")
+  keys <- c("stage", numbers[1:3], "ok", numbers[4:6], counts)
+  row_ok <- function(x) {
+    is.list(x) && identical(attributes(x), list(names = keys)) && identical(x$ok, TRUE) &&
+      all(vapply(x[numbers], number, logical(1))) && all(vapply(x[counts], count, logical(1))) &&
+      x$evaluations <= 100L && x$iterations <= 96L &&
+      .dp_same_numbers(x$log_rate, log(x$b)) &&
+      .dp_same_numbers(x$variance_residual, x$variance - target[[2L]], target[[2L]])
+  }
+  if (!all(vapply(trace, row_ok, logical(1)))) return(NULL)
+  stage <- lapply(trace, `[[`, "stage")
+  expansions <- sum(vapply(stage, identical, logical(1), "expand"))
+  roots <- sum(vapply(stage, identical, logical(1), "root"))
+  if (expansions > 32L || roots > 100L || !identical(
+    stage, as.list(rep(c("start", "expand", "root"), c(1L, expansions, roots))))) return(NULL)
+  value <- function(key) vapply(trace, `[[`, trace[[1L]][[key]], key)
+  x <- value("log_shape")
+  start <- log(target[[1L]] - 1) + log(J - target[[1L]]) - log(target[[2L]])
+  found <- .dp_near(exp(x), recorded$a) & .dp_near(value("b"), recorded$b)
+  outer <- recorded$cost[["outer_iterations"]]
+  if (!.dp_same_numbers(x[[1L]], start) || !any(found) ||
+      !is.integer(outer) || length(outer) != 1L || !outer %in% 0:96) return(NULL)
+  ends <- if (expansions) range(x[expansions + 0:1]) else x[c(1L, 1L)]
+  inner <- value("iterations")
+  calls <- value("evaluations")
+  list(bracket = c(lower = ends[[1L]], upper = ends[[2L]]),
+       cost = list(expansions = expansions, outer_iterations = outer, outer_evaluations = roots,
+                   inner_iterations = sum(inner), max_inner_iterations = max(inner),
+                   inner_evaluations = sum(calls), max_inner_evaluations = max(calls),
+                   laplace_nodes = nodes * sum(calls)))
 }

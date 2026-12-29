@@ -295,7 +295,7 @@ $\sigma_K^2>\mu_K-1$, in addition to the support conditions. By
 default a direct call stops if the target would require projection.
 In `DPprior_fit()`, supply `a1_projection` only for `method = "A1"`.
 If the inputs come from a named vector, extract a single value with
-`[[` or remove its name. In version 3.0.0 a name attached to a number
+`[[` or remove its name. In version 3.0.1 a name attached to a number
 can cause a direct call to `DPprior_a1()` to fail.
 
 ```{r initial-values}

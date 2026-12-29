@@ -27,7 +27,7 @@ before seeing their outcomes.
 
 ```r
 library(DPprior)
-stopifnot(packageVersion("DPprior") == "3.0.0")
+stopifnot(packageVersion("DPprior") == "3.0.1")
 fit <- DPprior_fit(J = 50L, mu_K = 5, var_K = 8)
 fields <- c("status", "scope", "complete", "verified", "usable")
 state <- as.data.frame(fit)
@@ -114,28 +114,28 @@ For the hard fit, 0.25 is an upper limit. The expected count rises
 to 7.488. That fit has scope `"sensitivity_only"`. Both the 0.40
 threshold and the 0.25 target are specific to this analysis. The
 [worked comparison](https://joonho112.github.io/DPprior/articles/dual-anchor.html)
-repeats the selection in version 3.0.0. For a model using the selected
+repeats the selection in version 3.0.1. For a model using the selected
 prior, take the shape and rate from `primary`, the fit retained in
 that comparison. Fitting `soft` on its own can give slightly different
 values because the grid uses earlier fits as starting values.
 
 ## Choose the version for your analysis
 
-For a new analysis with **3.0.0**, start in the directory containing
+For a new analysis with **3.0.1**, start in the directory containing
 the source archive with its dependencies installed. These commands
 create a separate library in a POSIX shell. Choose a new directory
 name if the one below already exists.
 
 ```sh
-lib="$PWD/DPprior-lib-3.0.0"
+lib="$PWD/DPprior-lib-3.0.1"
 mkdir "$lib" &&
-  R CMD INSTALL -l "$lib" DPprior_3.0.0.tar.gz &&
+  R CMD INSTALL -l "$lib" DPprior_3.0.1.tar.gz &&
   R_LIBS="$lib" R --vanilla
 ```
 
 For an unpacked copy, replace the archive name with the path to the
 source directory. To reopen this library from the same directory, use
-`R_LIBS="$PWD/DPprior-lib-3.0.0" R --vanilla`. Check
+`R_LIBS="$PWD/DPprior-lib-3.0.1" R --vanilla`. Check
 `find.package("DPprior")` and `packageVersion("DPprior")` before loading
 a saved analysis.
 
@@ -143,14 +143,14 @@ Alternatively, start a fresh R session in the archive directory.
 On Windows, building dependencies from source may require Rtools.
 
 ```R
-lib <- file.path(getwd(), "DPprior-lib-3.0.0")
+lib <- file.path(getwd(), "DPprior-lib-3.0.1")
 stopifnot(!"DPprior" %in% loadedNamespaces(), dir.create(lib))
-install.packages("DPprior_3.0.0.tar.gz", lib = lib, repos = NULL,
+install.packages("DPprior_3.0.1.tar.gz", lib = lib, repos = NULL,
                  type = "source", dependencies = FALSE)
 .libPaths(c(lib, .libPaths()))
 stopifnot(identical(normalizePath(find.package("DPprior")),
                     normalizePath(file.path(lib, "DPprior"))),
-          packageVersion("DPprior") == "3.0.0")
+          packageVersion("DPprior") == "3.0.1")
 ```
 
 To reuse this installation, set `lib` to the same directory in a new
@@ -235,7 +235,7 @@ from the original script. A direct call to `DPprior_a2_newton()`
 has no such argument.
 
 Check the original script for the exact inputs and settings. Version
-2.0.0 did not record them all. Load version 3.0.0 before running
+2.0.0 did not record them all. Load version 3.0.1 before running
 this example.
 
 ```R

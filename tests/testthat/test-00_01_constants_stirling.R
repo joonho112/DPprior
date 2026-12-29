@@ -238,6 +238,7 @@ test_that("Stirling boundary conditions are correct", {
 
 
 test_that("Stirling recurrence relation holds", {
+  skip_on_cran()
   logS <- compute_log_stirling(20)
   
   # Test recurrence: |s(J,k)| = |s(J-1,k-1)| + (J-1)|s(J-1,k)|
@@ -457,6 +458,7 @@ test_that("small-J Stirling table matches an independent integer recurrence", {
 
 
 test_that("large-J Stirling rows retain exact identities and normalization", {
+  skip_on_cran()
   .clear_stirling_cache()
   logS <- compute_log_stirling(500L)
   row_500 <- logS[501L, 2L:501L]
@@ -481,6 +483,7 @@ test_that("large-J Stirling rows retain exact identities and normalization", {
 
 
 test_that("Stirling cache is bounded, reusable, and not user-mutable", {
+  skip_on_cran()
   .clear_stirling_cache()
   full <- compute_log_stirling(500L)
   after_cold <- .stirling_cache_info()

@@ -1,4 +1,5 @@
 test_that("direct KL requires an admissible request independently of version labels", {
+  skip_on_cran()
   m <- DPprior_a2_kl(50L, list(mu_K = 5, var_K = 8), method = "chisq")
   expect_identical(as.data.frame(m)$scope, "verified")
   expect_identical(m$computation$resources$kl_request$domain, "interior")

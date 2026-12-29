@@ -1,4 +1,5 @@
 test_that("A2-MN distinguishes inadmissible targets from computational limits", {
+  skip_on_cran()
   for (v in c(3, 180, 181)) {
     x <- tryCatch(DPprior_a2_newton(50, 5, v), error = identity)
     expect_s3_class(x, "dpprior_inverse_domain_error")
@@ -40,6 +41,7 @@ test_that("profile recovery preserves requested moments and independent evidence
 })
 
 test_that("a profile wrapper records the requested scope without a GL success claim", {
+  skip_on_cran()
   fit <- DPprior_fit(20L, 5, M = 80L)
   higher <- DPprior_fit(20L, 5, M = 160L)
   expect_identical(fit$method, "A2-MN+profile")
@@ -65,6 +67,7 @@ test_that("a profile wrapper records the requested scope without a GL success cl
 })
 
 test_that("profile replay rejects changed requests, methods, estimates and evidence", {
+  skip_on_cran()
   fit <- DPprior_fit(50, 5, 90, method = "A2-MN")
   check <- function(x) expect_error(.dpprior_validate_object(x), class = "dpprior_schema_error")
   x <- fit

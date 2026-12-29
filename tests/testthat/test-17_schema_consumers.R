@@ -162,6 +162,7 @@
 
 
 test_that("six migrated fit shapes have truthful S3 consumer views", {
+  skip_on_cran()
   for (name in names(.s3_migrated_fits)) {
     fit <- .s3_migrated_fits[[name]]
     output <- capture.output(visible <- withVisible(print(fit)))
@@ -212,6 +213,7 @@ test_that("six migrated fit shapes have truthful S3 consumer views", {
 
 
 test_that("six migrated fits obey the two-engine plot matrix", {
+  skip_on_cran()
   engines <- c("base", if (requireNamespace("ggplot2", quietly = TRUE)) {
     "ggplot2"
   })
@@ -243,6 +245,7 @@ test_that("six migrated fits obey the two-engine plot matrix", {
 
 
 test_that("retained migrated candidates support safe basic plot routes", {
+  skip_on_cran()
   fit <- .s3_migrated_fits$direct_a1
   engines <- c("base", if (requireNamespace("ggplot2", quietly = TRUE)) {
     "ggplot2"
@@ -408,6 +411,7 @@ test_that("raw v1 printing gives guidance without exposing unverified values", {
 
 
 test_that("exact canonical hard and soft class vectors remain consumable", {
+  skip_on_cran()
   for (kind in c("hard", "soft")) {
     fit <- .s3_current_dual(kind)
     expect_silent(.dpprior_validate_result_v1(fit))

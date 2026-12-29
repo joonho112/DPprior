@@ -45,7 +45,10 @@ indexed from count zero. The integer \code{quantiles} follow the order
 of \code{probs}. Their names round percentages to whole numbers.
 Use \code{metadata$quantiles} for the original probabilities,
 \code{previous_cdf} and \code{achieved_cdf}. See \code{metadata$status} for the
-overall check.
+overall check. When the check of the mode finds a tie, \code{mode} is the
+smallest tied count and \code{metadata$discrete_verification$mode$tied}
+lists them all. Without \code{M_verify}, or if that check fails, \code{mode} is
+the count from the first calculation.
 }
 \description{
 Calculate moments, quantiles and the mode of the number of clusters

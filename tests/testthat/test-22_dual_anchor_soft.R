@@ -113,6 +113,7 @@
 
 
 test_that("lambda one is an exact canonical no-optimizer endpoint", {
+  skip_on_cran()
   never_call <- function(...) stop("optimizer must not run")
   for (fit in list(.soft22_mn_fit(200L), .soft22_kl_fit(200L))) {
     input_raw <- unclass(fit)
@@ -165,6 +166,7 @@ test_that("lambda one is an exact canonical no-optimizer endpoint", {
 
 
 test_that("soft public inputs fail closed before scientific work", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   expect_error(
     DPprior_dual_soft(fit, .soft22_tail_target()),
@@ -225,6 +227,7 @@ test_that("soft public inputs fail closed before scientific work", {
 
 
 test_that("interior result binds selected loss, ledger, and refined KKT evidence", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   result <- DPprior_dual_soft(
     fit, .soft22_tail_target(), lambda = 0.7,
@@ -455,6 +458,7 @@ test_that("actual A2-MN and strict-PMF A2-KL cover four weight metrics", {
 
 
 test_that("boundary status is verified only with bound-aware KKT evidence", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   input_parameters <- unclass(unclass(fit)[["parameters", exact = TRUE]])
   eta <- log(c(
@@ -492,6 +496,7 @@ test_that("boundary status is verified only with bound-aware KKT evidence", {
 
 
 test_that("fallback attempts and selection remain fully canonical", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   injected <- function(par, fn, method, lower = NULL, upper = NULL,
                        control = list(), ...) {
@@ -526,6 +531,7 @@ test_that("fallback attempts and selection remain fully canonical", {
 
 
 test_that("a forged primary objective is rejected before fallback selection", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   counts <- stats::setNames(c(1, 0), c("function", "gradient"))
   injected <- function(par, fn, method, lower = NULL, upper = NULL,
@@ -569,6 +575,7 @@ test_that("a forged primary objective is rejected before fallback selection", {
 
 
 test_that("no candidate is a typed failed canonical result", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   injected <- function(...) stop("injected optimizer failure")
   caught <- .soft22_capture(DPprior_dual_soft(
@@ -620,6 +627,7 @@ test_that("no candidate is a typed failed canonical result", {
 
 
 test_that("finite nonzero-exit candidates are approximate and opt-in only", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   counts <- stats::setNames(c(1, 0), c("function", "gradient"))
   injected <- function(par, fn, method, ...) {
@@ -695,6 +703,7 @@ test_that("reported optimizer objective cannot manufacture a public candidate", 
 
 
 test_that("canonical input is accessor-safe and compatibility science is inert", {
+  skip_on_cran()
   fit <- .soft22_mn_fit()
   target <- .soft22_tail_target()
   baseline <- DPprior_dual_soft(
@@ -754,6 +763,7 @@ test_that("canonical input is accessor-safe and compatibility science is inert",
 
 
 test_that("serialization is lossless and canonical mutations fail typed", {
+  skip_on_cran()
   result <- DPprior_dual_soft(
     .soft22_mn_fit(), .soft22_tail_target(), 0.7,
     M_fit = 80L, M_verify = 160L
@@ -863,6 +873,7 @@ test_that("serialization is lossless and canonical mutations fail typed", {
 
 
 test_that("unverified A1 and interval A2-KL inputs cannot enter soft decisions", {
+  skip_on_cran()
   a1 <- DPprior_fit(
     20L, 4, 8, method = "A1", check_diagnostics = FALSE
   )
@@ -939,6 +950,7 @@ test_that("trade-off curve is canonical, order-independent, and warm-started", {
 
 
 test_that("curve condition slots preserve mixed success and failure identity", {
+  skip_on_cran()
   injected <- function(fit, target, lambda, ...) {
     if (identical(lambda, 0.7)) stop("injected lambda 0.7 failure")
     DPprior_dual_soft(fit, target, lambda, ...)
@@ -975,6 +987,7 @@ test_that("curve condition slots preserve mixed success and failure identity", {
 
 
 test_that("curve backend errors retain only validated canonical failed results", {
+  skip_on_cran()
   curve <- compute_tradeoff_curve(
     20L, list(mu_K = 4, var_K = 8),
     lambda_seq = c(0.4, 1, 0.7), M = 80L, M_verify = 160L,
@@ -1008,6 +1021,7 @@ test_that("curve backend errors retain only validated canonical failed results",
 
 
 test_that("curve rejects forged canonical science and bypasses S3 accessors", {
+  skip_on_cran()
   forged_fit <- function(fit, target, lambda, ...) {
     point <- DPprior_dual_soft(fit, target, lambda, ...)
     raw <- unclass(point)
@@ -1050,6 +1064,7 @@ test_that("curve rejects forged canonical science and bypasses S3 accessors", {
 
 
 test_that("curve points retain the exact input fit, even on backend failure", {
+  skip_on_cran()
   for (case in c("downgrade", "replace_parent")) {
     supplied <- returned <- NULL
     changed <- function(fit, target, lambda, ...) {
@@ -1090,6 +1105,7 @@ test_that("curve points retain the exact input fit, even on backend failure", {
 
 
 test_that("curve public controls and lambda policy remain fail closed", {
+  skip_on_cran()
   common <- list(
     J = 20L, K_target = list(mu_K = 4, var_K = 8),
     target = .soft22_tail_target(), M = 80L
@@ -1144,6 +1160,7 @@ test_that("curve public controls and lambda policy remain fail closed", {
 
 
 test_that("soft order aliases retain the original positions and verification", {
+  skip_on_cran()
   fit <- DPprior_a2_newton(20L, 4, 8, M = 160L, M_verify = 320L)
   target <- .soft22_tail_target()
   endpoint <- function(...) DPprior_dual_soft(fit, target, 1, ...)
@@ -1205,6 +1222,7 @@ test_that("soft order collisions are rejected before evaluating arguments", {
 })
 
 test_that("the worked soft decision uses point identity independent of row order", {
+  skip_on_cran()
   target <- list(metric = "wsb_tail", relation = "target", threshold = .5, value = .25)
   curve <- compute_tradeoff_curve(
     J = 50L, K_target = list(mu_K = 5, var_K = 10), target = target,
@@ -1237,6 +1255,7 @@ test_that("soft losses prefer a successful exit only at the exact minimum", {
 })
 
 test_that("the mixed mean recovers on an exact soft optimizer tie", {
+  skip_on_cran()
   fit <- DPprior_fit(50L, 5, 10, M = 160L)
   target <- list(metric = "wsb_mean", relation = "target", value = .35)
   for (m in .comparison_cases(c(80L, 160L), 1L)) {
@@ -1276,6 +1295,7 @@ test_that("the mixed mean recovers on an exact soft optimizer tie", {
 })
 
 test_that("soft scalar labels preserve the K-only endpoint and verification", {
+  skip_on_cran()
   base <- DPprior_fit(50L, 5, 10, M = 160L, check_diagnostics = FALSE)
   target <- list(metric = c(m = "wsb_tail"), relation = c(r = "target"),
                  threshold = c(t = .5), value = c(v = .25))
@@ -1297,6 +1317,7 @@ test_that("soft scalar labels preserve the K-only endpoint and verification", {
 })
 
 test_that("aliases in a curve remain the original request in every fit", {
+  skip_on_cran()
   run <- function(target) {
     compute_tradeoff_curve(50L, list(mu_K = 5, var_K = 10),
       target = target, lambda_seq = c(.3, 1), M = 160L, M_verify = 320L)

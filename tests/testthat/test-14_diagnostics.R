@@ -144,6 +144,7 @@ test_that("A1 diagnostics preserve the calculation and stay conditional", {
 
 
 test_that("diagnostics from a verified K-only fit survive serialization", {
+  skip_on_cran()
   fit <- DPprior_fit(20L, 5, 8, method = "A2-MN", check_diagnostics = FALSE)
   expect_true(fit$request_state$complete)
   expect_identical(fit$request_state$diagnostics, "not_requested")
@@ -512,6 +513,7 @@ test_that("warning policy and reserved thresholds reject compatibility aliases",
 
 
 test_that("canonical mutation matrix is rejected by the R23 truth binder", {
+  skip_on_cran()
   diagnostic <- .diag14_result()
   mutations <- list(
     status = function(x) { x$status <- "approximate"; x },

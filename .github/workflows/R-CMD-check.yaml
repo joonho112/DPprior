@@ -13,7 +13,7 @@ on:
       expected_sha256:
         type: string
         required: true
-        description: "Approved SHA-256 of DPprior_3.0.0.tar.gz"
+        description: "Approved SHA-256 of DPprior_3.0.1.tar.gz"
 
 env:
   OMP_NUM_THREADS: '1'
@@ -55,7 +55,7 @@ jobs:
           cd "$RUNNER_TEMP"
           R CMD build "$GITHUB_WORKSPACE"
           mkdir -p "$GITHUB_WORKSPACE/candidate"
-          mv DPprior_3.0.0.tar.gz "$GITHUB_WORKSPACE/candidate/"
+          mv DPprior_3.0.1.tar.gz "$GITHUB_WORKSPACE/candidate/"
       - name: Retrieve previously built source for an exact rerun
         if: github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v8
@@ -71,14 +71,14 @@ jobs:
           EXPECTED: ${{ inputs.expected_sha256 }}
         run: |
           import hashlib, os, pathlib, tarfile
-          path = pathlib.Path("candidate/DPprior_3.0.0.tar.gz")
+          path = pathlib.Path("candidate/DPprior_3.0.1.tar.gz")
           sha = hashlib.sha256(path.read_bytes()).hexdigest()
           if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
               if sha != os.environ["EXPECTED"].lower():
                   raise SystemExit("Candidate SHA-256 does not match")
           with tarfile.open(path) as tar:
               dcf = tar.extractfile("DPprior/DESCRIPTION").read().decode().splitlines()
-              if "Package: DPprior" not in dcf or "Version: 3.0.0" not in dcf:
+              if "Package: DPprior" not in dcf or "Version: 3.0.1" not in dcf:
                   raise SystemExit("Unexpected package or version")
               for name in ["quick-start", "introduction"]:
                   tar.getmember(f"DPprior/inst/doc/{name}.html")
@@ -88,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dpprior-source
-          path: candidate/DPprior_3.0.0.tar.gz
+          path: candidate/DPprior_3.0.1.tar.gz
           if-no-files-found: error
 
   check:
@@ -109,7 +109,7 @@ jobs:
       EXPECTED_SHA: ${{ needs.source.outputs.sha256 }}
       R_SERIES: ${{ matrix.config.r }}
       PROFILE: ${{ matrix.deps }}
-      PKGFILE: DPprior_3.0.0.tar.gz
+      PKGFILE: DPprior_3.0.1.tar.gz
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -146,7 +146,7 @@ jobs:
           print(sessionInfo())
           print(.libPaths())
           stopifnot(!any(opt %in% rownames(installed.packages())),
-                    as.character(packageVersion("DPprior")) == "3.0.0")
+                    as.character(packageVersion("DPprior")) == "3.0.1")
           fit <- DPprior_fit(50L, 5, 10, M = 160L)
           state <- as.data.frame(fit)
           stopifnot(isTRUE(state$complete), isTRUE(state$verified), isTRUE(state$usable),

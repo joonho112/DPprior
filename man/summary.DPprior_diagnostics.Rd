@@ -21,7 +21,9 @@ are the mean and coefficient of variation of the concentration
 parameter.
 \item \code{E_K_J}, \code{SD_K_J}, and \code{Mode_K_J} describe the number of occupied
 clusters among \code{J} units. The mode is \code{NA} if the count
-distribution is missing or unverified.
+distribution is missing or unverified. If several counts share
+the largest probability, \code{Mode_K_J} is the smallest of them and
+\code{Mode_K_J_tied} is \code{TRUE}. The printed diagnostics name the others.
 \item \code{E_W_SB} is the mean population weight of the component containing
 a random unit. \code{P_W_SB_gt_50} and \code{P_W_SB_gt_90} give the
 probabilities that this weight exceeds 0.5 and 0.9. \code{E_rho} is

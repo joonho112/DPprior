@@ -58,9 +58,10 @@ targets and run the diagnostics on the new fit.
 
 When moving an analysis between systems, save the object with
 \code{saveRDS()} in binary form. Text conversion can round a stored quantity.
-Even when \code{readRDS()} succeeds, a numerical check on another system
-can fail. Leave the original unchanged, refit from the original inputs,
-and compare the results before using them.
+The last digits of a calculation can differ between systems, and such
+differences are accepted. If a numerical check still fails, leave the
+original unchanged, refit from the original inputs, and compare the
+results before using them.
 }
 \examples{
 target <- DPprior_target_K(J = 50, mu_K = 5, var_K = 10)

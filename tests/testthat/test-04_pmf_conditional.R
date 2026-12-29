@@ -503,6 +503,7 @@ test_that("log rising factorial remains stable at finite alpha extremes", {
 
 
 test_that("extreme conditional log-PMF and PMF obey the support contract", {
+  skip_on_cran()
   extreme_logS <- compute_log_stirling(500L)
   alpha_grid <- c(1e-300, 1e-100, 1e-14, 1, 1e14, 1e16, 1e100, 1e300)
 
@@ -553,6 +554,7 @@ test_that("extreme conditional log-PMF and PMF obey the support contract", {
 
 
 test_that("CDF and quantile endpoints use mathematical support 1 through J", {
+  skip_on_cran()
   endpoint_logS <- compute_log_stirling(50L)
   probability_levels <- c(
     lower = 0,

@@ -5,6 +5,13 @@
     identical(x$provenance$backend$package_version, "2.0.0")
 }
 
+# DPprior 3.0.0 accepted some results that a later version recalculates. Read
+# its records under the rules in force when they were written. A new fit never
+# carries this version number.
+.dp_v300_backend <- function(x) {
+  identical(x$provenance$backend$package_version, "3.0.0")
+}
+
 # Reproduce the old order of operations for archived calculations only.
 # Removing the common lgamma offset earlier improves current quadrature,
 # but changes the finite differences stored by 2.0.0 for large shapes.

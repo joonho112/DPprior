@@ -1,4 +1,5 @@
 test_that("tilted endpoint bounds cover the entire log PMF", {
+  skip_on_cran()
   # Independent mode-centered integration on each k separately. Columns
   # following J, shape and rate are log masses at 1, J/2 and J respectively.
   cases <- list(

@@ -33,7 +33,7 @@ in two. If this seems too high, how much are we willing to change our
 initial judgment about the count?
 
 We use the example in Lee (in press, *Worked Example, Software, and
-Reporting*). We refit the priors with DPprior 3.0.0. The original
+Reporting*). We refit the priors with DPprior 3.0.1. The original
 [replication guide](https://joonho112.github.io/DPprior-paper-replication/)
 uses DPprior 2.0.0
 ([commit 16919d3](https://github.com/joonho112/DPprior/commit/16919d3a36f97cad1d257c3610d9e022ecf0f0ab)).
@@ -525,7 +525,7 @@ path[path$lambda %in% c(0.25, 0.30, 0.40),
 
 All 29 candidates passed the numerical and boundary checks, and 22 met
 the probability criterion. The largest eligible $\lambda$ was 0.30.
-At this value $S(0.5)=0.398370$ to six decimal places. The next larger
+At this value $S(0.5)=0.398369$ to six decimal places. The next larger
 value, 0.40, gives 0.420639. Including 0.30 in the grid let us retain
 more of the original count judgment. The comparison concerns these
 grid points. A numerical search does not establish a global optimum.

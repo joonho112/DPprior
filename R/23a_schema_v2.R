@@ -31,15 +31,15 @@
 }
 
 # A single-entry cache is keyed by the complete validated numerical
-# request, not by the serialized estimate. Entries are computed locally,
-# never populated with values supplied by a reader.
+# request and the saved solution, whose accuracy is calculated again here.
 .dp_replay_profile <- local({
   key <- value <- NULL
-  function(request) {
-    if (!identical(request, key)) {
-      fresh <- do.call(.dp_profile_solve, request)
+  function(request, recorded) {
+    recorded <- recorded[c("a", "b", "trace", "cost")]
+    if (!identical(list(request, recorded), key)) {
+      fresh <- do.call(.dp_profile_solve, c(request, list(recorded = recorded)))
       if (!isTRUE(fresh$ok)) return(fresh)
-      key <<- request
+      key <<- list(request, recorded)
       value <<- fresh
     }
     value
@@ -82,7 +82,8 @@
     "selected_residual_tolerance_not_met", "verification_residual_tolerance_not_met",
     "quadrature_order_disagreement", "independent_evidence_missing",
     "independent_quadrature_disagreement", "independent_auxiliary_failed",
-    "independent_target_residual"), "inverse.trigger", "a known fallback reason")
+    "independent_target_residual", "variance_floor_unresolved"), "inverse.trigger",
+    "a known fallback reason")
   check(is.list(history$previous) && !is.object(history$previous) &&
           length(history$previous) %in% 1:2, "inverse.previous", "earlier optimizer attempts")
   for (i in seq_along(history$previous)) {
@@ -103,8 +104,8 @@
           "inverse.previous", "plain prior attempt summaries in solver order")
   }
   original <- history$original
-  .dpprior_schema_exact_names(original, setdiff(names(formals(.dp_run_newton)),
-    c("verbose", "history_only")), "result.inverse.original")
+  .dpprior_schema_exact_names(original, setdiff(names(formals(.dp_run_newton)), "verbose"),
+    "result.inverse.original")
   check(all(vapply(original, function(z) is.null(z) || .dpprior_schema_is_finite_scalar(z) ||
                          identical(z, TRUE) || identical(z, FALSE), logical(1))),
         "inverse.original", "plain numerical inputs and flags")
@@ -118,11 +119,14 @@
     verification_abs_tol = min(original$verification_abs_tol, 1e-10),
     verification_rel_tol = min(original$verification_rel_tol, 1e-8))
   check(identical(req, effective), "inverse.request", "the effective controls derived from the original request")
-  # Elapsed wall time is informational. Every other attempt field and the
-  # reason for recovery must match the solver run from the recorded start.
-  observed <- history[c("original", "trigger", "previous", "controls")]
-  check(identical(.dp_without_times(observed), .dp_replay_newton_history(original)),
-        "inverse.previous", "the reproduced optimizer attempts and trigger")
+  # The earlier attempts failed. Where they stopped, and sometimes why, can
+  # differ between computers, so they are not repeated. They must be possible
+  # for the recorded settings and explain why the profile search was needed.
+  check(identical(ctrl, .a2_schema_controls(original$max_iter, original$damping,
+          original$use_fallback, min(original$tol_step, 1e-10))),
+        "inverse.controls", "the settings of the original request")
+  check(.dp_attempts_ok(history), "inverse.previous",
+        "earlier attempts consistent with their settings and the fallback reason")
   .dpprior_schema_validate_named_list(history$backend, "result.inverse.backend")
   check(identical(history$backend$package, "DPprior") &&
         identical(history$backend$implementation, "R/11a_profile_solver.R:.dp_profile_solve"),
@@ -164,32 +168,47 @@
     check(identical(diag$authority$warning_policy, wrapper$warning_policy),
           "diagnostics", "the requested warning policy")
   }
-  fresh <- .dp_replay_profile(req)
+  recorded <- raw$verification[["profile", exact = TRUE]]
+  check(is.list(recorded) && all(c("a", "b", "trace", "cost") %in% names(recorded)) &&
+          is.list(recorded$cost), "verification", "the saved profile solution")
+  fresh <- .dp_replay_profile(req, recorded)
   check(isTRUE(fresh$ok), "verification", "a reproducible profile solution")
+  check(identical(history$backend$package_version, "3.0.0") ||
+          .dp_profile_floor_ok(req$J, fresh$target, fresh$residuals),
+        "verification", "a variance that can be separated from its lower limit")
   eta <- log(c(fresh$a, fresh$b))
   check(all(eta > min(.LOG_BOUNDS_DEFAULT) + 1e-6 &
               eta < max(.LOG_BOUNDS_DEFAULT) - 1e-6),
         "parameters", "an interior solution")
   reconstructed <- .dp_profile_fit(history, fresh, K, wrapper, diag)
-  check(identical(x, reconstructed), "verification",
+  check(.dp_same_record(x, reconstructed, req$var_K), "verification",
         "the original request, solution, numerical evidence, aliases and eligibility")
   invisible(x)
 }
 
-.dp_without_times <- function(history) {
-  if (is.null(history)) return(NULL)
-  history$previous <- lapply(history$previous, function(x) { x$elapsed <- NULL; x })
-  history
+.dp_attempts_ok <- function(history) {
+  reasons <- list(
+    c("max_iterations", "moment_or_jacobian_evaluation_failed", "newton_linear_solve_failed",
+      "stagnation_small_step", "line_search_failed", "undamped_step_rejected",
+      "singular_scaled_jacobian", "ill_conditioned_scaled_jacobian",
+      "residual_tolerance_met", "post_loop_residual_tolerance_met"),
+    c("optimizer_error", "invalid_optimizer_result", "optimizer_exit_nonzero",
+      "fallback_candidate_evaluation_failed", "fallback_candidate_outside_bounds",
+      "fallback_residual_tolerance_not_met", "fallback_candidate_not_better",
+      "fallback_residual_tolerance_met"))
+  solved <- c("residual_tolerance_met", "post_loop_residual_tolerance_met",
+              "fallback_residual_tolerance_met")
+  attempts <- history$previous
+  reason <- vapply(attempts, `[[`, character(1), "reason")
+  steps <- vapply(attempts, function(x) if (is.null(x$iterations)) 0 else
+    as.numeric(x$iterations), numeric(1))
+  # Nelder-Mead evaluates the simplex before it counts its steps.
+  limits <- c(history$controls$max_iter, history$controls$fallback$maxit + 10)
+  last <- length(attempts)
+  all(steps <= limits[seq_along(steps)]) &&
+    all(vapply(seq_along(reason), function(i) reason[[i]] %in% reasons[[i]], logical(1))) &&
+    # The second method runs only after the first one fails, and the profile
+    # search follows either two failures or a solution that was not verified.
+    identical(last == 2L, !reason[[1L]] %in% solved) &&
+    identical(reason[[last]] %in% solved, history$trigger != "solver_did_not_converge")
 }
-
-.dp_replay_newton_history <- local({
-  key <- value <- NULL
-  function(original) {
-    if (!identical(original, key)) {
-      replay <- do.call(.dp_run_newton, c(original, list(history_only = TRUE)), quote = TRUE)
-      value <<- .dp_without_times(replay)
-      key <<- original
-    }
-    value
-  }
-})

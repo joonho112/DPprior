@@ -25,6 +25,7 @@
   metric = "wsb_tail", threshold = 0.5, relation = "target", value = 0.25), lambda = 1)
 
 test_that("a failed full request cannot become a verified parent", {
+  skip_on_cran()
   .request_budget(80L)
   err <- .request_call(M = 80L)
   expect_s3_class(err, "dpprior_diagnostics_approximation_error")
@@ -55,6 +56,7 @@ test_that("a failed full request cannot become a verified parent", {
 })
 
 test_that("implicit low retries once without rewriting prior failures", {
+  skip_on_cran()
   .request_budget(80L)
   result <- .request_call()
   rec <- result$request_state
@@ -77,6 +79,7 @@ test_that("implicit low retries once without rewriting prior failures", {
 })
 
 test_that("a deliberate fit-only request can support a new verified analysis", {
+  skip_on_cran()
   fit <- .request_call(check_diagnostics = FALSE)
   expect_identical(fit$request_state$diagnostics, "not_requested")
   expect_true(fit$request_state$complete && fit$usable && fit$verified)
@@ -127,6 +130,7 @@ test_that("profile and induced KL endpoints replay the accepted integrals", {
 })
 
 test_that("unavailable endpoint evidence fails without a schema exception", {
+  skip_on_cran()
   fit <- DPprior_fit(50L, 5, 10, check_diagnostics = FALSE)
   testthat::local_mocked_bindings(.dpprior_soft_eval = function(...)
     list(ok = FALSE, reason = "test evaluation limit"), .package = "DPprior")

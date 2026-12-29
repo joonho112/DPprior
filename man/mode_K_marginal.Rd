@@ -39,6 +39,10 @@ One integer between 1 and \code{J}. Inspect \code{status} in the
 \code{"marginal_metadata"} attribute. If the check cannot resolve the
 mode, the function retains the first mode as \code{"approximate"}
 or signals an error when \code{strict = TRUE}.
+
+After a check that found a tie, the element
+\code{discrete_verification$mode$tied} of the attribute lists all the
+tied counts.
 }
 \description{
 Find the most probable number of clusters among \code{J} units. If the
@@ -46,10 +50,13 @@ largest computed probability occurs at several counts, the function
 takes the smallest of them.
 }
 \details{
-With \code{M_verify}, both calculations must give the same mode. The
-independent integration check must also separate its probability
-from the next largest one. A close tie can thus leave the mode
-uncertain even when the probabilities have been estimated accurately.
+With \code{M_verify}, the function also checks the mode. Usually both
+calculations must give the same mode, and an independent integral must
+separate its probability from the next largest one. Two or more counts
+can also share the largest probability. If their probabilities are equal
+within a small calculation error, each calculation may pick any of them
+and the function returns the smallest. Without \code{M_verify} there is no
+check, and rounding error decides which of the tied counts is returned.
 }
 \examples{
 logS <- compute_log_stirling(50)
