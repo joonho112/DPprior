@@ -8642,7 +8642,7 @@
     "successful selected/verifier diagnostic recomputation", truth
   )
   .dpprior_schema_require(
-    .dp_same_record(authority[["evidence"]], truth$evidence, truth$selected$K[["variance"]]),
+    .dp_same_diagnostic_evidence(authority[["evidence"]], truth),
     "fit_diagnostic_evidence", authority_path,
     "the freshly recomputed engines, comparisons and numerical evidence"
   )
@@ -11265,8 +11265,7 @@
     ties = !.dp_v300_backend(raw)
   )
   .dpprior_schema_require(
-    .dp_same_record(resources[["diagnostic_evidence"]], fresh$evidence,
-                    fresh$selected$K[["variance"]]),
+    .dp_same_diagnostic_evidence(resources[["diagnostic_evidence"]], fresh),
     "diagnostic_evidence", "result.computation.resources.diagnostic_evidence",
     "the freshly recomputed engines, comparisons and numerical evidence"
   )

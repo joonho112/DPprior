@@ -34,6 +34,40 @@ test_that("only rounding error is accepted in a saved number", {
   expect_false(.dp_same_record(c(NaN, 1), c(NA_real_, 1)))
 })
 
+test_that("rounding can decide an unresolved quantile or mode", {
+  # The probability of one cluster is 0.25, so the first quartile is 1 or 2.
+  fit <- tryCatch(DPprior_fit(3L, 2.2, 0.66), error = function(e) e$result)
+  record <- function(x, side, key, value) {
+    x$diagnostics$authority$evidence$K$discrete[[side]][[key]] <- value
+    x
+  }
+  found <- fit$diagnostics$authority$evidence$K$discrete
+  expect_false(found$quantiles_resolved)
+  q <- found$selected$quantiles
+  for (first in 1:2) for (side in c("selected", "verification")) {
+    q[["q25"]] <- first
+    x <- record(fit, side, "quantiles", q)
+    expect_identical(.dpprior_validate_object(x), x)
+  }
+  q[["q25"]] <- 3L
+  expect_error(.dpprior_validate_object(record(fit, "selected", "quantiles", q)),
+               class = "dpprior_schema_error")
+  expect_error(.dpprior_validate_object(record(fit, "selected", "median", 3L)),
+               class = "dpprior_schema_error")
+  # The mode of this fit is clear.
+  expect_error(.dpprior_validate_object(record(fit, "selected", "mode", 1L)),
+               class = "dpprior_schema_error")
+
+  # Here 3.0.0 recorded 1 or 3 for a mode shared by both.
+  old <- readRDS(test_path("fixtures", "v300-records.rds"))$tie_fit
+  for (mode in c(1L, 3L)) {
+    x <- record(old, "selected", "mode", mode)
+    expect_identical(.dpprior_validate_object(x), x)
+  }
+  expect_error(.dpprior_validate_object(record(old, "selected", "mode", 2L)),
+               class = "dpprior_schema_error")
+})
+
 test_that("a saved search path has to lead to the saved solution", {
   fit <- DPprior_a2_newton(50L, 5, 3.2225)
   profile <- fit$verification$profile
